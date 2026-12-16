@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="#008550">
+<title>Trees</title>
+<path d="M5 28v-11Q5 9 15 9v-5M5 21q11 0 14-4t8-2" stroke="#008550" stroke-width="3.6" fill="none"/>
+<circle cx="5" cy="28" r="4"/><circle cx="15" cy="5" r="4" fill="#34ad64"/><circle cx="26" cy="15" r="4"/>
+</svg>

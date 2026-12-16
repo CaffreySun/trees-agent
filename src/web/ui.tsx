@@ -1,0 +1,431 @@
+import { Check, ChevronDown, Copy, Ellipsis, LoaderCircle, X } from 'lucide-react'
+import {
+  createContext,
+  type Dispatch,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
+import type { Action, Control, Delivery, Input } from '../core/index.ts'
+import type { Accepted, CommandBody, Snapshot } from '../protocol/index.ts'
+import { describe, Fault } from './client.ts'
+import type { Directory } from './live.ts'
+import type { initial, input } from './state/input.ts'
+import type { Appearance, Branch, EditTarget, PickRange, Space } from './types.ts'
+
+export interface Site {
+  directory: Directory
+  space: Space
+  online: boolean
+  snapshot?: Snapshot
+  branch?: Branch
+  session: string
+  left: boolean
+  setLeft: (show: boolean) => void
+  go: (workspace: string, session?: string, branch?: string) => void
+  refresh: () => void
+  notify: (message: string) => void
+  preview: (value?: Appearance['value']) => void
+  local: typeof initial
+  dispatch: Dispatch<Parameters<typeof input>[1]>
+  recent: Record<string, string[]>
+}
+export const SiteContext = createContext<Site | null>(null)
+export function useSite() {
+  const s = useContext(SiteContext)
+  if (!s) throw Error('no workspace')
+  return s
+}
+type Intent<C> = C extends unknown ? Omit<C, 'branch' | 'guard' | 'operationId'> : never
+export interface TreeContextValue {
+  snapshot: Snapshot
+  branch: Branch
+  writable: boolean
+  base: string
+  space: Space
+  read: <T>(body: object, signal?: AbortSignal) => Promise<T>
+  command: (cmd: CommandBody, id?: string) => Promise<Accepted>
+  control: (cmd: Intent<Control>, b?: Branch) => Promise<Accepted>
+  inspect: (query: Inspect) => void
+  edit: (what: EditTarget, range?: PickRange, branch?: Branch) => void
+  visit: (branch: string) => void
+  refresh: () => void
+}
+export type Inspect =
+  | { kind: 'source'; branch: string; source: string; record?: string | null; title?: string }
+  | { kind: 'locations' | 'original'; record: string }
+  | { kind: 'turn'; record: string }
+  | { kind: 'delivery'; messageId: string }
+  | { kind: 'range'; source: string }
+  | { kind: 'result'; record: string; result: string; start?: number; end?: number }
+  | { kind: 'replacements'; branch: string }
+export const TreeContext = createContext<TreeContextValue | null>(null)
+export function useTree() {
+  const value = useContext(TreeContext)
+  if (!value) throw Error('no session')
+  return value
+}
+export function action(b: Branch, kind: Action['kind'], target?: string) {
+  return b.actions.find((a) => a.kind === kind && a.target === target)
+}
+export function guarded(b: Branch, cmd: Intent<Control>): CommandBody {
+  const target = 'messageId' in cmd ? cmd.messageId : 'jobId' in cmd ? cmd.jobId : undefined
+  const allowed = action(b, cmd.kind, target)
+  if (!allowed) throw new Fault('stale_action', 409)
+  return { ...cmd, branch: b.id, guard: allowed.guard }
+}
+export function lookup(s: Snapshot, key?: string) {
+  const b = s.branches.find((x) => x.id === key)
+  if (!b) return '未知分支'
+  return (
+    b.name + (s.branches.some((x) => x.id !== b.id && x.name === b.name) ? ' · ' + b.id.slice(0, 6) : '')
+  )
+}
+export const short = (s?: string | null) => s?.slice(0, 8) ?? '会话起点'
+export const lastName = (path: string) => path.split(/[\\/]/).at(-1) || path
+export function modelTitle(space: Space, id?: string) {
+  if (!id || id === 'unconfigured') return '选择模型'
+  const m = space.connections.find((x) => x.id === id)
+  if (!m) return id + ' · 未配置'
+  const label = m.preset || m.id === m.model ? '' : ' · ' + m.id
+  return m.provider + ' / ' + m.model + label + (m.available ? '' : ' · 缺少密钥')
+}
+export function receiptText(m: Pick<Delivery, 'state' | 'receivedAs'>) {
+  return m.state === 'queued'
+    ? '已投递，等待写入'
+    : m.state === 'cancelled'
+      ? '已取消'
+      : m.receivedAs === 'reference'
+        ? '已写入 · 原文引用'
+        : '已写入'
+}
+export function Status({ branch: b }: { branch: Branch }) {
+  const names: Record<string, string> = {
+    running: '执行中',
+    waiting: '等待共享响应',
+    stopped: '已停止',
+    idle: '空闲',
+  }
+  return (
+    <span className={'status ' + b.state}>
+      {b.state === 'running' ? <LoaderCircle size={12} className="spin" /> : <span className="dot" />}
+      {names[b.state]}
+    </span>
+  )
+}
+export function Mark({ mini = false }: { mini?: boolean }) {
+  return (
+    <span className={'mark' + (mini ? ' mini' : '')}>
+      <img src="/icon.svg" alt="" width={mini ? 21 : 27} height={mini ? 21 : 27} />
+      {!mini && 'Trees'}
+    </span>
+  )
+}
+export function Icon({
+  label,
+  children,
+  onClick,
+  disabled = false,
+  active = false,
+  className = '',
+}: {
+  label: string
+  children: ReactNode
+  onClick: () => void
+  disabled?: boolean
+  active?: boolean
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      className={'icon ' + className + (active ? ' selected' : '')}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  )
+}
+export function CopyText({ text, label = '复制正文' }: { text: string; label?: string }) {
+  const [state, set] = useState('')
+  return (
+    <Icon
+      label={state || label}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text)
+          set('已复制')
+        } catch {
+          set('无法复制')
+        }
+        window.setTimeout(() => set(''), 1500)
+      }}
+    >
+      {state === '已复制' ? <Check /> : <Copy />}
+    </Icon>
+  )
+}
+type Dlg = { open: (element: ReactNode) => void; close: () => void; clear: () => void }
+const Stack = createContext<Dlg | null>(null)
+export function useDialogs() {
+  const value = useContext(Stack)
+  if (!value) throw Error('no dialog host')
+  return value
+}
+export function useStack() {
+  const [stack, set] = useState<{ key: string; window: ReactNode }[]>([])
+  function open(window: ReactNode) {
+    const key = crypto.randomUUID()
+    set((list) => [...list, { key, window }])
+  }
+  function close() {
+    set((list) => list.slice(0, -1))
+  }
+  function clear() {
+    set([])
+  }
+  return { stack, open, close, clear }
+}
+export function Dialogs({
+  children,
+  layer,
+}: {
+  children: ReactNode
+  layer?: ReturnType<typeof useStack>
+}) {
+  const local = useStack()
+  const { stack, open, close, clear } = layer ?? local
+  return (
+    <Stack.Provider value={{ open, close, clear }}>
+      {children}
+      {stack.map((item) => (
+        <div className="overlay-layer" key={item.key}>
+          {item.window}
+        </div>
+      ))}
+    </Stack.Provider>
+  )
+}
+export function Modal({
+  title,
+  children,
+  submit,
+  onSubmit,
+  disabled = false,
+  wide = false,
+  medium = false,
+  danger = false,
+  foot,
+  back = '取消',
+}: {
+  title: string
+  children: ReactNode
+  submit?: string
+  onSubmit?: () => Promise<unknown>
+  disabled?: boolean
+  wide?: boolean
+  medium?: boolean
+  danger?: boolean
+  foot?: ReactNode
+  back?: string
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const { close } = useDialogs()
+  const label = useId()
+  const [busy, set] = useState(false),
+    [error, fail] = useState('')
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.showModal()
+    el.querySelector<HTMLElement>('[data-focus]')?.focus()
+    return () => {
+      el.close()
+    }
+  }, [])
+  const cancel = () => {
+    if (!busy) close()
+  }
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={label}
+      className={'modal' + (wide ? ' wide' : medium ? ' medium' : '')}
+      onCancel={(e) => {
+        e.preventDefault()
+        cancel()
+      }}
+    >
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault()
+          if (busy || disabled || !onSubmit) return
+          set(true)
+          fail('')
+          try {
+            const result = await onSubmit()
+            if (result !== false && ref.current) close()
+          } catch (err) {
+            fail(describe(err))
+          } finally {
+            set(false)
+          }
+        }}
+      >
+        <header>
+          <h2 id={label}>{title}</h2>
+          <Icon label="关闭" disabled={busy} onClick={cancel}>
+            <X />
+          </Icon>
+        </header>
+        <div className="modal-content">{children}</div>
+        {error && (
+          <p className="notice negative" role="alert">
+            {error}
+          </p>
+        )}
+        {(submit || foot) && (
+          <footer>
+            {foot}
+            <span className="grow" />
+            <button type="button" className="secondary" disabled={busy} onClick={cancel}>
+              {back}
+            </button>
+            {submit && (
+              <button
+                type="submit"
+                className={danger ? 'danger' : 'primary'}
+                disabled={busy || disabled}
+              >
+                {busy ? (
+                  <>
+                    <LoaderCircle className="spin" />
+                    处理中
+                  </>
+                ) : (
+                  submit
+                )}
+              </button>
+            )}
+          </footer>
+        )}
+      </form>
+    </dialog>
+  )
+}
+export function Menu({
+  label,
+  children,
+  icon,
+}: {
+  label: string
+  children: ReactNode
+  icon?: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [visible, set] = useState(false)
+  useEffect(() => {
+    if (!visible) return
+    const click = (e: Event) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) set(false)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && ref.current) {
+        set(false)
+        ref.current.querySelector('button')?.focus()
+      }
+    }
+    const picked = (event: MouseEvent) => {
+      if (
+        event.target instanceof Element &&
+        ref.current?.contains(event.target) &&
+        event.target.closest('.menu-body button')
+      )
+        set(false)
+    }
+    document.addEventListener('click', picked)
+    document.addEventListener('pointerdown', click)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('click', picked)
+      document.removeEventListener('pointerdown', click)
+      document.removeEventListener('keydown', key)
+    }
+  }, [visible])
+  return (
+    <div className="menu" ref={ref}>
+      <button
+        type="button"
+        aria-expanded={visible}
+        onClick={() => set((v) => !v)}
+        aria-label={label}
+        title={label}
+      >
+        {icon ?? (
+          <>
+            <Ellipsis />
+            {label}
+            <ChevronDown size={12} />
+          </>
+        )}
+      </button>
+      {visible && <div className="menu-body">{children}</div>}
+    </div>
+  )
+}
+export function Load({ error }: { error?: string }) {
+  return (
+    <p className={error ? 'negative' : 'muted'} role="status">
+      {error ?? '正在读取…'}
+    </p>
+  )
+}
+export function TextArea({
+  value,
+  set,
+  label,
+  placeholder,
+  focus = false,
+  required = false,
+}: {
+  value: string
+  set: (x: string) => void
+  label: string
+  placeholder?: string
+  focus?: boolean
+  required?: boolean
+}) {
+  return (
+    <label className="field">
+      {label}
+      <textarea
+        value={value}
+        data-focus={focus || undefined}
+        onChange={(e) => set(e.target.value)}
+        rows={3}
+        placeholder={placeholder}
+        required={required}
+      />
+    </label>
+  )
+}
+export function Meta({ input }: { input: Input }) {
+  const { snapshot: s, space } = useTree()
+  if (!input.skills?.length && !input.mentions?.length) return null
+  return (
+    <div className="chips">
+      {input.skills?.map((key) => (
+        <span key={key}>/ {space.skills.find((x) => x.id === key)?.name ?? key.split('@')[0]}</span>
+      ))}
+      {input.mentions?.map((m) => (
+        <span key={m.id + '/' + m.span?.[0]}>@ {m.kind === 'branch' ? lookup(s, m.id) : m.id}</span>
+      ))}
+    </div>
+  )
+}

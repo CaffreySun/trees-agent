@@ -1,0 +1,322 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { openConfiguration } from '../../src/sdk/configuration.ts'
+import { fixture } from '../support/completions.ts'
+
+test('只允许项目选择已授权的模型，指令和技能保留来源与版本，连接凭据不进入视图', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-settings-')),
+    root = join(home, 'project'),
+    dataDir = join(home, '.trees')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  for (const dir of [home, root]) {
+    mkdirSync(join(dir, '.trees'), { recursive: true })
+    mkdirSync(join(dir, '.agents/skills/review'), { recursive: true })
+    writeFileSync(
+      join(dir, '.agents/skills/review/SKILL.md'),
+      '---\nname: review\ndescription: 复核\n---\n' + (dir === home ? '通用方法' : '本地方法'),
+    )
+  }
+  writeFileSync(join(dataDir, 'AGENTS.md'), '通用指令')
+  writeFileSync(join(root, 'AGENTS.md'), '本地指令')
+  writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ model: 'one' }))
+  const configPath = join(root, '.trees/settings.json')
+  writeFileSync(
+    configPath,
+    JSON.stringify({
+      model: 'two',
+      connections: [{ id: 'two', baseUrl: 'https://invalid.example' }],
+      appearance: { theme: 'dark' },
+    }),
+  )
+  const c = await openConfiguration({
+    workspace: root,
+    home,
+    dataDir,
+    connections: [
+      { id: 'one', ...fixture },
+      { id: 'two', ...fixture, model: 'other' },
+    ],
+    trusted: true,
+  })
+  const view = c.view()
+  assert.equal(view.model, 'two')
+  assert.equal(view.source, 'project')
+  assert.equal(c.connection('two').baseUrl, fixture.baseUrl)
+  assert.doesNotMatch(JSON.stringify(view), /testing-only|invalid.example|本地方法|通用方法/)
+  assert.deepEqual(
+    view.skills.map((x) => x.source),
+    ['global', 'project'],
+  )
+  const key = view.skills[1].id
+  assert.match(c.instructions([{ skills: [key] }]), /通用指令[\s\S]*本地指令[\s\S]*本地方法/)
+  assert.doesNotMatch(c.instructions([]), /本地方法|仅明确要求发送或分叉/)
+  assert.match(c.instructions([]), /按需使用会话树/)
+  writeFileSync(join(root, '.agents/skills/review/SKILL.md'), '已变化')
+  assert.throws(() => c.readSkill(key), /skill_changed/)
+  writeFileSync(configPath, '{"model":"other"}')
+  assert.throws(() => c.view(), /unknown_model/)
+})
+
+test('服务记住连接地址和默认模型但不落盘密钥，重开后按原端点补充凭据', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-save-')),
+    workspace = join(home, 'project')
+  t.after(() => rmSync(home, { force: true, recursive: true }))
+  mkdirSync(workspace)
+  const o = { workspace, home, trusted: true }
+  const c = await openConfiguration(o)
+  const view = c.addConnection({ ...fixture, id: 'local' }, true)
+  assert.equal(view.connections[0].available, true)
+  c.setDefault('local', 'global', view.version)
+  assert.doesNotMatch(readFileSync(join(home, '.trees/settings.json'), 'utf8'), /testing-only|apiKey/)
+  const reopened = await openConfiguration(o)
+  const missing = reopened.view()
+  assert.equal(missing.model, 'local')
+  assert.equal(missing.connections[0].available, false)
+  assert.throws(() => reopened.supply('local', 'new', 'stale'), /settings_changed/)
+  reopened.supply('local', 'new', missing.version)
+  assert.equal(reopened.connection('local').apiKey, 'new')
+  assert.equal(reopened.connection('local').baseUrl, fixture.baseUrl)
+  const next = reopened.addConnection({ ...fixture, id: 'temporary' })
+  assert.throws(() => reopened.setDefault('temporary', 'project', next.version), /temporary_connection/)
+})
+
+test('启动时可为已记住的同名同地址模型补密钥，不允许同名不同路径或模型混用', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-match-')),
+    workspace = join(home, 'project')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(workspace)
+  const o = { workspace, home, trusted: true }
+  const profile = { ...fixture, id: 'local', maxBatchBytes: 9000 }
+  const saved = await openConfiguration(o)
+  saved.addConnection(profile, true)
+  const current = await openConfiguration({
+    ...o,
+    connections: [{ ...fixture, id: 'local', baseUrl: fixture.baseUrl + '/', apiKey: 'new-local' }],
+  })
+  assert.equal(current.connection('local').apiKey, 'new-local')
+  assert.equal(current.connection('local').maxBatchBytes, 9000)
+  for (const conflict of [{ baseUrl: fixture.baseUrl + '-other' }, { model: 'different' }]) {
+    await assert.rejects(
+      openConfiguration({ ...o, connections: [{ ...profile, ...conflict }] }),
+      /connection_exists/,
+    )
+  }
+  await assert.rejects(openConfiguration({ ...o, connections: [profile, profile] }), /connection_exists/)
+})
+
+test('先核对所有连接和完整目标，再取真正需要的凭据。失败后同一服务可按修正的配置重试', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-keys-')),
+    workspace = join(home, 'sample')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(workspace)
+  mkdirSync(join(home, '.trees'))
+  const settings = join(home, '.trees', 'settings.json')
+  const { apiKey: _, ...base } = fixture
+  const first = { ...base, id: 'a', credentialRef: 'one' }
+  const update = (extra: object[]) =>
+    writeFileSync(settings, JSON.stringify({ connections: [first, ...extra] }))
+  const requests: string[] = []
+  const options = {
+    workspace,
+    home,
+    trusted: true,
+    credentials: async (ref: string) => {
+      requests.push(ref)
+      return 'test-' + ref
+    },
+  }
+  const { connectionScope } = await import('../../src/sdk/configuration.ts')
+  const retry = connectionScope()
+  update([{ ...first, id: 'bad', credentialRef: 'two', baseUrl: 'http://remote.invalid/v1' }])
+  await assert.rejects(openConfiguration(options, retry), /invalid_endpoint/)
+  assert.deepEqual(requests, [])
+  update([])
+  await assert.rejects(
+    openConfiguration({ ...options, connections: [{ ...first, baseUrl: base.baseUrl + '-other' }] }),
+    /connection_exists/,
+  )
+  assert.deepEqual(requests, [])
+  const ready = await openConfiguration({ ...options, connections: [{ ...fixture, id: 'a' }] }, retry)
+  assert.deepEqual(requests, [])
+  assert.equal(ready.connection('a').apiKey, fixture.apiKey)
+  await openConfiguration({ ...options, trusted: false })
+  assert.deepEqual(requests, [])
+  const stored = await openConfiguration(options)
+  assert.deepEqual(requests, ['one'])
+  assert.equal(stored.connection('a').apiKey, 'test-one')
+})
+
+test('数据区不能充当项目，项目指令、技能和默认模型不能从链接读取其他文件', async (t) => {
+  const { symlinkSync, linkSync, unlinkSync } = await import('node:fs')
+  const home = mkdtempSync(join(tmpdir(), 'trees-controls-')),
+    workspace = join(home, 'work'),
+    dataDir = join(home, 'data')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  for (const dir of [join(workspace, '.agents/skills/task'), join(dataDir, 'sessions')])
+    mkdirSync(dir, { recursive: true })
+  const config = { workspace, dataDir, home, trusted: true }
+  await assert.rejects(
+    openConfiguration({ ...config, workspace: join(dataDir, 'sessions') }),
+    /data_in_workspace/,
+  )
+  const c = await openConfiguration(config)
+  const secret = join(workspace, '.env')
+  writeFileSync(secret, 'private')
+  for (const name of ['AGENTS.md', '.agents/skills/task/SKILL.md', '.trees/settings.json']) {
+    const path = join(workspace, name)
+    mkdirSync(join(path, '..'), { recursive: true })
+    for (const link of [symlinkSync, linkSync]) {
+      link(secret, path)
+      assert.throws(() => c.view(), /unsafe_control_file|outside_workspace/)
+      unlinkSync(path)
+    }
+  }
+  symlinkSync(secret, join(dataDir, 'settings.json'))
+  await assert.rejects(openConfiguration(config), /unsafe_control_file/)
+})
+
+test('一次授权同服务多个模型，增补、换钥和清除仅影响这一组，重启保留模型不保存密钥', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-presets-')),
+    workspace = join(home, 'work')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(workspace)
+  const o = { workspace, home, trusted: true }
+  const c = await openConfiguration(o)
+  const request = {
+    preset: 'openai',
+    models: ['gpt-5.4', 'gpt-4.1'],
+    remember: true,
+    apiKey: 'sk-fake-in-memory',
+    version: c.view().version,
+  }
+  assert.throws(() => c.addPreset({ ...request, models: ['gpt-5.4', 'unknown'] }), /invalid_preset/)
+  assert.equal(c.view().connections.length, 0)
+  const a = c.addPreset(request)
+  const [first, second] = a.connections
+  assert.equal(first.id, 'openai/gpt-5.4')
+  assert.equal(first.shared, 2)
+  assert.equal(first.baseUrl, 'https://api.openai.com/v1')
+  assert.equal(first.recommended, 'medium')
+  assert.deepEqual(first.levels, ['off', 'low', 'medium', 'high', 'xhigh'])
+  assert.deepEqual(second.levels, [])
+  assert.equal(c.connection(second.id).apiKey, request.apiKey)
+  assert.throws(
+    () => c.addPreset({ ...request, version: a.version, models: ['gpt-5.4', 'gpt-5.5'] }),
+    /connection_exists/,
+  )
+  assert.equal(c.view().connections.length, 2)
+  const extra = {
+    preset: 'openai',
+    models: ['gpt-5.5'],
+    remember: true,
+    existing: first.id,
+    version: a.version,
+  }
+  assert.throws(
+    () => c.addPreset({ ...extra, preset: 'deepseek', models: ['deepseek-flash'] }),
+    /invalid_preset/,
+  )
+  const b = c.addPreset(extra)
+  assert.equal(b.connections[2].shared, 3)
+  assert.throws(() => c.supply(first.id, 'sk-invalid', a.version), /settings_changed/)
+  const updated = c.supply(first.id, 'sk-rotated-test', b.version)
+  assert.equal(c.connection(second.id).apiKey, 'sk-rotated-test')
+  const next = c.forget(second.id, updated.version)
+  assert.ok(next.connections.every((x) => !x.available))
+  assert.equal(c.connection(first.id).apiKey, '')
+  const disk = readFileSync(join(home, '.trees/settings.json'), 'utf8')
+  for (const text of [disk, JSON.stringify(a), JSON.stringify(updated)])
+    assert.doesNotMatch(text, /sk-fake|sk-rotated|apiKey/)
+  const reloaded = await openConfiguration(o)
+  assert.equal(reloaded.view().connections.length, 3)
+  assert.ok(reloaded.view().connections.every((x) => !x.available && x.shared === 3))
+  assert.equal(reloaded.connection(first.id).preset, 'openai')
+})
+
+test('在任何建目录和读取密钥动作之前检查数据目录的实际位置，并拒绝用敏感目录作为工作区', async (t) => {
+  const { symlinkSync, existsSync, renameSync } = await import('node:fs')
+  const home = mkdtempSync(join(tmpdir(), 'trees-roots-')),
+    workspace = join(home, 'project')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(workspace)
+  const alias = join(home, 'alias')
+  symlinkSync(workspace, alias)
+  const options = { home, workspace, trusted: true, readOnly: true }
+  await assert.rejects(
+    openConfiguration({ ...options, dataDir: join(alias, 'should-not-exist') }),
+    /data_in_workspace/,
+  )
+  assert.equal(existsSync(join(workspace, 'should-not-exist')), false)
+  for (const name of ['.ssh/keys', '.git', '.trees', '.aws']) {
+    const path = join(workspace, name)
+    mkdirSync(path, { recursive: true })
+    await assert.rejects(openConfiguration({ ...options, workspace: path }), /protected_path/)
+  }
+  const target = join(home, 'profiles')
+  mkdirSync(target)
+  if (process.platform !== 'win32') {
+    const { chmodSync } = await import('node:fs')
+    chmodSync(target, 0o770)
+    await assert.rejects(openConfiguration({ ...options, dataDir: target }), /unsafe_data_permissions/)
+    chmodSync(target, 0o700)
+  }
+  const workspaceData = join(home, 'data')
+  symlinkSync(target, workspaceData)
+  await assert.rejects(
+    openConfiguration({ ...options, dataDir: workspaceData }),
+    /unsafe_data_directory/,
+  )
+  const c = await openConfiguration(options)
+  renameSync(join(home, '.trees'), join(home, 'original'))
+  symlinkSync(target, join(home, '.trees'))
+  const profile = { ...fixture, id: 'do-not-write' }
+  assert.throws(() => c.addConnection(profile, true), /unsafe_data_directory/)
+  assert.equal(existsSync(join(target, 'settings.json')), false)
+})
+
+test('取消项目默认时保留其他配置，明确跟随全局。过期操作和只读项目都不能重写默认', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-defaults-')),
+    workspace = join(home, 'project')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(join(workspace, '.trees'), { recursive: true })
+  const path = join(workspace, '.trees/settings.json')
+  writeFileSync(path, JSON.stringify({ model: 'missing', extra: true }))
+  const options = {
+    home,
+    workspace,
+    trusted: true,
+    connections: [
+      { id: 'one', ...fixture },
+      { id: 'two', ...fixture, model: 'small' },
+    ],
+  }
+  const c = await openConfiguration(options)
+  const before = c.view(false)
+  const global = c.setDefault('two', 'global', before.version)
+  assert.equal(global.missingDefault, true)
+  assert.throws(() => c.setDefault(null, 'project', before.version), /settings_changed/)
+  const locked = await openConfiguration({ ...options, readOnly: true })
+  assert.throws(() => locked.setDefault(null, 'project', locked.view(false).version), /read_only/)
+  const followed = c.setDefault(null, 'project', global.version)
+  assert.equal(followed.source, 'global')
+  assert.equal(followed.model, 'two')
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { extra: true })
+  assert.equal(c.setDefault(null, 'global', followed.version).model, 'one')
+})
+
+test('新设置超过重开时的读取上限，不能替换现有文件或留下半个连接', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-large-settings-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const workspace = join(home, 'project')
+  mkdirSync(workspace)
+  const c = await openConfiguration({ home, workspace, trusted: true })
+  const path = join(home, '.trees/settings.json')
+  const original = JSON.stringify({ unchanged: 'x'.repeat(1024 * 1024 - 32) })
+  writeFileSync(path, original)
+  assert.throws(() => c.addConnection({ id: 'oversized', ...fixture }, true), /settings_too_large/)
+  assert.equal(readFileSync(path, 'utf8') === original, true)
+  assert.equal(c.view().connections.length, 0)
+})

@@ -1,0 +1,64 @@
+{
+  "name": "trees-agent",
+  "version": "0.2.1",
+  "private": true,
+  "description": "本机运行的 Agent 工作台，在一棵会话树中并行处理任务、分叉对话和追溯历史。",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24.14.0"
+  },
+  "bin": {
+    "treesa": "dist/bin/trees-agent.js",
+    "trees-agent": "dist/bin/trees-agent.js"
+  },
+  "files": [
+    "dist/bin/trees-agent.js",
+    "dist/public/index.html",
+    "dist/public/icon.svg",
+    "dist/public/app.css",
+    "dist/public/app.js",
+    "dist/THIRD-PARTY-NOTICES.txt"
+  ],
+  "scripts": {
+    "start": "npm run build && node dist/bin/trees-agent.js",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json && node scripts/build.mjs",
+    "test:web": "npm run typecheck && npm run build && node scripts/test.mjs web",
+    "lint": "biome check src test scripts",
+    "format": "biome check --write src test scripts",
+    "test": "node scripts/test.mjs business",
+    "test:service": "node scripts/test.mjs service",
+    "test:integration": "node scripts/test.mjs integration",
+    "test:model:web": "npm run typecheck && npm run build && node scripts/test.mjs live-web",
+    "test:model": "npm run typecheck && node scripts/test.mjs model",
+    "test:design": "node --test docs/verification/business.test.mjs && node docs/verification/protocol.check.ts && node docs/verification/coverage.mjs",
+    "check": "npm run typecheck && npm run lint && npm test",
+    "prepack": "npm run build",
+    "test:package": "node --test test/package/install.test.ts"
+  },
+  "overrides": {
+    "@earendil-works/pi-coding-agent@1.10.0": {
+      "minimatch": "11.0.10",
+      "semver": "7.8.6"
+    }
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@earendil-works/pi-agent-core": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "lucide-react": "1.92.0",
+    "playwright-core": "1.66.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "typescript": "7.0.2",
+    "zod": "4.6.7"
+  }
+}

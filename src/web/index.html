@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+ <meta name="color-scheme" content="light dark">
+ <title>Trees · 工作台</title>
+ <link rel="icon" href="./icon.svg">
+ <link rel="stylesheet" href="./app.css">
+ <script type="module" src="./app.js"></script>
+</head>
+<body>
+ <div id="root">
+  <main class="gate boot">
+   <section>
+    <img src="./icon.svg" width="36" height="36" alt="">
+    <h1>打开 Trees 工作台</h1>
+    <noscript>请启用 JavaScript 打开 Trees 工作台。</noscript>
+    <p>工作台需要连接本机服务。直接打开 HTML 文件无法使用会话和工具。</p>
+    <p>已经安装 Trees 时，请在可信项目的目录里打开终端，运行下面的命令。</p>
+    <pre>treesa . --read-only --single-workspace</pre>
+    <p>从源码启动时，在 Trees 仓库根目录先执行 <code>npm ci</code>，再将下方路径换成可信项目的目录。</p>
+    <pre>npm start -- --workspace "/path/to/project" --read-only --single-workspace</pre>
+    <p>这会以项目只读模式启动。请在五分钟内打开终端显示的一次性链接，不要转发给他人。</p>
+   </section>
+  </main>
+ </div>
+</body>
+</html>

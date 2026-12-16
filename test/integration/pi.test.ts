@@ -1,0 +1,448 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createTreesCore } from '../../src/core/index.ts'
+import { createPi } from '../../src/pi/index.ts'
+import { capture, fixture, frames } from '../support/completions.ts'
+
+test('Pi 用真实流解析和单轮循环，按协议传工具结果和调用编号', async () => {
+  const f = capture((_, i) =>
+    i === 0 ? frames('我来查', [{ name: 'check', args: { name: '根目录' } }]) : frames('核对完成'),
+  )
+  const calls: string[] = []
+  const adapter = createPi({
+    connection: () => fixture,
+    fetch: f.fetch,
+    tools: () => [
+      {
+        name: 'check',
+        description: '查询',
+        label: '查',
+        parameters: {
+          type: 'object',
+          properties: { name: { type: 'string' } },
+          required: ['name'],
+          additionalProperties: false,
+        },
+        async execute(id, args) {
+          calls.push(id, JSON.stringify(args))
+          return { content: [{ type: 'text', text: '校验成功' }], details: {} }
+        },
+      },
+    ],
+  })
+  const tree = await createTreesCore({ model: 'm', ...adapter })
+  await tree.send({ to: tree.initialBranchId, text: '核对📝' })
+  await tree.idle()
+  assert.deepEqual(calls, ['c0', '{"name":"根目录"}'])
+  assert.equal(f.packets.length, 2)
+  assert.equal(f.packets[0].model, fixture.model)
+  assert.ok(f.packets[0].tools?.some((x) => x.function.name === 'check'))
+  const last = f.packets[1].messages.at(-1)
+  assert.equal(last?.role, 'tool')
+  assert.equal(last?.tool_call_id, 'c0')
+  assert.match(last?.content ?? '', /校验成功/)
+  const result = await tree.history({ current: tree.initialBranchId })
+  assert.deepEqual(
+    result.map((r) => r.text),
+    ['核对📝', '我来查', '核对完成'],
+  )
+  assert.equal(result[1].calls?.[0].state, 'done')
+  await tree.close()
+})
+
+test('Pi 参数截断、断流、服务拒绝均不执行工具或重试，不在记录中暴露凭据', async () => {
+  for (const reason of ['length', null, 'denied']) {
+    let ran = 0
+    const f = capture(() =>
+      reason === 'denied'
+        ? new Response('{"error":{"message":"401 testing-only"}}', { status: 401 })
+        : frames('局部输出', [{ name: 'write', args: {} }], reason),
+    )
+    const tree = await createTreesCore({
+      model: 'm',
+      ...createPi({
+        connection: () => fixture,
+        fetch: f.fetch,
+        tools: () => [
+          {
+            name: 'write',
+            label: '写',
+            description: '写',
+            parameters: { type: 'object', properties: {} },
+            async execute() {
+              ran++
+              return { content: [], details: {} }
+            },
+          },
+        ],
+      }),
+    })
+    await tree.send({ to: tree.initialBranchId, text: '更新' })
+    await tree.idle()
+    const b = (await tree.snapshot()).branches[0]
+    const history = await tree.history({ current: b.id })
+    assert.equal(ran, 0)
+    assert.equal(b.state, 'stopped')
+    assert.equal(f.packets.length, 1)
+    assert.doesNotMatch(JSON.stringify([history, b]), /testing-only/)
+    if (reason === 'length') {
+      assert.equal(history[1].calls?.[0].state, 'skipped')
+      assert.equal(b.stopped, 'output_limit')
+    } else if (reason === 'denied') {
+      assert.equal(history.length, 1)
+      assert.equal(b.stopped, 'unauthorized')
+    } else assert.equal(history[1].text, '局部输出')
+    await tree.close()
+  }
+})
+
+test('独立摘要只发一次纯文本请求，不携带项目指令、工具或私有节点句柄', async () => {
+  const f = capture(() => frames('概括原话'))
+  const provider = createPi({
+    connection: () => fixture,
+    instructions: () => '顶层项目指令',
+    fetch: f.fetch,
+  })
+  const text = await provider.generate(
+    {
+      purpose: 'summary',
+      model: 'm',
+      branch: 'a',
+      selection: ['r1'],
+      records: [
+        {
+          node: 'PRIVATE',
+          source: 'source',
+          segment: 'seg',
+          id: 'r1',
+          text: '原话',
+          branch: 'a',
+          created: 0,
+          kind: 'message',
+          actor: 'user',
+        },
+      ],
+    },
+    new AbortController().signal,
+  )
+  assert.equal(text, '概括原话')
+  assert.equal(f.packets.length, 1)
+  assert.equal(f.packets[0].tools, undefined)
+  assert.doesNotMatch(JSON.stringify(f.packets), /顶层项目指令|PRIVATE/)
+  assert.match(JSON.stringify(f.packets), /r1/)
+  assert.match(f.packets[0].messages[0].content, /不要逐条抄写/)
+})
+
+test('Pi 提供八个原生会话树工具，只接收经本次执行绑定的调用', async () => {
+  const f = capture((_, i) =>
+    i === 0
+      ? frames('', [{ name: 'fork_tree', args: { from: { response: 'this' }, name: '备选' } }])
+      : frames('创建完成'),
+  )
+  const tree = await createTreesCore({
+    model: 'm',
+    ...createPi({ connection: () => fixture, fetch: f.fetch }),
+  })
+  await tree.send({ to: tree.initialBranchId, text: '创建备选' })
+  await tree.idle()
+  assert.deepEqual(
+    f.packets[0].tools?.map((t) => t.function.name),
+    [
+      'list_branches',
+      'read_tree',
+      'search_tree',
+      'ask_context',
+      'fork_tree',
+      'send_branch',
+      'check_delivery',
+      'compress_context',
+    ],
+  )
+  const [a, b] = (await tree.snapshot()).branches
+  assert.equal(b.name, '备选')
+  assert.equal(f.packets.length, 2)
+  assert.match(f.packets[1].messages.at(-1)?.content ?? '', new RegExp(b.id))
+  assert.equal((await tree.history({ current: a.id }))[1].calls?.[0].state, 'done')
+  assert.equal((await tree.history({ current: b.id })).length, 2)
+  await tree.close()
+})
+
+test('每轮公开真实窗口与预留量，UTF-8 字节硬上限单独计算，未知窗口不捏造 token 精度', async () => {
+  const f = capture(() => frames('好'))
+  const provider = createPi({
+    connection: (id) => ({
+      ...fixture,
+      contextWindow: id === 'unreported' ? undefined : fixture.contextWindow,
+      maxBatchBytes: 8,
+    }),
+    fetch: f.fetch,
+  })
+  const tree = await createTreesCore({ model: 'm', ...provider })
+  const a = tree.initialBranchId
+  await tree.send({ to: a, text: '你好' })
+  await tree.idle()
+  assert.match(f.packets[0].messages[0].content, /64000/)
+  assert.match(f.packets[0].messages[0].content, /2048/)
+  await tree.control({
+    kind: 'model',
+    branch: a,
+    model: 'unreported',
+    guard: await tree.guard(a, 'model'),
+  })
+  await tree.send({ to: a, text: '测试' })
+  await tree.idle()
+  assert.match(f.packets[1].messages[0].content, /未知/)
+  await tree.send({ to: a, text: '测试📝' })
+  await tree.idle()
+  assert.equal(f.packets.length, 2)
+  assert.equal((await tree.snapshot()).branches[0].overflow?.unit, 'bytes')
+  await tree.close()
+})
+
+test('并发名额限制实际请求，父响应交给工具时释放名额供独立问答使用', async () => {
+  const start = Promise.withResolvers<void>(),
+    go = Promise.withResolvers<void>()
+  const f = capture(async (packet, i) => {
+    if (i === 0) {
+      start.resolve()
+      await go.promise
+      const row = JSON.parse(packet.messages.at(-1)?.content ?? '{}')
+      return frames('', [
+        {
+          name: 'ask_context',
+          args: { question: '原话', range: { on: { current: row.branch }, through: row.record } },
+        },
+      ])
+    }
+    if (!packet.tools) return frames('{"answer":"材料不足","evidence":[]}')
+    return frames('完成')
+  })
+  const tree = await createTreesCore({
+    model: 'm',
+    maxCalls: 5,
+    ...createPi({ connection: () => fixture, fetch: f.fetch, parallelism: 1 }),
+  })
+  const a = tree.initialBranchId
+  await tree.send({ to: a, text: '请问' })
+  await start.promise
+  await tree.fork({ from: { start: a }, task: '另一项' })
+  await new Promise<void>((done) => setImmediate(done))
+  const launched = f.packets.length
+  go.resolve()
+  await tree.idle()
+  assert.equal(launched, 1)
+  assert.equal(f.packets.length, 4)
+  assert.equal((await tree.snapshot()).allowance?.used, 4)
+  await tree.close()
+})
+
+test('Pi 空历史也超过本地输入字节预算时可按序恢复，不能把未知窗口当作超限', async () => {
+  let to = ''
+  const source = '约束'.repeat(4500)
+  const f = capture((_, i) =>
+    i === 0
+      ? frames('', [{ name: 'send_branch', args: { to, message: { text: source } } }])
+      : frames('已处理'),
+  )
+  const pi = createPi({
+    connection: (id) => ({ ...fixture, contextWindow: id === '小' ? 10000 : 100000, maxTokens: 1000 }),
+    fetch: f.fetch,
+  })
+  const tree = await createTreesCore({ model: '大', ...pi })
+  to = (await tree.fork({ from: { start: tree.initialBranchId }, model: '小' })).branchId
+  await tree.send({ to: tree.initialBranchId, text: '分发' })
+  await tree.idle()
+  const branch = (await tree.snapshot()).branches[1]
+  assert.equal(branch.overflow?.unit, 'bytes')
+  const key = branch.queue[0]
+  assert.equal(branch.overflow?.referenceId, key)
+  await tree.control({
+    branch: to,
+    kind: 'acceptReference',
+    confirmed: true,
+    messageId: key,
+    guard: await tree.guard(to, 'acceptReference', key),
+  })
+  await tree.idle()
+  const task = JSON.stringify(f.packets.at(-1)?.messages)
+  assert.ok(task.includes(key) && task.includes('attachment') && !task.includes(source))
+  assert.equal((await tree.delivery(key)).receivedAs, 'reference')
+  await tree.close()
+  const unknown = createPi({ connection: () => ({ ...fixture, contextWindow: undefined }) })
+  assert.equal(
+    unknown.measure({ branch: to, model: '?', records: [], selection: [], purpose: 'task' }).window,
+    undefined,
+  )
+})
+test('历史答复保持原文，紧随其后的工具结果、来信和续接请求标明上一条助手记录', async () => {
+  const f = capture((_, index) =>
+    index === 0
+      ? frames('开始检查', [{ name: 'list_branches', args: {} }])
+      : frames(index === 1 ? '查完了' : '收到'),
+  )
+  const tree = await createTreesCore({
+    model: 'm',
+    ...createPi({ connection: () => fixture, fetch: f.fetch }),
+  })
+  const branch = tree.initialBranchId
+  await tree.send({ to: branch, text: '查一下' })
+  await tree.idle()
+  await tree.send({ to: branch, text: '下一步' })
+  await tree.idle()
+  const rows = await tree.history({ current: branch })
+  const messages = f.packets[2].messages
+  const answers = messages.filter((m) => m.role === 'assistant')
+  assert.deepEqual(
+    answers.map((m) => m.content),
+    ['开始检查', '查完了'],
+  )
+  const tool = messages.find((m) => m.role === 'tool')
+  assert.ok(tool)
+  const meta = (record: string) => ({ record, branch })
+  assert.deepEqual(JSON.parse(tool.content).previousResponse, meta(rows[1].id))
+  const next = JSON.parse(messages.at(-1)?.content ?? '{}')
+  assert.deepEqual(next.previousResponse, meta(rows[2].id))
+  assert.equal(next.text, '下一步')
+  assert.equal(next.record, rows[3].id)
+  assert.ok(messages[0].content.includes('previousResponse'))
+  await tree.close()
+})
+test('截断后继续仍标明半条响应，重建下轮历史时保留续接位置', async () => {
+  const f = capture((_, index) => (index === 0 ? frames('未完', [], 'length') : frames('补全')))
+  const tree = await createTreesCore({
+    model: 'm',
+    ...createPi({ connection: () => fixture, fetch: f.fetch }),
+  })
+  const branch = tree.initialBranchId
+  await tree.send({ to: branch, text: '写一段' })
+  await tree.idle()
+  const [, part] = await tree.history({ current: branch })
+  await tree.control({ branch, kind: 'continue', guard: await tree.guard(branch, 'continue') })
+  await tree.idle()
+  const request = f.packets[1].messages.at(-1)
+  assert.ok(request)
+  assert.equal(request.role, 'user')
+  assert.match(request.content, /^\[Trees 恢复请求\]/)
+  assert.deepEqual(JSON.parse(request.content.slice(request.content.indexOf('{'))), {
+    previousResponse: { branch, record: part.id, interrupted: true },
+  })
+  await tree.send({ to: branch, text: '谢谢' })
+  await tree.idle()
+  assert.ok(f.packets[2].messages.some((m) => m.content === request.content))
+  await tree.close()
+})
+test('调用后才流出的文字不进入本次响应摘要，结束后原记录仍完整', async () => {
+  const f = capture((packet, index) =>
+    index === 0
+      ? frames(
+          '之前🧭',
+          [{ name: 'compress_context', args: { selection: { response: 'this' } } }],
+          'tool_calls',
+          '之后的补充',
+        )
+      : frames(packet.tools?.length ? '继续' : '已压缩'),
+  )
+  const tree = await createTreesCore({
+    model: 'm',
+    ...createPi({ connection: () => fixture, fetch: f.fetch }),
+  })
+  const a = tree.initialBranchId
+  await tree.send({ to: a, text: '只整理本轮文字' })
+  await tree.idle()
+  const before = f.packets.find((p) => !p.tools)
+  assert.ok(before)
+  const material = JSON.parse(before.messages.at(-1)?.content ?? '{}')
+  assert.equal(material.records.length, 1)
+  assert.equal(material.records[0].text, '之前🧭')
+  assert.equal(material.records[0].calls, undefined)
+  const note = (await tree.history({ current: a }))[1]
+  assert.ok(note.reference)
+  const [old] = await tree.history({ source: note.reference.source })
+  assert.equal(old.text, '之前🧭之后的补充')
+  assert.equal(old.calls?.[0].state, 'done')
+  await tree.close()
+})
+
+test('模型流超出体积或等待限制，保留已经产生的正文，不自动尝试，用户继续后释放的名额可再次使用', async () => {
+  for (const reason of ['provider_timeout', 'provider_too_large'] as const) {
+    let cancelled = false
+    const f = capture((_, i) => {
+      if (i > 0) return frames('继续完成')
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(
+            Buffer.from(
+              'data: ' +
+                JSON.stringify({
+                  id: 'short',
+                  object: 'chat.completion.chunk',
+                  model: 'fixture',
+                  created: 1,
+                  choices: [{ index: 0, delta: { role: 'assistant', content: '保留这段' } }],
+                }) +
+                '\n\n',
+            ),
+          )
+          if (reason === 'provider_too_large') c.enqueue(Buffer.alloc(4097))
+          else
+            setTimeout(() => {
+              if (!cancelled) c.close()
+            }, 360)
+        },
+        cancel() {
+          cancelled = true
+        },
+      })
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+    })
+    const tree = await createTreesCore({
+      model: 'm',
+      ...createPi({
+        parallelism: 1,
+        connection: () => fixture,
+        fetch: f.fetch,
+        responseLimits: { maxBytes: 4096, idleMs: 50 },
+      }),
+    })
+    const branch = tree.initialBranchId
+    await tree.send({ to: branch, text: '核对' })
+    await tree.idle()
+    assert.equal((await tree.snapshot()).branches[0].stopped, reason)
+    assert.ok(cancelled)
+    const lines = await tree.history({ current: branch })
+    assert.equal(lines[1].text, '保留这段')
+    assert.ok(lines[1].interrupted)
+    assert.equal(f.packets.length, 1)
+    await tree.control({ branch, kind: 'continue', guard: await tree.guard(branch, 'continue') })
+    await tree.idle()
+    assert.equal((await tree.history({ current: branch })).at(-1)?.text, '继续完成')
+    assert.equal(f.packets.length, 2)
+    await tree.close()
+  }
+})
+
+test('服务迟迟不返回响应头时关闭网络等待，不把服务异常正文给用户，也不创建空响应', async () => {
+  let count = 0
+  const adapter = createPi({
+    connection: () => fixture,
+    responseLimits: { idleMs: 30 },
+    fetch: async (_, init) =>
+      new Promise<Response>((_ok, reject) => {
+        count++
+        init?.signal?.addEventListener('abort', () => reject(Error('private transport detail')), {
+          once: true,
+        })
+      }),
+  })
+  await assert.rejects(adapter.probe('m', undefined, new AbortController().signal), /provider_timeout/)
+  const tree = await createTreesCore({ model: 'm', ...adapter })
+  const branch = tree.initialBranchId
+  await tree.send({ to: branch, text: '询问' })
+  await tree.idle()
+  const state = await tree.snapshot()
+  assert.equal(state.branches[0].stopped, 'provider_timeout')
+  assert.equal((await tree.history({ current: branch })).length, 1)
+  assert.doesNotMatch(JSON.stringify(state), /private transport detail/)
+  assert.equal(count, 2)
+  await tree.close()
+})

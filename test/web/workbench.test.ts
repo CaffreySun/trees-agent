@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { bench, button, click, shot } from '../support/browser.ts'
+
+test('配对、会话、发送、按段分叉、草稿、关系、跨窗口同步与重开', async (t) => {
+  const { window, provider, app } = await bench(t)
+  const page = await window()
+  await button(page, '新建会话').first().waitFor()
+  assert.equal(new URL(page.url()).hash, '')
+  await shot(page, 'welcome')
+  await click(page, '新建会话')
+  await page.getByLabel('会话名称').fill('列表页改版')
+  await click(page, '创建会话')
+  const composer = page.getByRole('textbox', { name: '消息' })
+  await composer.fill('请核对列表分页接口。')
+  await composer.press('Enter')
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  await composer.fill('留在原分支的草稿')
+  await shot(page, 'chat')
+  await click(page, '分叉')
+  await page.getByLabel('分支名称').fill('回归验证')
+  await click(page, '创建分支')
+  await page.getByRole('heading', { name: '回归验证', exact: true }).waitFor()
+  assert.equal(await composer.inputValue(), '')
+  assert.equal(provider.packets.length, 1)
+  const second = await window()
+  await second.getByText('列表页改版', { exact: true }).first().waitFor()
+  await click(page, '分支关系')
+  await page.getByRole('heading', { name: '分支关系' }).waitFor()
+  await shot(page, 'relations')
+  await click(page, '关闭分支关系')
+  await click(page, '起始分支')
+  assert.equal(await composer.inputValue(), '留在原分支的草稿')
+  await click(page, '分支操作')
+  await click(page, '重命名分支')
+  await page.getByLabel('分支名称').fill('前端实现')
+  await click(page, '保存')
+  await second.getByText('前端实现', { exact: true }).first().waitFor()
+  await page.reload()
+  await page.getByRole('heading', { name: '前端实现', exact: true }).waitFor()
+  assert.equal(await composer.inputValue(), '')
+  const all = await app.sessions.list()
+  assert.equal(all.items.length, 1)
+})
+
+test('新会话的首条任务按工作区保留，创建丢回执后先核对，用户确认投递也只使用派生的一次操作', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const page = await window()
+  let creation = '',
+    sends = 0,
+    creates = 0
+  await page.route('**/v1/sessions', async (route) => {
+    creates++
+    creation = route.request().postDataJSON().operationId
+    await route.fetch()
+    await route.abort()
+  })
+  await page.route('**/commands', async (route) => {
+    sends++
+    assert.equal(route.request().postDataJSON().operationId, creation + '.first')
+    await route.fetch()
+    await route.abort()
+  })
+  await click(page, '新建会话')
+  await page.getByLabel('会话名称').fill('任务入口')
+  const task = page.getByLabel('首条任务（可选）')
+  await task.fill('只读核查日志')
+  await page.keyboard.press('Escape')
+  await click(page, '新建会话')
+  assert.equal(await task.inputValue(), '只读核查日志')
+  await click(page, '创建并发送')
+  await page
+    .getByText(/会话已创建，首条消息待核对/)
+    .first()
+    .waitFor()
+  await button(page, '确认发送首条').waitFor()
+  assert.equal(provider.packets.length, 0)
+  await click(page, '确认发送首条')
+  await page.getByText('收到，已完成复核。').waitFor()
+  await page.locator('.queue').waitFor({ state: 'hidden' })
+  assert.equal(sends, 1)
+  assert.equal(creates, 1)
+  assert.equal(provider.packets.length, 1)
+  assert.equal((await app.sessions.list()).items.length, 1)
+  await page.unrouteAll()
+  await click(page, '新建会话')
+  assert.equal(await task.inputValue(), '')
+  await page.getByLabel('会话名称').fill('第二个任务')
+  await task.fill('第二个任务正文')
+  await click(page, '创建并发送')
+  await page.locator('.entry').getByText('第二个任务正文', { exact: true }).waitFor()
+  await page.getByText('收到，已完成复核。').waitFor()
+  assert.equal(provider.packets.length, 2)
+  assert.equal((await app.sessions.list()).items.length, 2)
+})
+test('同一分支不断更新时，慢历史先可见再追到最新版本', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const s = await app.sessions.create({ name: '慢读取' })
+  const a = s.initialBranchId
+  const page = await window()
+  await page.getByRole('textbox', { name: '消息', exact: true }).waitFor()
+  const loaded = Promise.withResolvers<void>()
+  const first = Promise.withResolvers<void>(),
+    rest = Promise.withResolvers<void>()
+  let reads = 0
+  await page.route('**/read', async (route) => {
+    if (route.request().postDataJSON().kind !== 'history') return route.continue()
+    const response = await route.fetch()
+    const item = await response.json()
+    if (!item.lines.some((r: { text: string }) => r.text === '第一轮'))
+      return route.fulfill({ response })
+    const index = ++reads
+    loaded.resolve()
+    await (index === 1 ? first : rest).promise
+    await route.fulfill({ response }).catch(() => {})
+  })
+  try {
+    await s.send({ to: a, text: '第一轮' })
+    await s.idle()
+    await loaded.promise
+    await s.send({ to: a, text: '第二轮' })
+    await s.idle()
+    await s.control({ kind: 'rename', branch: a, name: '已更新', guard: await s.guard(a, 'rename') })
+    await page.getByRole('heading', { name: '已更新', level: 1, exact: true }).waitFor()
+    first.resolve()
+    await page.locator('.entry').getByText('第一轮', { exact: true }).waitFor()
+    assert.equal(await page.locator('.entry').getByText('第二轮', { exact: true }).count(), 0)
+    rest.resolve()
+    await page.locator('.entry').getByText('第二轮', { exact: true }).waitFor()
+    assert.equal(provider.packets.length, 2)
+  } finally {
+    first.resolve()
+    rest.resolve()
+  }
+})
+
+test('首版没有写入时按原创建操作查明失败，保留可编辑的任务且不自动投递', async (t) => {
+  const { window, provider, app } = await bench(t)
+  const page = await window()
+  await click(page, '新建会话')
+  const name = page.getByLabel('会话名称'),
+    first = page.getByLabel('首条任务（可选）')
+  await name.fill('待核实')
+  await first.fill('不要提前发送')
+  const operations: string[] = []
+  await page.route('**/v1/sessions', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    operations.push(route.request().postDataJSON().operationId)
+    if (operations.length === 1) return route.abort()
+    return route.continue()
+  })
+  await page.route('**/catalog/operations/*', async (route) => {
+    assert.ok(
+      route
+        .request()
+        .url()
+        .endsWith('/' + operations[0]),
+    )
+    await route.fulfill({
+      json: { phase: 'failed', id: crypto.randomUUID(), error: 'missing_session_data' },
+    })
+  })
+  await click(page, '创建并发送')
+  await page
+    .getByText(/会话创建失败，已保留/)
+    .first()
+    .waitFor()
+  assert.equal(provider.packets.length, 0)
+  assert.equal((await app.sessions.list()).items.length, 0)
+  assert.equal(await name.inputValue(), '待核实')
+  assert.equal(await first.inputValue(), '不要提前发送')
+  assert.equal(await first.isEditable(), true)
+  await first.fill('重新确认的任务')
+  await click(page, '创建并发送')
+  await page.getByText('收到，已完成复核。').waitFor()
+  assert.equal(operations.length, 2)
+  assert.notEqual(operations[0], operations[1])
+  assert.equal(provider.packets.length, 1)
+  assert.match(JSON.stringify(provider.packets[0]), /重新确认的任务/)
+  assert.doesNotMatch(JSON.stringify(provider.packets[0]), /不要提前发送/)
+})

@@ -1,0 +1,237 @@
+import { type Draft, id, requireThat, type View } from './ledger.ts'
+import type {
+  Branch,
+  Delivery,
+  Fork,
+  Interval,
+  Item,
+  Line,
+  ManualRange,
+  Message,
+  Options,
+  Position,
+  Route,
+  Selection,
+} from './types.ts'
+export function enqueue(
+  d: Draft,
+  message: Message,
+  source?: {
+    actor: 'user' | 'agent'
+    from: string
+    sentAt: Route
+    reference?: import('./types.ts').Interval
+  },
+) {
+  const { to, text, skills, mentions } = message
+  requireThat(typeof text === 'string' && text.trim(), 'empty_message')
+  const messageId = id()
+  const delivery: Delivery = { messageId, actor: 'user', to, text, state: 'queued', ...source }
+  if (delivery.reference) delivery.reference = restrict(d, delivery.reference)
+  if (skills) delivery.skills = structuredClone(skills)
+  if (mentions) delivery.mentions = structuredClone(mentions)
+  d.put('deliveries', messageId, delivery)
+  const b = d.edit('branches', to)
+  b.queue.push(messageId)
+  b.revision = (b.revision ?? 0) + 1
+  delete b.paused
+  return { messageId, to }
+}
+export function at(s: View, b: Branch): Route {
+  return { branch: b.id, source: b.source, record: b.tip ? s.get('nodes', b.tip).record : null }
+}
+export function position(s: View, selection: Selection): Position {
+  requireThat(
+    (typeof selection?.current === 'string') !== (typeof selection?.source === 'string'),
+    'invalid_source',
+  )
+  return s.get(
+    'sources',
+    selection.current ? s.get('branches', selection.current).source : (selection.source ?? ''),
+  )
+}
+export function nodes(s: View, tip: string | null) {
+  const reverse: string[] = [],
+    seen = new Set<string>()
+  for (let p = tip; p; p = s.get('nodes', p).prev) {
+    requireThat(!seen.has(p), 'cycle')
+    seen.add(p)
+    reverse.push(p)
+  }
+  return reverse.reverse()
+}
+// A reusable reference names only its original interval. Its context is a different, full path.
+export function restrict(d: Draft, range: Interval): Interval {
+  const pos = d.get('sources', range.source)
+  const path = nodes(d, pos.tip)
+  const start = path.indexOf(range.first),
+    end = path.indexOf(range.last)
+  const low = pos.bounds ? path.indexOf(pos.bounds.first) : 0
+  requireThat(low >= 0 && start >= low && end >= start, 'outside_range')
+  if (low === start && pos.tip === range.last) return range
+  const source = id()
+  d.put('sources', source, {
+    ...pos,
+    tip: range.last,
+    bounds: { first: range.first, context: pos.bounds?.context ?? range.source },
+  })
+  return { ...range, source }
+}
+export function history(s: View, selection: Selection): Line[] {
+  const pos = position(s, selection)
+  const source = selection.source ?? s.get('branches', pos.branch).source
+  let segment = '',
+    previous = ''
+  const path = nodes(s, pos.tip)
+  const first = pos.bounds ? path.indexOf(pos.bounds.first) : 0
+  requireThat(first >= 0, 'corrupt_source')
+  return path.slice(first).map((node) => {
+    const record = s.get('records', s.get('nodes', node).record)
+    if (
+      !segment ||
+      ['omit', 'summary'].includes(record.kind) ||
+      ['summary', 'omit'].includes(previous) ||
+      (record.kind === 'message' &&
+        (previous !== 'message' ||
+          record.branch !== s.get('records', s.get('nodes', segment).record).branch))
+    )
+      segment = node
+    previous = record.kind
+    const active = record.executionId && !s.get('executions', record.executionId).finished
+    const calls = record.calls?.map((c) =>
+      pos.omitted.includes(record.id + '/' + c.id) ? { ...c, omitted: true } : c,
+    )
+    return {
+      ...record,
+      node,
+      source,
+      segment,
+      ...(calls ? { calls } : {}),
+      ...(active ? { inProgress: true } : {}),
+    }
+  })
+}
+export function move(d: Draft, b: Branch, tip: string | null, omitted: string[] = []) {
+  b.tip = tip
+  b.source = id()
+  d.put('sources', b.source, { branch: b.id, tip, omitted })
+}
+export function add(d: Draft, b: Branch, body: Omit<Item, 'id' | 'branch' | 'created'>) {
+  const record = id(),
+    node = id()
+  d.put('records', record, { ...body, id: record, branch: b.id, created: Date.now() })
+  d.put('nodes', node, { id: node, prev: b.tip, record })
+  move(d, b, node, d.get('sources', b.source).omitted)
+  return record
+}
+export function fork(
+  d: Draft,
+  request: Fork,
+  options: Options,
+  sender?: Branch,
+): { branchId: string; messageId?: string; to?: string } {
+  const { from, task } = request
+  const pos: Position =
+    'start' in from ? { branch: from.start, tip: null, omitted: [] } : position(d, from)
+  const parent = d.get('branches', pos.branch)
+  const tip = 'start' in from ? null : history(d, from).find((r) => r.id === from.record)?.node
+  requireThat(tip !== undefined, 'stale_point')
+  const record = tip ? d.get('nodes', tip).record : null
+  const branchId = id()
+  const base = 'start' in from ? parent.source : (from.source ?? parent.source)
+  const included = new Set(nodes(d, tip).map((p) => d.get('nodes', p).record))
+  const omitted = pos.omitted.filter((k) => included.has(k.split('/')[0]))
+  const whole = d.get('sources', base)
+  const source = !whole.bounds && whole.tip === tip ? base : id()
+  if (source !== base) d.put('sources', source, { branch: parent.id, tip, omitted })
+  const origin = { branch: parent.id, source, record }
+  const model = request.model ?? parent.model
+  const inherit = model === parent.model
+  const b: Branch = {
+    id: branchId,
+    origin,
+    name: request.name?.trim() || '分支 ' + (d.all('branches').length + 1),
+    model,
+    modelTarget: inherit ? parent.modelTarget : options.modelTarget?.(model),
+    thinking: inherit ? parent.thinking : undefined,
+    tip,
+    source: '',
+    queue: [],
+  }
+  move(d, b, tip, omitted)
+  const active = record ? d.get('records', record).executionId : undefined
+  if (active && !d.get('executions', active).finished) b.active = active
+  d.put('branches', branchId, b)
+  const sent =
+    task !== undefined
+      ? enqueue(
+          d,
+          { ...(typeof task === 'string' ? { text: task } : task), to: branchId },
+          sender ? { actor: 'agent', from: sender.id, sentAt: at(d, sender) } : undefined,
+        )
+      : {}
+  return { branchId, ...sent }
+}
+
+export function manual(s: View, branch: string, range: ManualRange, current = true) {
+  const position = s.get('sources', range.view)
+  requireThat(!position.bounds && position.branch === branch, 'invalid_source')
+  const view = history(s, { source: range.view })
+  const start = view.findIndex((r) => r.segment === range.firstSegment)
+  const end = view.findLastIndex((r) => r.segment === range.lastSegment)
+  requireThat(start !== -1 && end >= start, 'invalid_range')
+  const first = view[start].node
+  let last = view[end].node
+  if (current) {
+    const live = history(s, { current: branch })
+    const i = live.findIndex((v) => v.node === first),
+      j = live.findIndex((v) => v.node === last)
+    requireThat(i !== -1 && j >= i, 'stale_range')
+    last = live[live.findLastIndex((r) => r.segment === live[j].segment)].node
+  }
+  return { first, last, source: current ? s.get('branches', branch).source : range.view }
+}
+export function replace(
+  d: Draft,
+  branch: string,
+  range: import('./types.ts').Interval,
+  mode: 'summary' | 'omit',
+  summary?: string,
+  automatic = false,
+) {
+  const b = d.edit('branches', branch),
+    before = b.source
+  const path = nodes(d, b.tip)
+  const start = path.indexOf(range.first),
+    end = path.indexOf(range.last)
+  requireThat(start >= 0 && end >= start, 'stale_range')
+  const reference = restrict(d, { first: range.first, last: range.last, source: before })
+  requireThat(mode === 'omit' || summary?.trim(), 'empty_summary')
+  b.tip = d.get('nodes', range.first).prev
+  const record = add(d, b, {
+    kind: mode,
+    text: mode === 'omit' ? '已主动省略 ' + (end - start + 1) + ' 条记录，可查看原文' : (summary ?? ''),
+    reference,
+    ...(automatic ? { automatic: true } : {}),
+  })
+  if (end + 1 < path.length) {
+    for (const previous of path.slice(end + 1)) {
+      const node = id()
+      d.put('nodes', node, { id: node, prev: b.tip, record: d.get('nodes', previous).record })
+      b.tip = node
+    }
+    move(d, b, b.tip, d.get('sources', before).omitted)
+  }
+  const key = id()
+  d.put('replacements', key, {
+    id: key,
+    branch,
+    mode,
+    before,
+    after: b.source,
+    record,
+    range: reference,
+    automatic,
+  })
+  return { record, source: b.source, replacement: key }
+}

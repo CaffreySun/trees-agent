@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { directions, geometry } from '../../src/web/state/graph.ts'
+import { edit, initial, input, replaceToken, trigger } from '../../src/web/state/input.ts'
+import { projectLabels } from '../../src/web/state/projects.ts'
+
+test('项目同名时显示足以区分的上级目录，普通项目仍显示短名', () => {
+  assert.deepEqual(projectLabels(['/team/red/app', '/team/blue/app', '/team/docs']), [
+    'red/app',
+    'blue/app',
+    'docs',
+  ])
+  assert.deepEqual(projectLabels(['/one/web/app', '/two/web/app', '/two/server/app']), [
+    'one/web/app',
+    'two/web/app',
+    'server/app',
+  ])
+  assert.deepEqual(projectLabels(['/app', '/else/app']), ['/app', 'else/app'])
+})
+
+test('草稿基于分支隔离，发送后继续写下一条。断线只查回执，迟到的结果不会清除新草稿', () => {
+  let state = input(initial, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '投递', skills: ['项目/review'] },
+  })
+  state = input(state, { type: 'begin', branch: 'a', operationId: 'one' })
+  assert.deepEqual(state.drafts.a, { text: '' })
+  assert.equal(state.outbox.one.draft.text, '投递')
+  state = input(state, { type: 'edit', branch: 'b', draft: { text: '另一个分支' } })
+  state = input(state, { type: 'edit', branch: 'a', draft: { text: '补充' } })
+  state = input(state, { type: 'uncertain', operationId: 'one' })
+  assert.equal(state.outbox.one.state, 'checking')
+  state = input(state, { type: 'ack', operationId: 'one' })
+  assert.equal(state.drafts.a.text, '补充')
+  assert.equal(state.drafts.b.text, '另一个分支')
+  assert.deepEqual(state.outbox, {})
+  assert.equal(input(state, { type: 'failed', operationId: 'one' }), state)
+})
+test('输入法候选按光标前文本识别，路径和邮箱留在正文。命令保留原草稿，分支标识随文字移动', () => {
+  for (const text of ['地址 a@b', 'src/web', 'https://a.com', '/tmp/one', '@x y'])
+    assert.equal(trigger({ text }, text.length), undefined)
+  const token = trigger({ text: '请查@接的情况' }, 4)
+  assert.deepEqual(token, { symbol: '@', query: '接', start: 2, end: 4 })
+  assert.ok(token)
+  const next = replaceToken({ text: '请查@接的情况', skills: ['审查'] }, token, {
+    kind: 'branch',
+    label: '接口',
+    id: '目标',
+  })
+  assert.equal(next.text, '请查@接口 的情况')
+  assert.deepEqual(next.mentions, [{ kind: 'branch', id: '目标', span: [2, 5] }])
+  assert.equal(trigger(next, 4), undefined)
+  const draft = edit(next, '请先查@接口 的情况')
+  assert.deepEqual(draft.mentions?.[0].span, [3, 6])
+  assert.equal(edit(draft, '请先查@界面 的情况').mentions?.length, 0)
+  const command = edit(draft, draft.text + ' /分叉')
+  const match = trigger(command, command.text.length)
+  assert.ok(match)
+  const kept = replaceToken(command, match)
+  assert.equal(kept.text, draft.text + ' ')
+  assert.equal(kept.mentions?.[0].id, '目标')
+  assert.deepEqual(kept.skills, ['审查'])
+})
+
+test('空上下文从会话根分出，深层后代不重叠，消息按投递 ID 和方向计数', () => {
+  const rows = [
+    { id: 'A' },
+    { id: 'B', origin: { branch: 'A', record: 'one' } },
+    { id: 'C', origin: { branch: 'B', record: null } },
+    { id: 'D', origin: { branch: 'B', record: 'two' } },
+  ]
+  const layout = geometry(rows, 'D')
+  assert.deepEqual(
+    layout.nodes.map((x) => [x.id, x.depth, x.active]),
+    [
+      ['A', 1, true],
+      ['B', 2, true],
+      ['D', 3, true],
+      ['C', 1, false],
+    ],
+  )
+  assert.notEqual(layout.nodes[0].y, layout.nodes.at(-1)?.y)
+  const link = { from: 'A', to: 'D', messageId: '1', state: 'queued' }
+  const ways = directions([
+    link,
+    link,
+    { ...link, state: 'written', messageId: '2' },
+    { ...link, from: 'D', to: 'A', messageId: '3' },
+    { ...link, from: 'D', to: 'C', messageId: '4', state: 'cancelled' },
+  ])
+  assert.deepEqual(
+    ways.map((d) => [d.from, d.to, d.queued, d.written]),
+    [
+      ['A', 'D', 1, 1],
+      ['D', 'A', 1, 0],
+    ],
+  )
+})
+
+test('首条任务按工作区暂存，只有同一次创建能接走草稿，迟到确认不能覆盖新任务', () => {
+  let state = initial
+  for (const workspace of ['甲', '乙'])
+    state = input(state, {
+      type: 'prepare',
+      workspace,
+      value: { name: '同名', task: '给' + workspace, operationId: workspace },
+    })
+  const created = {
+    type: 'created' as const,
+    workspace: '甲',
+    branch: 'a',
+    operationId: '甲',
+    check: true,
+  }
+  assert.equal(input(state, { ...created, operationId: '乙' }), state)
+  state = input(state, created)
+  assert.deepEqual(state.outbox['甲.first'], { draft: { text: '给甲' }, branch: 'a', state: 'checking' })
+  assert.equal(state.openings.乙.task, '给乙')
+  assert.equal(state.openings.甲, undefined)
+  state = input(state, {
+    type: 'prepare',
+    workspace: '甲',
+    value: { name: '下一个会话', task: '新要求' },
+  })
+  assert.equal(input(state, created), state)
+  assert.equal(input(state, { type: 'ack', operationId: '甲.first' }).openings.甲.task, '新要求')
+})

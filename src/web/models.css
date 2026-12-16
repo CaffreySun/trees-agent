@@ -1,0 +1,323 @@
+.local-services {
+  color: var(--muted);
+  font-size: 13px;
+}
+.local-services button {
+  border-radius: 20px;
+  color: var(--accent);
+  background: var(--mint);
+  padding: 5px 13px;
+}
+
+.modal.medium {
+  width: min(676px, calc(100% - 32px));
+}
+.provider-intro h3,
+.model-head h3 {
+  font-size: 17px;
+  margin-bottom: 4px;
+}
+.provider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.provider-grid button,
+.provider-host,
+.provider-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+.provider-grid button {
+  padding: 12px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  line-height: 1.45;
+}
+.provider-grid button:where(:hover) {
+  background: var(--nav);
+  border-color: var(--line-strong);
+}
+.provider-grid button > svg {
+  color: var(--faint);
+  width: 15px;
+}
+.provider-grid b,
+.provider-grid small {
+  display: block;
+}
+.modal .provider-grid small {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.provider-mark {
+  --brand: var(--muted);
+  display: inline-grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--brand) 11%, var(--bg));
+  color: var(--brand);
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  flex: none;
+  font-size: 19px;
+  font-weight: 680;
+  line-height: 1;
+}
+.provider-mark[data-vendor="openai"],
+.provider-mark[data-vendor="xai"] {
+  --brand: var(--fg);
+}
+.provider-mark[data-vendor="deepseek"],
+.provider-mark[data-vendor="google"] {
+  --brand: light-dark(#2758d6, #81a6ff);
+}
+.provider-mark[data-vendor="anthropic"],
+.provider-mark[data-vendor="minimax-cn"] {
+  --brand: light-dark(#b4512f, #ffab8b);
+}
+.provider-mark[data-vendor="dashscope"],
+.provider-mark[data-vendor="qwen-token-plan-cn"] {
+  --brand: light-dark(#6849ca, #bcacff);
+}
+.provider-mark[data-vendor="moonshotai-cn"],
+.provider-mark[data-vendor="zai-coding-cn"] {
+  --brand: light-dark(#1c6787, #8ed9ee);
+}
+.provider-mark[data-vendor="anthropic"] {
+  font-family: Georgia, serif;
+  font-size: 23px;
+}
+.provider-mark[data-vendor="google"] {
+  font-size: 26px;
+}
+.modal p > svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+}
+.modal .privacy {
+  display: grid;
+  gap: 8px;
+}
+.privacy p {
+  max-width: 65ch;
+}
+.privacy p svg {
+  margin-right: 6px;
+}
+.model-picker {
+  display: grid;
+  gap: 9px;
+}
+.filter-models {
+  position: relative;
+}
+.modal .filter-models > svg {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  left: 11px;
+  color: var(--muted);
+}
+.filter-models input[type="search"] {
+  width: 100%;
+  padding-left: 36px;
+}
+.models-scroll {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  max-height: min(32dvh, 305px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.models-scroll > p {
+  padding: 14px;
+}
+.model-option {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.model-option + .model-option {
+  border-top: 1px solid var(--line);
+}
+.model-option:hover {
+  background: var(--nav);
+}
+.model-option[data-selected="true"] {
+  background: color-mix(in srgb, var(--mint) 60%, var(--bg));
+}
+.model-option[data-added="true"] {
+  opacity: 0.65;
+  cursor: default;
+}
+.modal .model-option small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.modal small.model-default {
+  color: var(--accent);
+  margin-top: 0;
+}
+.advanced {
+  display: block;
+}
+.advanced summary {
+  padding: 3px 0;
+}
+.advanced[open] > * + * {
+  margin-top: 10px;
+}
+.modal header.model-head {
+  padding: 0;
+  border: 0;
+}
+.connection-group {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.connection-group .provider-bar {
+  padding: 14px;
+  background: var(--nav);
+}
+.provider-bar > span:last-child {
+  font-size: 12px;
+}
+.connection-row {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--line);
+}
+.connection-row strong {
+  overflow-wrap: anywhere;
+}
+.model-actions,
+.key-bar.row {
+  gap: 4px;
+  margin-left: -6px;
+}
+.model-actions button,
+.key-bar button {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 5px 7px;
+}
+.model-actions button:hover,
+.key-bar button:hover {
+  color: var(--accent);
+}
+.key-bar.row {
+  margin: 0;
+  border-top: 1px solid var(--line);
+  padding: 9px 14px;
+}
+@media (max-width: 560px) {
+  .modal.medium {
+    width: calc(100% - 16px);
+  }
+  .provider-grid {
+    gap: 6px;
+  }
+  .provider-grid button {
+    padding: 11px 8px;
+    gap: 7px;
+    align-items: center;
+    font-size: 13px;
+  }
+  .provider-grid .provider-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    font-size: 16px;
+  }
+  .provider-grid button > svg {
+    display: none;
+  }
+  .model-option {
+    padding: 10px;
+  }
+  .provider-bar {
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .provider-bar > .grow {
+    min-width: 120px;
+  }
+  .provider-bar > span:last-child {
+    flex: none;
+  }
+  .key-bar > .grow {
+    flex-basis: 100%;
+  }
+  .model-head p {
+    display: none;
+  }
+}
+
+.compose-actions .effort {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 6px 8px;
+  white-space: nowrap;
+  border-radius: 8px;
+}
+.effort select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.effort:focus-within {
+  outline: 2px solid var(--green);
+}
+.effort:not([data-fixed="true"]):hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+.compose-actions .effort svg:last-of-type,
+.compose-actions .model-btn svg:last-child {
+  width: 13px;
+}
+.compose-actions > button.icon {
+  flex: none;
+}
+.compose-actions button.model-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+@media (max-width: 660px) {
+  .effort-name {
+    display: none;
+  }
+  .compose-actions.row {
+    gap: 3px;
+  }
+  .compose-actions .effort,
+  .compose-actions button.model-btn {
+    padding-inline: 5px;
+    gap: 5px;
+  }
+  .compose-actions button.model-btn svg:first-child {
+    display: none;
+  }
+}

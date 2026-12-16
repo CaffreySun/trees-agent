@@ -1,0 +1,338 @@
+export type Id = string
+export interface Input {
+  text: string
+  skills?: string[]
+  mentions?: { kind: 'branch' | 'path'; id: string; span?: [number, number] }[]
+}
+export interface Message extends Input {
+  to: Id
+  operationId?: Id
+}
+export interface Route {
+  branch: Id
+  record: Id | null
+  source: Id
+}
+export interface Delivery extends Input {
+  messageId: Id
+  to: Id
+  actor: 'user' | 'agent'
+  from?: Id
+  sentAt?: Route
+  reference?: Interval
+  state: 'queued' | 'cancelled' | 'written'
+  receivedAs?: 'text' | 'reference'
+  receivedAt?: Route
+}
+export type Thinking = 'off' | 'on' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export interface Branch {
+  modelTarget?: string
+  id: Id
+  name: string
+  model: string
+  thinking?: Thinking
+  tip: Id | null
+  queue: Id[]
+  origin?: Route
+  source: string
+  active?: string
+  paused?: boolean
+  interrupted?: Id
+  continuing?: boolean
+  next?: Id
+  epoch?: number
+  jobs?: Id[]
+  acknowledged?: Id
+  automatic?: Id
+  revision?: number
+  take?: { messages: Id[]; basis: string; reference?: boolean }
+  stopped?: string
+}
+export interface Receipt {
+  operationId: Id
+  version: number
+  record?: Id
+  source?: Id
+  replacement?: Id
+  messageId?: Id
+  branchId?: Id
+  to?: Id
+}
+export interface Operation extends Receipt {
+  digest: string
+  phase: 'done' | 'running' | 'failed' | 'cancelled'
+  attempt: number
+  result?: { record?: string; source?: string; replacement?: string; messageId?: string; to?: string }
+  error?: string
+}
+export interface Rows {
+  session: { initialBranchId: Id; allowance?: { used: number; limit: number; guard: string } }
+  nodes: Node
+  replacements: Replacement
+  records: Item
+  sources: Position
+  executions: Execution
+  branches: Branch
+  deliveries: Delivery
+  operations: Operation
+  jobs: Job
+  results: { text: string; truncated?: boolean }
+  cursors: { origin: string; offset: number }
+}
+export type Table = keyof Rows
+export interface Options {
+  model: string
+  thinking?: Thinking
+  sessionId?: string
+  storage?: Storage
+  initialState?: Saved | null
+  maxCalls?: number
+  pageChars?: number
+  measure?: (projection: Projection) => Capacity
+  /** Opaque binding for the destination authorized for this branch. */
+  modelTarget?: (model: string) => string | undefined
+  modelInfo?: (model: string) => { provider: string; model: string }
+  defaultThinking?: (model: string) => Thinking | undefined
+  maxBatchBytes?: (model: string) => number | undefined
+  generate?: (material: Material, signal: AbortSignal) => Promise<string>
+  execute?: (turn: Turn) => Promise<void>
+}
+
+export type Entry = { table: Table; key: Id; value: Rows[Table] }
+export interface Change {
+  sessionId: Id
+  changeId: Id
+  version: number
+  events: { table: Table; key: Id }[]
+}
+export interface Saved {
+  sessionId: Id
+  version: number
+  format: number
+  entries: Entry[]
+}
+export interface Commit extends Change {
+  baseVersion: number
+  format: number
+  put: Entry[]
+  remove: Pick<Entry, 'table' | 'key'>[]
+}
+export type Decision =
+  | { kind: 'committed'; changeId: Id; version: number }
+  | { kind: 'unknown' }
+  | { kind: 'rejected'; reason: string }
+export interface Storage {
+  confirmChange(change: Commit): Promise<Decision>
+  resolveChange(sessionId: Id, changeId: Id): Promise<Decision>
+}
+
+export type Selection = { current: Id; source?: never } | { source: Id; current?: never }
+export type Point = Selection & { record: Id }
+export interface Fork {
+  operationId?: Id
+  from: Point | { start: Id }
+  name?: string
+  model?: Id
+  task?: Input | string
+}
+export interface Position {
+  bounds?: { first: Id; context: Id }
+  branch: Id
+  tip: Id | null
+  omitted: string[]
+}
+export interface Node {
+  id: Id
+  record: Id
+  prev: Id | null
+}
+export interface Item extends Input {
+  id: Id
+  kind: 'message' | 'response' | 'summary' | 'omit'
+  branch: Id
+  created: number
+  messageId?: Id
+  actor?: 'agent' | 'user'
+  from?: Id
+  executionId?: Id
+  automatic?: boolean
+  attachment?: { characters: number; bytes: number }
+  calls?: Call[]
+  activity?: string
+  interrupted?: boolean
+  reference?: Interval
+}
+export interface Line extends Item {
+  inProgress?: boolean
+  node: Id
+  source: Id
+  segment: Id
+}
+export interface Execution {
+  id: Id
+  owner: Id
+  input: Id
+  batch: Id[]
+  capacity?: Capacity
+  record?: Id
+  finished: boolean
+  pendingReplacement?: { replacement: Id; callId: Id }
+  model: string
+  modelInfo?: { provider: string; model: string; target?: string }
+  thinking?: Thinking
+  error?: string
+}
+export interface Invocation {
+  id: Id
+  name: string
+  args: Record<string, unknown>
+}
+export interface Page {
+  origin: string
+  start: number
+  end: number
+  total: number
+  cursor?: string
+  reason?: 'batch_limit' | 'no_space'
+  expired?: boolean
+}
+export interface Outcome {
+  state: 'done' | 'error' | 'aborted'
+  text: string
+  truncated?: boolean
+  page?: Page
+}
+export interface Call extends Invocation {
+  progress?: string
+  omitted?: boolean
+  state: Outcome['state'] | 'pending' | 'running' | 'unknown' | 'skipped'
+  text?: string
+  truncated?: boolean
+  page?: Page
+}
+export interface Capacity {
+  input?: number
+  window?: number
+  reserve?: number
+  limit?: number
+  exact?: boolean
+  localBytes?: { input: number; limit: number }
+  fixed?: number
+}
+export type Projection = Omit<Material, 'purpose'> & { purpose: 'task' | Material['purpose'] }
+export interface Turn {
+  sessionId?: string
+  capacity?: Capacity
+  branch: string
+  model: string
+  thinking?: Thinking
+  executionId: string
+  signal: AbortSignal
+  records: Line[]
+  progress(callId: string, text: string): Promise<boolean>
+  respond(text: string, calls?: Invocation[], activity?: string): Promise<string | false>
+  invoke(id: string, textBeforeTools?: string): Promise<Outcome>
+  startCall(id: string): Promise<boolean>
+  finishCall(id: string, outcome: Outcome): Promise<boolean>
+}
+
+export interface Job {
+  id: Id
+  branch: Id
+  kind: 'omit' | 'summary' | 'send'
+  range: Interval
+  focus?: string
+  to?: Id
+  sentAt?: Route
+}
+export interface Material {
+  purpose: 'summary' | 'send' | 'question' | 'automatic'
+  model: string
+  thinking?: Thinking
+  branch: string
+  selection: string[]
+  records: Line[]
+  focus?: string
+  question?: string
+}
+export interface ManualRange {
+  view: string
+  firstSegment: string
+  lastSegment: string
+}
+export interface Interval {
+  first: string
+  last: string
+  source: string
+}
+export interface Replacement {
+  id: string
+  branch: string
+  mode: 'summary' | 'omit'
+  before: Id
+  after: Id
+  record: string
+  range: Interval
+  automatic: boolean
+}
+export type Control = { branch: Id; guard: string; operationId?: string } & (
+  | { kind: 'replace'; range: ManualRange; mode?: 'omit' | 'summary'; focus?: string }
+  | { kind: 'sendSummary'; range: ManualRange; to: string; focus?: string }
+  | { kind: 'cancelJob' | 'retryJob'; jobId: string }
+  | { kind: 'processPrefix'; messages: Id[] }
+  | { kind: 'acceptReference'; messageId: Id; confirmed: true }
+  | { kind: 'stop' | 'continue' | 'resume' | 'drain' }
+  | { kind: 'rename'; name: string }
+  | { kind: 'model'; model: string; thinking?: Thinking }
+  | { kind: 'cancelDelivery'; messageId: Id }
+  | { kind: 'sendDirect'; text: string; to: string }
+  | {
+      kind: 'forkSegment'
+      model?: string
+      at: { view: string; segment: string } | 'root'
+      name?: string
+      task?: Input | string
+    }
+)
+export type Action = { kind: Control['kind']; guard: string; target?: string }
+
+export type Span = { first: Id; last: Id }
+export type Path = Selection | { contextOf: Id }
+export type Area =
+  | { on: Path; span: Span }
+  | { on: Path; through: Id }
+  | { source: Id }
+  | { originalOf: Id; part?: Span }
+  | { compression: { latest: 'self' } | { at: Id } | { previousOf: Id }; full?: boolean; part?: Span }
+export type ReadTarget =
+  | { record: Id; result?: string; offset?: number; length?: number }
+  | { locations: Id; branch?: Id }
+  | { sharedAt: Point }
+  | { around: Point; before: number; after: number }
+  | { range: Area }
+  | { position: Point }
+  | { path: Path }
+export type Search = { term: string; scope: 'session' | Path | { range: Area }; references?: boolean }
+export interface Place extends Route {
+  current: boolean
+  replacement?: string
+}
+export interface Hit {
+  record: string
+  kind: Item['kind']
+  preview: string
+  locations: Place[]
+}
+export interface ReadResult {
+  branch?: string
+  source?: string
+  lines?: Line[]
+  record?: Item & { inProgress?: boolean }
+  locations?: Place[]
+  branches?: string[]
+  compression?: string
+  result?: Call
+  offset?: number
+  length?: number
+  total?: number
+}

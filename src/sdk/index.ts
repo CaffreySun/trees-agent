@@ -1,0 +1,453 @@
+import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  type Control,
+  createTreesCore,
+  type Fork,
+  type Input,
+  type Message,
+  type Thinking,
+  type Tree,
+} from '../core/index.ts'
+import { id, requireThat } from '../core/ledger.ts'
+import { createPi, type PiOptions } from '../pi/index.ts'
+import { localModels } from '../pi/local-catalog.ts'
+import { providerCatalog, resolveModel } from '../pi/providers.ts'
+import type { ApproveCommand } from '../policy/project-access.ts'
+import { openSessionStore, type SessionStore } from '../sqlite/index.ts'
+import { preferences } from './appearance.ts'
+import { type Checked, describe, type Listing, openCatalog } from './catalog.ts'
+import { type Configuration, connectionScope, openConfiguration } from './configuration.ts'
+import { lifecycle } from './lifecycle.ts'
+import { workspaceTools } from './workspace-tools.ts'
+
+export type { SessionInfo } from './catalog.ts'
+export type { Profile } from './configuration.ts'
+export type { WorkspaceEffect } from './workspace-tools.ts'
+
+export interface AppOptions extends Configuration {
+  approveCommand?: ApproveCommand
+  allowEffect?: (effect: import('./workspace-tools.ts').WorkspaceEffect) => boolean
+  fetch?: typeof fetch
+  parallelism?: number
+  responseLimits?: PiOptions['responseLimits']
+  maxCalls?: number
+  pageChars?: number
+}
+type InitialModel = { model: string; thinking?: Thinking }
+type Live = { tree: Tree; store: SessionStore; epoch: string }
+export function openTrees(options: AppOptions) {
+  return openApplication(options, connectionScope())
+}
+export function createWorkspaceOpener(options: Omit<AppOptions, 'workspace'>) {
+  const profiles = connectionScope()
+  return (
+    workspace: string,
+    permissions?: Pick<AppOptions, 'allowShell' | 'readOnly' | 'approveCommand'>,
+  ) => openApplication({ ...options, ...permissions, workspace }, profiles)
+}
+async function openApplication(options: AppOptions, profiles: ReturnType<typeof connectionScope>) {
+  const config = await openConfiguration(options, profiles)
+  const { workspaceId, data } = config
+  const trusted = options.trusted === true
+  const stopChecks = new AbortController()
+  const files = workspaceTools(options.workspace, {
+    lifetime: stopChecks.signal,
+    allowShell: config.allowShell,
+    readOnly: config.readOnly,
+    readSkill: config.readSkill,
+    allowEffect: options.allowEffect,
+    approveCommand: options.approveCommand,
+  })
+  const folder = join(data, 'sessions')
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  requireThat(realpathSync(folder) === folder, 'unsafe_data_directory')
+  const catalog = openCatalog(data, workspaceId)
+  const sessions = new Map<string, Promise<Live>>()
+  const listeners = new Set<() => void>()
+  let closed = false
+  function notify() {
+    for (const listener of listeners)
+      queueMicrotask(() => {
+        try {
+          listener()
+        } catch {}
+      })
+  }
+  function pathFor(key: string) {
+    config.checkData()
+    requireThat(/^[0-9a-f-]{36}$/.test(key) && realpathSync(folder) === folder, 'invalid_session_path')
+    const path = join(folder, key)
+    requireThat(!existsSync(path) || realpathSync(path) === path, 'unsafe_session_directory')
+    return path
+  }
+  function verify() {
+    requireThat(!closed, 'closed')
+    config.checkData()
+    requireThat(trusted, 'untrusted_workspace')
+    files.checkRoot()
+  }
+  const adapter = createPi({
+    parallelism: options.parallelism,
+    responseLimits: options.responseLimits,
+    connection: (model) => config.connection(model),
+    toolSchemas: files.toolSchemas,
+    instructions: (io) => {
+      verify()
+      return config.instructions(io.records)
+    },
+    tools: (io) => {
+      verify()
+      return Object.values(files.forBranch(io.branch, io.sessionId)).filter(files.enabled)
+    },
+    fetch: async (url, init) => {
+      verify()
+      return (options.fetch ?? fetch)(url, init)
+    },
+  })
+  async function load(key: string, creating?: InitialModel): Promise<Live> {
+    catalog.get(key)
+    const path = pathFor(key)
+    requireThat(creating || existsSync(join(path, 'state.db')), 'missing_session_data')
+    const store = openSessionStore(path)
+    try {
+      const item = catalog.get(key)
+      requireThat(
+        ['creating', 'live', 'archived', 'archiving', 'deleting'].includes(item.phase),
+        'not_ready',
+      )
+      const state = store.load(key)
+      requireThat(state || (creating && item.phase === 'creating'), 'missing_session_data')
+      const model = state ? 'restored' : (creating?.model ?? 'unconfigured')
+      const tree = await createTreesCore({
+        sessionId: key,
+        storage: store,
+        initialState: state,
+        model,
+        modelTarget: config.modelTarget,
+        thinking: creating?.thinking,
+        maxCalls: options.maxCalls ?? 64,
+        pageChars: options.pageChars,
+        ...adapter,
+      })
+      if (item.phase === 'creating') {
+        catalog.transition(key, 'live')
+        notify()
+      }
+      return { tree, store, epoch: id() }
+    } catch (error) {
+      store.close()
+      throw error
+    }
+  }
+  function acquire(key: string, creating?: InitialModel) {
+    requireThat(!closed, 'closed')
+    let active = sessions.get(key)
+    if (!active) {
+      active = load(key, creating)
+      sessions.set(key, active)
+      active.catch(() => {
+        if (sessions.get(key) === active) sessions.delete(key)
+      })
+    }
+    return active
+  }
+  async function open(key: string, creating?: InitialModel) {
+    requireThat(['live', 'archived', 'creating'].includes(catalog.get(key).phase), 'not_ready')
+    const live = await acquire(key, creating)
+    const { tree, epoch } = live
+    requireThat(['live', 'archived'].includes(catalog.get(key).phase), 'not_ready')
+    const subscriptions = new Set<() => void>()
+    let released = false
+    function check(write = false) {
+      requireThat(!closed && !released, 'closed')
+      const item = catalog.get(key)
+      requireThat(
+        item.phase === 'live' || (item.phase === 'archived' && !write),
+        item.phase === 'archived' ? 'archived' : 'not_ready',
+      )
+      if (write) verify()
+    }
+    async function input(body: Input) {
+      if (body.skills) for (const skill of body.skills) config.readSkill(skill)
+      if (body.mentions) {
+        const ids = new Set((await tree.snapshot()).branches.map((b) => b.id))
+        for (const m of body.mentions) {
+          if (m.kind === 'branch') requireThat(ids.has(m.id), 'missing_branches')
+          else requireThat(m.kind === 'path' && existsSync(files.allowedPath(m.id)), 'missing_path')
+        }
+      }
+    }
+    return {
+      id: key,
+      sessionId: key,
+      initialBranchId: tree.initialBranchId,
+      epoch,
+      subscribe(fn: Parameters<Tree['subscribe']>[0]) {
+        check()
+        const off = tree.subscribe(fn)
+        subscriptions.add(off)
+        return () => {
+          subscriptions.delete(off)
+          off()
+        }
+      },
+      async snapshot() {
+        check()
+        return { ...(await tree.snapshot()), epoch, info: describe(catalog.get(key)) }
+      },
+      async send(request: Message, modelGuard?: string) {
+        check(true)
+        if (!request.operationId || !(await tree.operation(request.operationId))) await input(request)
+        check(true)
+        return tree.send(request, modelGuard)
+      },
+      async control(cmd: Control) {
+        check(true)
+        if (cmd.kind === 'model' || cmd.kind === 'forkSegment') {
+          if (!cmd.operationId || !(await tree.operation(cmd.operationId))) {
+            if (cmd.model !== undefined)
+              resolveModel(config.connection(cmd.model), cmd.kind === 'model' ? cmd.thinking : undefined)
+            if (cmd.kind === 'forkSegment' && cmd.task && typeof cmd.task !== 'string')
+              await input(cmd.task)
+          }
+        }
+        check(true)
+        return tree.control(cmd)
+      },
+      async fork(req: Fork) {
+        check(true)
+        if (!req.operationId || !(await tree.operation(req.operationId))) {
+          if (req.task && typeof req.task !== 'string') await input(req.task)
+          if (req.model) config.connection(req.model)
+        }
+        check(true)
+        return tree.fork(req)
+      },
+      async release() {
+        released = true
+        for (const off of subscriptions) off()
+        subscriptions.clear()
+      },
+      async grant(guard: string, operationId?: string) {
+        check(true)
+        return tree.grant(guard, operationId)
+      },
+      async pauseAll(expected?: string, operationId?: string) {
+        check(true)
+        return tree.pauseAll(expected, operationId)
+      },
+      async impact() {
+        check()
+        return tree.impact()
+      },
+      async guard(...args: Parameters<Tree['guard']>) {
+        check()
+        return tree.guard(...args)
+      },
+      async turn(record: string) {
+        check()
+        return tree.turn(record)
+      },
+      async referenceProgress(messageId: string) {
+        check()
+        return tree.referenceProgress(messageId)
+      },
+      async delivery(...args: Parameters<Tree['delivery']>) {
+        check()
+        return tree.delivery(...args)
+      },
+      async replay(...args: Parameters<Tree['replay']>) {
+        check()
+        return tree.replay(...args)
+      },
+      async operation(...args: Parameters<Tree['operation']>) {
+        check()
+        return tree.operation(...args)
+      },
+      async read(...args: Parameters<Tree['read']>) {
+        check()
+        return tree.read(...args)
+      },
+      async savedResult(...args: Parameters<Tree['savedResult']>) {
+        check()
+        return tree.savedResult(...args)
+      },
+      async history(...args: Parameters<Tree['history']>) {
+        check()
+        return tree.history(...args)
+      },
+      async search(...args: Parameters<Tree['search']>) {
+        check()
+        return tree.search(...args)
+      },
+      async replacements(...args: Parameters<Tree['replacements']>) {
+        check()
+        return tree.replacements(...args)
+      },
+      async reconcile() {
+        check(true)
+        return tree.reconcile()
+      },
+      async idle() {
+        check()
+        return tree.idle()
+      },
+    }
+  }
+  async function dispose(key: string) {
+    const active = sessions.get(key)
+    if (!active) return
+    const { tree, store } = await active
+    try {
+      await tree.close()
+    } finally {
+      store.close()
+      sessions.delete(key)
+    }
+  }
+  const life = lifecycle({ catalog, acquire, dispose, pathFor, notify })
+  await life.recover()
+  return {
+    async workspace() {
+      requireThat(!closed, 'closed')
+      files.checkRoot()
+      return config.view(false)
+    },
+    async busy() {
+      return (await Promise.all(sessions.values())).some(({ tree }) => tree.busy())
+    },
+    async browse(parent?: string) {
+      verify()
+      return files.browse(parent)
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    settings: {
+      ...preferences(catalog, notify),
+      presets: providerCatalog,
+      async localModels(service: string) {
+        verify()
+        requireThat(!closed, 'closed')
+        return localModels(service, options.fetch ?? fetch, stopChecks.signal)
+      },
+      async probe(id: string, version: string, thinking?: Thinking) {
+        verify()
+        requireThat(!closed, 'closed')
+        requireThat(config.view(false).version === version, 'settings_changed')
+        const result = await adapter.probe(id, thinking, stopChecks.signal)
+        requireThat(config.view(false).version === version, 'settings_changed')
+        return result
+      },
+      async addPreset(...args: Parameters<typeof config.addPreset>) {
+        verify()
+        const view = config.addPreset(...args)
+        notify()
+        return view
+      },
+      async forget(...args: Parameters<typeof config.forget>) {
+        verify()
+        const view = config.forget(...args)
+        adapter.forgetContinuations()
+        notify()
+        return view
+      },
+      async setDefault(...args: Parameters<typeof config.setDefault>) {
+        verify()
+        const view = config.setDefault(...args)
+        notify()
+        return view
+      },
+      async supply(...args: Parameters<typeof config.supply>) {
+        verify()
+        const view = config.supply(...args)
+        adapter.forgetContinuations()
+        notify()
+        return view
+      },
+      async addConnection(...args: Parameters<typeof config.addConnection>) {
+        verify()
+        const view = config.addConnection(...args)
+        notify()
+        return view
+      },
+    },
+    sessions: {
+      ...life.methods,
+      async create({
+        name,
+        operationId,
+        model,
+        thinking,
+      }: {
+        name: string
+        operationId?: string
+        model?: string
+        thinking?: Thinking
+      }) {
+        verify()
+        const choice = model === undefined ? undefined : { model, thinking }
+        requireThat(choice || thinking === undefined, 'model_required')
+        let initial: InitialModel | undefined
+        if (!operationId || !catalog.operation(operationId)) {
+          const view = config.view(!choice)
+          if (choice) resolveModel(config.connection(choice.model), choice.thinking)
+          initial = choice ?? { model: view.model ?? 'unconfigured' }
+        }
+        const { item, repeated } = catalog.create(name, operationId, choice)
+        requireThat(item.phase !== 'deleted', 'missing_session')
+        requireThat(item.phase !== 'failed', 'creation_failed')
+        try {
+          return await open(item.id, repeated ? undefined : initial)
+        } catch (error) {
+          if (repeated || closed || catalog.get(item.id, true).phase !== 'creating') throw error
+          // A lost confirmation can follow a successful initial commit. Reopen without
+          // permission to initialize anything before treating creation as failed.
+          try {
+            return await open(item.id)
+          } catch (verification) {
+            if (!closed) catalog.failCreation(item.id, verification)
+            throw error
+          }
+        }
+      },
+      async open(key: string) {
+        return open(key)
+      },
+      async incomplete() {
+        return catalog.incomplete()
+      },
+      async list(options?: Listing) {
+        return catalog.list(options)
+      },
+      async operation(key: string) {
+        return catalog.operation(key)
+      },
+      async rename(request: Checked & { name: string }) {
+        const item = catalog.rename(request)
+        notify()
+        return item
+      },
+    },
+    async close() {
+      if (closed) return
+      closed = true
+      stopChecks.abort()
+      listeners.clear()
+      try {
+        const results = await Promise.allSettled([...sessions.keys()].map(dispose))
+        const failed = results.find((x) => x.status === 'rejected')
+        if (failed) throw failed.reason
+      } finally {
+        adapter.forgetContinuations()
+        catalog.close()
+      }
+    },
+  }
+}
+export type App = Awaited<ReturnType<typeof openTrees>>
+export type Session = Awaited<ReturnType<App['sessions']['open']>>

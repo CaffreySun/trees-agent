@@ -1,0 +1,674 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { type TestContext, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { openTrees } from '../../src/sdk/index.ts'
+import { capture, fixture, frames } from '../support/completions.ts'
+
+function env(t: TestContext) {
+  const home = mkdtempSync(join(tmpdir(), 'trees-app-')),
+    workspace = join(home, 'project'),
+    dataDir = join(home, 'trees')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(workspace)
+  writeFileSync(join(workspace, 'AGENTS.md'), '约定测试')
+  return { home, workspace, dataDir, trusted: true, connections: [{ id: 'local', ...fixture }] }
+}
+test('多面板共用一个执行实例，释放面板后会话继续，目录操作幂等，重开仍有旧凭据', async (t) => {
+  const options = env(t)
+  const f = capture(() => frames('已读'))
+  const open = () => openTrees({ ...options, fetch: f.fetch })
+  const app = await open()
+  const create = { name: '检查文件', operationId: 'create-project' }
+  const [one, duplicate] = await Promise.all([app.sessions.create(create), app.sessions.create(create)])
+  assert.equal(one.id, duplicate.id)
+  await assert.rejects(app.sessions.create({ ...create, name: '别的' }), /id_conflict/)
+  const [a, b] = await Promise.all([app.sessions.open(one.id), app.sessions.open(one.id)])
+  assert.equal(a.epoch, b.epoch)
+  const second = await open()
+  await assert.rejects(second.sessions.open(one.id), /session_busy/)
+  await second.close()
+  const msg = { operationId: 'msg-once', to: one.initialBranchId, text: '查看' }
+  const receipt = await one.send(msg)
+  await Promise.all([one.release(), duplicate.release(), a.release()])
+  await b.idle()
+  assert.equal((await b.delivery(receipt.messageId)).state, 'written')
+  assert.equal(f.packets.length, 1)
+  assert.match(f.packets[0].messages[0].content, /约定测试/)
+  const item = (await app.sessions.list({ term: '检查' })).items[0]
+  await app.sessions.rename({ ...item, name: '已核对' })
+  await assert.rejects(app.sessions.rename({ ...item, name: '覆盖' }), /revision_conflict/)
+  await app.close()
+  const reopened = await open()
+  const next = await reopened.sessions.open(one.id)
+  assert.notEqual(next.epoch, one.epoch)
+  assert.deepEqual(await next.send(msg), receipt)
+  await next.idle()
+  assert.equal(f.packets.length, 1)
+  assert.equal((await reopened.sessions.list()).items[0].name, '已核对')
+  await reopened.close()
+})
+
+test('归档预览须复核，中止后保留队列；恢复不重启，删除二次确认且只清理指定会话', async (t) => {
+  const options = env(t)
+  const start = Promise.withResolvers<void>()
+  const app = await openTrees({
+    ...options,
+    fetch: async (_, init) => {
+      start.resolve()
+      return new Promise<Response>((_, reject) =>
+        init?.signal?.addEventListener('abort', () => reject(Error('aborted'))),
+      )
+    },
+  })
+  t.after(() => app.close())
+  const session = await app.sessions.create({ name: '调研' })
+  const { id, initialBranchId: to } = session
+  const scope = app.sessions
+  await session.send({ to, text: '在途' })
+  await start.promise
+  const before = await scope.preview(id, 'archive')
+  await session.send({ to, text: '暂缓' })
+  await assert.rejects(scope.archive(before), /impact_changed/)
+  const impact = await scope.preview(id, 'archive')
+  assert.equal(impact.queued, 1)
+  assert.deepEqual(impact.running, [to])
+  const archived = await scope.archive(impact)
+  assert.equal(archived.archived, true)
+  await assert.rejects(session.send({ to, text: '禁止' }), /archived/)
+  assert.equal((await session.snapshot()).branches[0].queue.length, 1)
+  assert.equal((await scope.list()).items.length, 0)
+  const restored = await scope.restore(archived)
+  assert.equal(restored.archived, false)
+  await session.idle()
+  assert.equal((await session.snapshot()).branches[0].state, 'stopped')
+  const preview = await scope.preview(id, 'delete')
+  await assert.rejects(scope.delete({ ...preview, confirmed: false as true }), /confirmation_required/)
+  const other = await scope.create({ name: '不受影响' })
+  const request = { ...preview, confirmed: true, operationId: 'gone' } as const
+  assert.equal((await scope.delete(request)).phase, 'deleted')
+  assert.equal((await scope.delete(request)).phase, 'deleted')
+  assert.equal(existsSync(join(options.dataDir, 'sessions', id)), false)
+  assert.equal(existsSync(join(options.workspace, 'AGENTS.md')), true)
+  assert.equal((await other.snapshot()).branches.length, 1)
+  await assert.rejects(session.snapshot(), /missing_session/)
+  await app.close()
+})
+
+test('外观按用户保存，版本冲突和越界字号被拒绝，恢复默认不动其他配置', async (t) => {
+  const options = env(t)
+  const a = await openTrees(options)
+  const other = join(options.home, 'second')
+  mkdirSync(other)
+  const b = await openTrees({ ...options, workspace: other })
+  const initial = await a.settings.appearance()
+  const next = { ...initial.value, theme: 'dark' as const, code: { font: 'Menlo', px: 16 } }
+  await a.settings.setAppearance({ value: next, revision: initial.revision })
+  const saved = await b.settings.appearance()
+  assert.deepEqual(saved.value, next)
+  await assert.rejects(
+    a.settings.setAppearance({ revision: initial.revision, value: 'reset' }),
+    /revision_conflict/,
+  )
+  await assert.rejects(
+    b.settings.setAppearance({
+      revision: saved.revision,
+      value: { ...next, text: { font: 'serif', px: 23 } },
+    }),
+    /invalid_appearance/,
+  )
+  await b.settings.setAppearance({ value: 'reset', revision: saved.revision })
+  assert.deepEqual((await a.settings.appearance()).value, initial.value)
+  assert.equal((await a.workspace()).model, 'local')
+  await Promise.all([a.close(), b.close()])
+})
+
+test('中断的目录操作在重启时按原意图收尾，未知文件和工作区链接不会被清理', async (t) => {
+  const options = env(t),
+    app = await openTrees(options)
+  const { DatabaseSync } = await import('node:sqlite')
+  const { symlinkSync } = await import('node:fs')
+  const states = ['creating', 'archiving', 'deleting', 'deleting', 'deleting']
+  const ids: string[] = []
+  for (const name of states) ids.push((await app.sessions.create({ name })).id)
+  await app.close()
+  const db = new DatabaseSync(join(options.dataDir, 'catalog.db'))
+  for (const [i, key] of ids.entries())
+    db.prepare('UPDATE sessions SET phase=? WHERE id=?').run(states[i], key)
+  db.close()
+  const folder = join(options.dataDir, 'sessions')
+  const surprise = join(folder, ids[3], 'private.md')
+  writeFileSync(surprise, 'leave alone')
+  symlinkSync(options.workspace, join(folder, ids[4], 'alias'))
+  const restarted = await openTrees(options)
+  assert.deepEqual(
+    (await restarted.sessions.list()).items.map((x) => x.id),
+    [ids[0]],
+  )
+  assert.deepEqual(
+    (await restarted.sessions.list({ archived: true })).items.map((x) => x.id),
+    [ids[1]],
+  )
+  assert.equal(existsSync(join(folder, ids[2])), false)
+  assert.equal(existsSync(surprise), true)
+  assert.equal(existsSync(join(options.workspace, 'AGENTS.md')), true)
+  assert.deepEqual((await restarted.sessions.incomplete()).map((x) => x.id).sort(), ids.slice(3).sort())
+  await assert.rejects(restarted.sessions.open(ids[3]), /not_ready/)
+  await restarted.close()
+})
+
+test('关系图不泄露队列正文，查看本轮输入锁定执行时路径和实际模型', async (t) => {
+  const f = capture(() => frames('复核完成'))
+  const app = await openTrees({ ...env(t), fetch: f.fetch })
+  t.after(() => app.close())
+  const s = await app.sessions.create({ name: '现场' }),
+    a = s.initialBranchId
+  const b = (await s.fork({ from: { start: a } })).branchId
+  const sent = await s.control({
+    kind: 'sendDirect',
+    branch: a,
+    to: b,
+    text: '仅在输入中可见',
+    guard: await s.guard(a, 'sendDirect'),
+  })
+  await s.idle()
+  const snapshot = await s.snapshot(),
+    link = snapshot.relations[0]
+  assert.equal(link.messageId, sent.messageId)
+  assert.equal(link.sentAt?.branch, a)
+  assert.equal(link.receivedAt?.branch, b)
+  assert.doesNotMatch(JSON.stringify(snapshot), /仅在输入中可见/)
+  const [line, response] = await s.history({ current: b })
+  await s.control({
+    kind: 'replace',
+    branch: b,
+    mode: 'omit',
+    range: { view: line.source, firstSegment: line.segment, lastSegment: line.segment },
+    guard: await s.guard(b, 'replace'),
+  })
+  await s.idle()
+  const input = await s.turn(response.id)
+  assert.equal(input.model, 'local')
+  assert.deepEqual(input.modelInfo, {
+    provider: fixture.provider,
+    model: fixture.model,
+    target: snapshot.branches[0].modelTarget,
+  })
+  assert.ok(
+    !JSON.stringify(input.modelInfo).includes(fixture.apiKey) &&
+      !JSON.stringify(input.modelInfo).includes(fixture.baseUrl),
+  )
+  assert.deepEqual(
+    input.lines.map((x) => x.text),
+    ['仅在输入中可见'],
+  )
+  assert.ok(input.capacity?.input)
+  await assert.rejects(s.turn(line.id), /not_a_response/)
+})
+
+test('确认删除时实际中止会话内的长命令，保留另一个会话和命令已写入的项目文件', async (t) => {
+  const options = env(t)
+  const command = `node -e 'const fs=require("node:fs");fs.writeFileSync("pending",String(process.pid));fs.renameSync("pending","started");setTimeout(()=>{},15000)'`
+  const f = capture((_, i) =>
+    i === 0 ? frames('', [{ name: 'bash', args: { command } }]) : frames('继续'),
+  )
+  const app = await openTrees({
+    ...options,
+    allowShell: true,
+    allowEffect: (e) => e.kind === 'bash' && e.command === command,
+    fetch: f.fetch,
+  })
+  try {
+    const scope = app.sessions
+    const keep = await scope.create({ name: '保留' })
+    const active = await scope.create({ name: '耗时操作' })
+    await active.send({ to: active.initialBranchId, text: '执行一次受控命令' })
+    const marker = join(options.workspace, 'started')
+    for (let i = 0; i < 250 && !existsSync(marker); i++) await delay(20)
+    assert.ok(existsSync(marker), '长命令未启动')
+    const pid = Number(readFileSync(marker, 'utf8'))
+    assert.ok(Number.isSafeInteger(pid) && pid > 1)
+    const alive = () => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
+        throw error
+      }
+    }
+    assert.equal(alive(), true)
+    const preview = await scope.preview(active.id, 'delete')
+    assert.deepEqual(preview.running, [active.initialBranchId])
+    await assert.rejects(scope.delete({ ...preview, confirmed: false as true }), /confirmation_required/)
+    assert.equal(alive(), true)
+    assert.equal((await scope.delete({ ...preview, confirmed: true })).phase, 'deleted')
+    for (let i = 0; i < 100 && alive(); i++) await delay(10)
+    assert.equal(alive(), false, '确认删除后命令进程仍在运行')
+    assert.deepEqual(
+      (await scope.list()).items.map((x) => x.id),
+      [keep.id],
+    )
+    assert.equal(readFileSync(marker, 'utf8'), String(pid))
+    assert.equal(existsSync(join(options.dataDir, 'sessions', active.id)), false)
+    assert.equal(f.packets.length, 1)
+    await keep.send({ to: keep.initialBranchId, text: '可用性检查' })
+    await keep.idle()
+    assert.equal((await keep.history({ current: keep.initialBranchId })).at(-1)?.text, '继续')
+  } finally {
+    await app.close()
+  }
+})
+
+test('创建意图已登记却没有初始数据，显式报告失败并保留原操作，重开和重试不补建空会话', async (t) => {
+  const options = env(t)
+  const first = await openTrees(options)
+  const workspaceId = (await first.workspace()).id
+  await first.close()
+  const { openCatalog } = await import('../../src/sdk/catalog.ts')
+  const catalog = openCatalog(options.dataDir, workspaceId)
+  const name = '缺少首版',
+    operationId = 'no-initial-state'
+  const failed = catalog.create(name, operationId).item
+  const invalid = catalog.create('首版文件损坏', 'invalid-initial').item
+  catalog.close()
+  const path = join(options.dataDir, 'sessions', failed.id)
+  const broken = join(options.dataDir, 'sessions', invalid.id)
+  mkdirSync(broken)
+  writeFileSync(join(broken, 'state.db'), 'not an initialized tree')
+  for (let i = 0; i < 2; i++) {
+    const app = await openTrees(options)
+    try {
+      assert.deepEqual(await app.sessions.operation(operationId), {
+        id: failed.id,
+        phase: 'failed',
+        error: 'missing_session_data',
+      })
+      assert.deepEqual(await app.sessions.operation('invalid-initial'), {
+        id: invalid.id,
+        phase: 'failed',
+        error: 'initialization_failed',
+      })
+      assert.deepEqual(
+        (await app.sessions.incomplete()).map((x) => x.phase),
+        ['failed', 'failed'],
+      )
+      assert.deepEqual((await app.sessions.list()).items, [])
+      await assert.rejects(app.sessions.create({ name, operationId }), /creation_failed/)
+      await assert.rejects(app.sessions.create({ name: '其他', operationId }), /id_conflict/)
+      assert.equal(existsSync(path), false)
+      assert.equal(readFileSync(join(broken, 'state.db'), 'utf8'), 'not an initialized tree')
+      if (i === 1) {
+        const fresh = await app.sessions.create({ name, operationId: 'explicit-new' })
+        assert.notEqual(fresh.id, failed.id)
+        assert.equal((await fresh.history({ current: fresh.initialBranchId })).length, 0)
+      }
+    } finally {
+      await app.close()
+    }
+  }
+})
+
+test('首次提交仍由另一个实例持有时不判创建失败，释放后只补目录状态', async (t) => {
+  const options = env(t),
+    first = await openTrees(options)
+  const request = { name: '待确认', operationId: 'creating-owner' }
+  const session = await first.sessions.create(request)
+  const { openCatalog } = await import('../../src/sdk/catalog.ts')
+  const catalog = openCatalog(options.dataDir, (await first.workspace()).id)
+  catalog.transition(session.id, 'creating')
+  catalog.close()
+  const second = await openTrees(options)
+  try {
+    assert.deepEqual(await second.sessions.operation(request.operationId), {
+      id: session.id,
+      phase: 'creating',
+    })
+    await assert.rejects(second.sessions.create(request), /session_busy/)
+  } finally {
+    await second.close()
+    await first.close()
+  }
+  const third = await openTrees(options)
+  try {
+    const restored = await third.sessions.create(request)
+    assert.equal(restored.id, session.id)
+    assert.equal(restored.initialBranchId, session.initialBranchId)
+    assert.deepEqual(await third.sessions.incomplete(), [])
+  } finally {
+    await third.close()
+  }
+})
+
+test('分叉和切换已受理后移除原文件或连接，原请求仍能查回同一凭据，改动内容仍冲突', async (t) => {
+  const options = env(t)
+  const f = capture(() => frames('已核实'))
+  const first = await openTrees({
+    ...options,
+    connections: [...options.connections, { ...fixture, id: 'spare' }],
+    fetch: f.fetch,
+  })
+  const creation = { name: '重复提交', operationId: 'creation' }
+  const session = await first.sessions.create(creation)
+  const a = session.initialBranchId
+  const path = join(options.workspace, 'note.txt')
+  writeFileSync(path, '仅供确认')
+  const task = { text: '核实', mentions: [{ kind: 'path' as const, id: 'note.txt' }] }
+  const fork = { from: { start: a }, operationId: 'fork', task }
+  const segment = {
+    kind: 'forkSegment' as const,
+    branch: a,
+    at: 'root' as const,
+    operationId: 'segment',
+    guard: await session.guard(a, 'forkSegment'),
+    task,
+  }
+  const change = {
+    branch: a,
+    kind: 'model' as const,
+    model: 'spare',
+    operationId: 'model',
+    guard: await session.guard(a, 'model'),
+  }
+  const one = await session.fork(fork),
+    two = await session.control(segment),
+    three = await session.control(change)
+  await session.idle()
+  await first.close()
+  const { renameSync } = await import('node:fs')
+  renameSync(path, join(options.workspace, 'moved.txt'))
+  mkdirSync(join(options.workspace, '.trees'))
+  writeFileSync(join(options.workspace, '.trees/settings.json'), JSON.stringify({ model: 'spare' }))
+  const second = await openTrees({ ...options, fetch: f.fetch })
+  try {
+    const retry = await second.sessions.create(creation)
+    assert.equal(retry.id, session.id)
+    assert.deepEqual(await retry.fork(fork), one)
+    assert.deepEqual(await retry.control(segment), two)
+    assert.deepEqual(await retry.control(change), three)
+    await assert.rejects(retry.fork({ ...fork, task: { ...task, text: '变更' } }), /id_conflict/)
+    await assert.rejects(retry.control({ ...segment, task: { ...task, text: '变更' } }), /id_conflict/)
+    await assert.rejects(retry.fork({ ...fork, operationId: 'new' }), /missing_path/)
+    await assert.rejects(second.sessions.create({ name: '新建' }), /unknown_model/)
+    assert.equal((await retry.snapshot()).branches.length, 3)
+    assert.equal(f.packets.length, 2)
+  } finally {
+    await second.close()
+  }
+})
+
+test('新建过程中目录被换成项目链接，立即保留失败原因，不在项目里建库', async (t) => {
+  const { renameSync, symlinkSync, readdirSync } = await import('node:fs')
+  const options = env(t)
+  const app = await openTrees(options)
+  try {
+    const folder = join(options.dataDir, 'sessions')
+    renameSync(folder, join(options.dataDir, 'original-sessions'))
+    symlinkSync(options.workspace, folder)
+    const request = { name: '未建成', operationId: 'folder-changed' }
+    await assert.rejects(app.sessions.create(request), /creation_failed|invalid_session_path/)
+    const op = await app.sessions.operation(request.operationId)
+    assert.equal(op?.phase, 'failed')
+    assert.equal(op?.error, 'invalid_session_path')
+    assert.deepEqual(readdirSync(options.workspace), ['AGENTS.md'])
+    assert.equal((await app.sessions.list()).items.length, 0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('只读工作区只提供读取工具，拒绝变更项目默认值，不能同时打开命令', async (t) => {
+  const options = { ...env(t), readOnly: true }
+  await assert.rejects(openTrees({ ...options, allowShell: true }), /invalid_permissions/)
+  const f = capture(() => frames('复核完成'))
+  const app = await openTrees({ ...options, fetch: f.fetch })
+  t.after(() => app.close())
+  const v = await app.workspace()
+  assert.equal(v.readOnly, true)
+  await assert.rejects(app.settings.setDefault('local', 'project', v.version), /read_only/)
+  const s = await app.sessions.create({ name: '复核' })
+  await s.send({ to: s.initialBranchId, text: '检查' })
+  await s.idle()
+  const names = f.packets[0].tools?.map((t) => t.function.name) ?? []
+  assert.ok(names.includes('read'))
+  assert.ok(!names.some((n) => ['edit', 'write', 'bash'].includes(n)))
+  assert.match(f.packets[0].messages[0].content, /只读/)
+})
+
+test('会话目录库及附属日志不能链接到其他文件', async (t) => {
+  const { symlinkSync, unlinkSync } = await import('node:fs')
+  const o = env(t)
+  mkdirSync(o.dataDir)
+  for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    const p = join(o.dataDir, 'catalog.db' + suffix)
+    symlinkSync(join(o.workspace, 'AGENTS.md'), p)
+    await assert.rejects(openTrees(o), /unsafe_database_file/)
+    unlinkSync(p)
+  }
+  assert.equal(readFileSync(join(o.workspace, 'AGENTS.md'), 'utf8'), '约定测试')
+})
+
+test('新会话原子选定首轮模型与思考等级，重复创建不改变原选择，不支持的参数不占用目录', async (t) => {
+  const options = env(t)
+  const f = capture(() => frames('完成'))
+  const app = await openTrees({
+    ...options,
+    fetch: f.fetch,
+    connections: [...options.connections, { ...fixture, id: 'other', reasoning: 'effort' }],
+  })
+  t.after(() => app.close())
+  const request = { name: '首轮选择', operationId: 'choice', model: 'other', thinking: 'low' as const }
+  await assert.rejects(app.sessions.create({ ...request, thinking: 'off' }), /unsupported_thinking/)
+  assert.equal((await app.sessions.list()).items.length, 0)
+  const s = await app.sessions.create(request)
+  const branch = (await s.snapshot()).branches[0]
+  assert.equal(branch.model, 'other')
+  assert.equal(branch.thinking, 'low')
+  assert.equal((await app.workspace()).model, 'local')
+  await s.send({ to: branch.id, text: '开始' })
+  await s.idle()
+  assert.match(JSON.stringify(f.packets[0]), /"reasoning_effort":"low"/)
+  assert.equal((await app.sessions.create(request)).id, s.id)
+  await assert.rejects(app.sessions.create({ ...request, thinking: 'high' }), /id_conflict/)
+})
+
+test('本机免密连接重开后能对话，没有授权头，也不允许混入凭据或在公开字段保存密钥', async (t) => {
+  const options = env(t)
+  const auth: (string | null)[] = []
+  const config = {
+    ...options,
+    connections: [],
+    fetch: async (_url: unknown, init?: RequestInit) => {
+      auth.push(new Headers(init?.headers).get('authorization'))
+      return frames('本地已处理')
+    },
+  }
+  const app = await openTrees(config)
+  const target = {
+    provider: 'Ollama',
+    id: 'demo',
+    model: 'local-agent',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    maxTokens: 4096,
+  }
+  await assert.rejects(app.settings.addConnection(target, true), /no_credentials/)
+  await assert.rejects(
+    app.settings.addConnection(
+      { ...target, apiKey: 'sk-test-secret', baseUrl: 'https://example.org/sk-test-secret/v1' },
+      true,
+    ),
+    /credential_in_profile/,
+  )
+  const view = await app.settings.addConnection({ ...target, keyless: true }, true)
+  assert.equal(view.connections[0].available, true)
+  await assert.rejects(app.settings.supply(target.id, 'other-secret', view.version), /invalid_keyless/)
+  const saved = readFileSync(join(options.dataDir, 'settings.json'), 'utf8')
+  assert.doesNotMatch(saved, /apiKey|secret|credentialRef/)
+  await app.close()
+  const other = await openTrees(config)
+  t.after(() => other.close())
+  const session = await other.sessions.create({ name: '本机模型' })
+  await session.send({ to: session.initialBranchId, text: '测试' })
+  await session.idle()
+  assert.deepEqual(auth, [null])
+})
+
+test('手动读取本机模型仅访问内置的回环列表，异常、重复和过大的清单不会直接转交或自动授权', async (t) => {
+  const requests: string[] = []
+  let response = () =>
+    Response.json({
+      data: [{ id: 'qwen:7b' }, { id: 'qwen:7b' }, { id: '' }, { id: 'bad\nname' }, { id: 'local-v2' }],
+    })
+  const app = await openTrees({
+    ...env(t),
+    fetch: async (url, opts) => {
+      requests.push(String(url))
+      assert.equal(opts?.method, 'GET')
+      assert.equal(opts?.credentials, 'omit')
+      assert.equal(opts?.redirect, 'error')
+      assert.equal(new Headers(opts?.headers).has('authorization'), false)
+      return response()
+    },
+  })
+  t.after(() => app.close())
+  await assert.rejects(app.settings.localModels('https://example.org'), /invalid_local_service/)
+  assert.equal(requests.length, 0)
+  assert.deepEqual(await app.settings.localModels('ollama'), ['qwen:7b', 'local-v2'])
+  assert.deepEqual(requests, ['http://127.0.0.1:11434/v1/models'])
+  response = () => new Response('z'.repeat(530000))
+  await assert.rejects(app.settings.localModels('lm-studio'), /invalid_model_list/)
+  assert.equal(requests[1], 'http://127.0.0.1:1234/v1/models')
+  response = () => new Response('private server response', { status: 403 })
+  await assert.rejects(app.settings.localModels('lm-studio'), /unauthorized/)
+  response = () => {
+    throw Error('private server response')
+  }
+  await assert.rejects(app.settings.localModels('ollama'), /local_unavailable/)
+  assert.equal((await app.workspace()).connections.length, 1)
+})
+test('测试连接仅发送一次短提示，遵守模型档位和授权版本，不带项目材料、工具，不回传正文或写入会话', async (t) => {
+  const requests: Record<string, unknown>[] = []
+  const config = env(t)
+  const app = await openTrees({
+    ...config,
+    connections: [{ id: 'A', ...fixture, reasoning: 'deepseek' }],
+    fetch: async (_u, opts) => {
+      requests.push(JSON.parse(String(opts?.body)))
+      return requests.length === 1
+        ? frames('私有正文')
+        : Response.json({ error: { message: 'private key' } }, { status: 401 })
+    },
+  })
+  t.after(() => app.close())
+  const { version } = await app.workspace()
+  await assert.rejects(app.settings.probe('A', 'stale', 'high'), /settings_changed/)
+  await assert.rejects(app.settings.probe('A', version, 'medium'), /unsupported_thinking/)
+  assert.deepEqual(await app.settings.probe('A', version, 'high'), { ok: true })
+  assert.equal(requests.length, 1)
+  const body = requests[0]
+  assert.equal(body.reasoning_effort, 'high')
+  assert.equal(body.tools, undefined)
+  assert.deepEqual(body.messages, [{ role: 'user', content: '只回复 OK。' }])
+  assert.ok(Number(body.max_tokens ?? body.max_completion_tokens) <= 1024)
+  await assert.rejects(app.settings.probe('A', version), /unauthorized/)
+  assert.equal(requests.length, 2)
+  assert.equal((await app.sessions.list()).items.length, 0)
+  await app.settings.forget('A', version)
+  await assert.rejects(app.settings.probe('A', (await app.workspace()).version), /no_credentials/)
+  assert.equal(requests.length, 2)
+})
+
+test('新建数据库和日志只允许当前用户访问，即使宿主预先创建的数据目录可公开列出', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const { statSync, readdirSync } = await import('node:fs')
+  const options = env(t)
+  mkdirSync(options.dataDir, { mode: 0o755 })
+  const app = await openTrees(options)
+  t.after(() => app.close())
+  const s = await app.sessions.create({ name: '私有记录' })
+  const files = readdirSync(options.dataDir, { recursive: true, encoding: 'utf8' }).filter((name) =>
+    name.match(/\.db(?:-|$)/),
+  )
+  assert.ok(files.length >= 3 && files.some((x) => x.includes(s.id)))
+  for (const file of files) assert.equal(statSync(join(options.dataDir, file)).mode & 0o077, 0, file)
+})
+
+test('重开后同名连接指向新目标，旧分支与继承分支须重新确认，连摘要都不能先行外发', async (t) => {
+  const options = env(t)
+  const provider = capture(() => frames('分支结果'))
+  const original = await openTrees({ ...options, fetch: provider.fetch })
+  const session = await original.sessions.create({ name: '目标核对' })
+  const branch = session.initialBranchId
+  await session.send({ text: '旧项目内的材料', to: branch })
+  await session.idle()
+  const oldGuard = await session.guard(branch, 'model')
+  await original.close()
+  const open = (baseUrl: string, apiKey: string) =>
+    openTrees({
+      ...options,
+      fetch: provider.fetch,
+      connections: [{ ...options.connections[0], apiKey, baseUrl }],
+    })
+  const rotated = await open(fixture.baseUrl + '/', 'mock-changed-key')
+  const same = await rotated.sessions.open(session.id)
+  await same.send({ text: '同一目标可用', to: branch })
+  await same.idle()
+  assert.equal(provider.packets.length, 2)
+  await rotated.close()
+  const other = await open('https://new.example/gateway', 'different-key')
+  t.after(() => other.close())
+  const next = await other.sessions.open(session.id)
+  const message = await next.send({ to: branch, text: '暂存' })
+  await next.idle()
+  assert.equal(provider.packets.length, 2)
+  assert.equal((await next.delivery(message.messageId)).state, 'queued')
+  const pending = (await next.snapshot()).branches[0]
+  assert.equal(pending.stopped, 'model_target_changed')
+  const lines = await next.history({ current: branch })
+  const child = await next.fork({ from: { start: branch }, task: '继承旧目标' })
+  const summary = await next.control({
+    kind: 'replace',
+    branch,
+    guard: await next.guard(branch, 'replace'),
+    mode: 'summary',
+    range: { view: pending.source, firstSegment: lines[0].segment, lastSegment: lines[0].segment },
+  })
+  await next.idle()
+  assert.equal(provider.packets.length, 2)
+  assert.equal((await next.operation(summary.operationId))?.error, 'model_target_changed')
+  assert.equal(
+    (await next.snapshot()).branches.find((b) => b.id === child.branchId)?.stopped,
+    'model_target_changed',
+  )
+  const cancel = await next.guard(branch, 'cancelJob', summary.operationId)
+  await next.control({ branch, kind: 'cancelJob', guard: cancel, jobId: summary.operationId })
+  await assert.rejects(
+    next.control({
+      branch,
+      kind: 'model',
+      model: 'local',
+      guard: oldGuard,
+    }),
+    /stale_action/,
+  )
+  await next.control({
+    branch,
+    kind: 'model',
+    model: 'local',
+    guard: await next.guard(branch, 'model'),
+  })
+  await next.idle()
+  assert.equal(provider.packets.length, 2)
+  await next.control({
+    branch,
+    kind: 'drain',
+    guard: await next.guard(branch, 'drain'),
+  })
+  await next.idle()
+  assert.equal(provider.packets.length, 3)
+  assert.equal((await next.delivery(message.messageId)).state, 'written')
+  assert.match(JSON.stringify(provider.packets.at(-1)), /旧项目内的材料/)
+})

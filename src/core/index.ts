@@ -1,0 +1,165 @@
+import { allowance, exhausted, metered } from './allowance.ts'
+import { requestRecords } from './capacity.ts'
+import { applyControl, guard, present } from './control.ts'
+import { enqueue, fork, history } from './history.ts'
+import { fingerprint, id, Ledger, receipt, requireThat } from './ledger.ts'
+import { referenceProgress, savedResult } from './pages.ts'
+import { impact, pause } from './pause.ts'
+import { read, search } from './query.ts'
+import { recover, schedule } from './runner.ts'
+import type { Control, Fork, Message, Options, ReadTarget, Search, Selection } from './types.ts'
+
+export { TreesError } from './ledger.ts'
+export { treeTools } from './schema.ts'
+export type * from './types.ts'
+export async function createTreesCore(options: Options) {
+  requireThat(options.model, 'model_required')
+  requireThat(
+    options.storage
+      ? options.initialState !== undefined && options.sessionId
+      : options.initialState === undefined,
+    'invalid_storage',
+  )
+  const sessionId = options.sessionId ?? id()
+  const db = new Ledger(sessionId, options.storage)
+  const initialBranchId = options.initialState ? db.restore(options.initialState) : id()
+  if (!options.initialState)
+    await db.write((d) => {
+      d.put('session', 'main', { initialBranchId, allowance: allowance(options.maxCalls) })
+      const source = id()
+      d.put('sources', source, { tip: null, branch: initialBranchId, omitted: [] })
+      d.put('branches', initialBranchId, {
+        id: initialBranchId,
+        name: '起始分支',
+        model: options.model,
+        modelTarget: options.modelTarget?.(options.model),
+        thinking: options.thinking,
+        tip: null,
+        source,
+        queue: [],
+      })
+    })
+  else
+    await db.write((d) => {
+      recover(d, !!options.execute)
+      if (options.maxCalls !== undefined && !d.get('session', 'main').allowance)
+        d.edit('session', 'main').allowance = allowance(options.maxCalls)
+    })
+  const runner = schedule(db, metered(db, options))
+  return {
+    initialBranchId,
+    sessionId,
+    subscribe: db.subscribe.bind(db),
+    async grant(guard: string, operationId?: string) {
+      return db.command(operationId, { kind: 'grant', guard }, (d) => {
+        const entry = d.edit('session', 'main')
+        requireThat(exhausted(d) && entry.allowance && entry.allowance.guard === guard, 'stale_action')
+        entry.allowance = allowance(entry.allowance.limit)
+        return {}
+      })
+    },
+    async impact() {
+      return impact(db.state)
+    },
+    async pauseAll(expected?: string, operationId?: string, all = true) {
+      return db.command(operationId, { kind: 'pauseAll', expected, all }, (d) => pause(d, expected, all))
+    },
+    async replay(operationId: string, body: unknown) {
+      const op = db.state.find('operations', operationId)
+      if (!op) return
+      requireThat(op.digest === fingerprint(body), 'id_conflict')
+      return structuredClone(receipt(op))
+    },
+    async operation(operationId: string) {
+      const op = db.state.find('operations', operationId)
+      if (!op) return
+      const { digest: _, ...result } = op
+      return structuredClone(result)
+    },
+    async send(request: Message, modelGuard?: string) {
+      const { operationId, ...body } = structuredClone(request)
+      return db.command(operationId, { kind: 'send', ...body }, (d) => {
+        if (modelGuard !== undefined)
+          requireThat(guard(d, body.to, 'model', options) === modelGuard, 'model_changed')
+        return enqueue(d, body)
+      })
+    },
+    async snapshot() {
+      return structuredClone({
+        sessionId,
+        initialBranchId,
+        version: db.state.version,
+        storagePending: runner.saveProblem,
+        allowance: db.state.get('session', 'main').allowance,
+        relations: db.state.all('deliveries').flatMap((m) =>
+          m.from
+            ? [
+                {
+                  from: m.from,
+                  to: m.to,
+                  actor: m.actor,
+                  messageId: m.messageId,
+                  sentAt: m.sentAt,
+                  receivedAt: m.receivedAt,
+                  state: m.state,
+                  receivedAs: m.receivedAs,
+                  summary: !!m.reference,
+                },
+              ]
+            : [],
+        ),
+        branches: db.state.all('branches').map((b) => present(db.state, b, options)),
+      })
+    },
+    async turn(record: string) {
+      const key = db.state.get('records', record).executionId
+      requireThat(key, 'not_a_response')
+      const e = db.state.get('executions', key)
+      return structuredClone({ ...e, lines: requestRecords(db.state, e.input) })
+    },
+    async referenceProgress(messageId: string) {
+      return referenceProgress(db.state, messageId)
+    },
+    async delivery(messageId: string) {
+      return structuredClone(db.state.get('deliveries', messageId))
+    },
+    async guard(branch: string, kind: Control['kind'], target?: string) {
+      return guard(db.state, branch, kind, options, target)
+    },
+    async control(request: Control): Promise<import('./types.ts').Receipt> {
+      const { operationId, ...body } = structuredClone(request)
+      const stopping =
+        body.kind === 'stop' && (!operationId || !db.state.find('operations', operationId))
+      if (stopping)
+        requireThat(guard(db.state, body.branch, 'stop', options) === body.guard, 'stale_action')
+      const receipt = db.command(operationId, body, (d, op) => applyControl(d, body, op, options))
+      if (stopping) runner.interrupt(body.branch)
+      return receipt
+    },
+    async fork(request: Fork) {
+      const { operationId, ...body } = structuredClone(request)
+      return db.command(operationId, { kind: 'fork', ...body }, (d) => fork(d, body, options))
+    },
+    async savedResult(record: string, result: string, offset = 0, length = 8192) {
+      return savedResult(db.state, record, result, offset, length)
+    },
+    async search(request: Search, self = initialBranchId) {
+      return structuredClone(search(db.state, request, { self }))
+    },
+    async read(target: ReadTarget, self = initialBranchId) {
+      return structuredClone(read(db.state, target, { self }))
+    },
+    async replacements(branch: string) {
+      db.state.get('branches', branch)
+      return structuredClone(db.state.all('replacements').filter((x) => x.branch === branch))
+    },
+    async history(selection: Selection) {
+      return structuredClone(history(db.state, selection))
+    },
+    reconcile: runner.reconcile,
+    idle: runner.idle,
+    busy: runner.busy,
+    close: runner.close,
+  }
+}
+export type Tree = Awaited<ReturnType<typeof createTreesCore>>

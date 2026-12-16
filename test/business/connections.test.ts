@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { endpoint, planConnections, selectDefault } from '../../src/policy/connections.ts'
+
+const base = {
+  id: 'x',
+  model: 'model',
+  provider: 'name',
+  baseUrl: 'https://unit.invalid/v1',
+  maxTokens: 1024,
+  credentialRef: 'stored',
+}
+test('默认模型按项目、全局、宿主和已知连接依次选择，错误的显式选择不能悄悄回退', () => {
+  const known = new Set(['first', 'host', 'global', 'project'])
+  assert.deepEqual(selectDefault(known, { project: 'project', global: 'global', host: 'host' }), {
+    model: 'project',
+    source: 'project',
+    missingDefault: false,
+  })
+  assert.deepEqual(selectDefault(known, { global: 'global', host: 'host' }), {
+    model: 'global',
+    source: 'global',
+    missingDefault: false,
+  })
+  assert.equal(selectDefault(known, { host: 'host' }).model, 'host')
+  assert.equal(selectDefault(known, {}).model, 'first')
+  assert.equal(selectDefault(new Set(), {}).model, undefined)
+  for (const project of ['bad', '', null, 3]) {
+    const missing = selectDefault(known, { project, global: 'global' })
+    assert.ok(missing.missingDefault)
+    assert.equal(missing.source, 'project')
+    assert.notEqual(missing.model, 'global')
+  }
+})
+
+test('地址和模型同时匹配时才能共用连接，合并时保留保存的容量策略', () => {
+  const startup = {
+    ...base,
+    baseUrl: 'https://UNIT.invalid:443/v1/',
+    maxTokens: 4096,
+    credentialRef: 'startup',
+  }
+  const plan = planConnections([base], [startup])
+  assert.equal(plan.length, 1)
+  assert.equal(plan[0].profile.maxTokens, 1024)
+  assert.equal(plan[0].override?.credentialRef, 'startup')
+  for (const mismatch of [
+    { model: 'other' },
+    { baseUrl: 'https://unit.invalid/v2' },
+    { baseUrl: 'https://unit.invalid:444/v1' },
+  ]) {
+    assert.throws(() => planConnections([base], [{ ...startup, ...mismatch }]), /connection_exists/)
+  }
+  assert.throws(() => planConnections([base, base], []), /connection_exists/)
+  assert.throws(
+    () => planConnections([{ ...base, apiKey: 'never-save' }], []),
+    /use_credential_reference/,
+  )
+  assert.throws(() => planConnections([{ ...base, provider: 3 }], []), /invalid_connection/)
+  assert.throws(() => planConnections([{ ...base, contextWindow: 1024 }], []), /invalid_limit/)
+})
+
+test('模型服务地址只接收 HTTPS 或本机回环，禁止把用户信息、查询参数和片段拼入请求', () => {
+  for (const base of [
+    'http://127.0.0.1:9010',
+    'http://localhost:7777',
+    'http://[::1]:7000',
+    'https://unit.invalid/v1',
+  ])
+    assert.equal(endpoint(base + '/'), base)
+  for (const url of [
+    'invalid',
+    'file:///tmp/fake',
+    'http://remote.invalid',
+    'https://ignored@unit.invalid',
+    'https://unit.invalid/v1?foo=1',
+    'https://unit.invalid/v1#part',
+    'https://unit.invalid/v1?',
+  ])
+    assert.throws(() => endpoint(url), /invalid_endpoint/)
+})
+
+test('同一凭据引用只能绑定同一个服务和完整路径，避免跨目标复用或混淆协议', () => {
+  assert.throws(
+    () => planConnections([base, { ...base, id: 'y', baseUrl: base.baseUrl + '/other' }], []),
+    /credential_scope/,
+  )
+  assert.throws(
+    () => planConnections([base], [{ ...base, id: 'y', baseUrl: 'https://other.invalid/v1' }]),
+    /credential_scope/,
+  )
+  assert.throws(() => planConnections([base], [{ ...base, preset: 'openai' }]), /connection_exists/)
+  assert.equal(planConnections([base, { ...base, id: 'y', model: 'other' }], []).length, 2)
+})
+
+test('明确无密钥的服务必须是本机地址，不能带凭据或覆盖已有授权', () => {
+  const local = {
+    ...base,
+    credentialRef: undefined,
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    keyless: true as const,
+  }
+  assert.equal(planConnections([local], [])[0].profile.keyless, true)
+  for (const extra of [
+    { baseUrl: 'https://example.org/v1' },
+    { baseUrl: 'https://localhost.example.org/v1' },
+    { credentialRef: 'stored' },
+    { apiKey: 'local-only' },
+    { preset: 'deepseek' },
+  ])
+    assert.throws(() => planConnections([], [{ ...local, ...extra }]), /invalid_keyless/)
+  assert.throws(
+    () => planConnections([local], [{ ...base, baseUrl: local.baseUrl }]),
+    /connection_exists/,
+  )
+  assert.throws(() => planConnections([{ ...local, keyless: false }], []), /use_credential_reference/)
+})

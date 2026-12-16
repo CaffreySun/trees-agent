@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN" data-design-sheet>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Trees · 设计系统</title>
+    <script src="appearance.js?v=appearance-1"></script>
+    <link rel="stylesheet" href="system.css?v=appearance-1" />
+    <style>
+      body {
+        max-width: 1160px;
+        margin: auto;
+        padding: 0 5vw 70px;
+      }
+      header {
+        height: 76px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      main {
+        display: grid;
+        gap: 20px;
+      }
+      .hero {
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        padding: 36px 4vw;
+        background: var(--accent);
+        color: var(--on-accent);
+        border-radius: 16px;
+
+      }
+      .hero h1 {
+        font-size: clamp(28px, 5vw, 54px);
+        margin: 12px 0;
+      }
+      .hero p {
+        color: var(--on-accent);
+        max-width: min(36em,68%);
+      }
+      .hero small {
+        font-family: var(--mono);
+        color: var(--on-accent);
+        letter-spacing: 1.4px;
+      }
+      .panel {
+        border: 1px solid var(--line);
+        background: var(--surface);
+        border-radius: 14px;
+        padding: 24px;
+      }
+      .panel h2 {
+        margin-bottom: 6px;
+      }
+      .panel > p {
+        color: var(--muted);
+        margin-bottom: 18px;
+      }
+      .colors {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+        gap: 9px;
+      }
+      .sw {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .sw i {
+        height: 64px;
+        display: block;
+        background: var(--color);
+      }
+      .sw b,
+      .sw code {
+        display: block;
+        margin: 5px 9px;
+      }
+      .sw code {
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .cols {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+      }
+      .type {
+        display: grid;
+        gap: 8px;
+      }
+      .states {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .sample {
+        border-top: 1px solid var(--line);
+        padding: 15px 0;
+      }
+      .sample:last-child {
+        padding-bottom: 0;
+      }
+      .hero svg { position: absolute; width: 33%; right: 0; bottom: -2%; z-index: -1; }
+      .specimen {
+        padding: 12px;
+        border-radius: var(--radius);
+        background: var(--side);
+        margin: 14px 0;
+        display: grid;
+        gap: 4px;
+      }
+      .specimen button { text-align: left; padding: 8px 12px; }
+      .specimen button:hover:not(.selection) { background: var(--wash); border-radius: var(--small); }
+      .specimen .icon { margin-right: 8px; }
+      .specimen .pill { margin-left: auto; }
+      .panel { min-width: 0; }
+      .sw b { font-size: 13px; }
+      .sample { line-height: 1.8; }
+      .sample b { font-weight: 600; }
+      .type p { font: var(--copy)/1.75 var(--copy-font); }
+      #appearance-demo { max-width: 590px; margin: 0 auto; }
+      #appearance-demo h3 { font-size: 16px; }
+      .spec {
+        font: 12px/1.5 var(--font);
+        color: var(--muted);
+      }
+      .links {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      @media (max-width: 680px) {
+        .hero svg { display: none; }
+        .hero p { max-width: none; }
+        .cols {
+          grid-template-columns: 1fr;
+        }
+        .panel {
+          padding: 17px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span id="logo" aria-label="Trees"></span
+      ><a class="btn" href="index.html">打开原型 ↗</a>
+    </header>
+    <main>
+      <section class="hero brand-inverse">
+        <svg viewBox="0 0 340 248" fill="none" aria-hidden="true">
+          <g stroke="var(--on-accent)" stroke-width="3" stroke-linecap="round">
+            <path d="M62 252V143Q62 112 94 112H177Q206 112 206 83V47M62 207Q62 177 92 177H261Q289 177 289 149V122"/>
+            <path opacity=".36" d="M131 112V71Q131 49 109 49H90M143 177Q166 177 166 200V260"/>
+          </g>
+          <g fill="var(--accent)" stroke="var(--on-accent)" stroke-width="3">
+            <circle cx="62" cy="207" r="7"/><circle cx="131" cy="112" r="7"/>
+            <circle cx="143" cy="177" r="7"/><circle cx="90" cy="49" r="6"/>
+            <circle cx="289" cy="122" r="9" fill="var(--accent-line)"/><circle cx="206" cy="47" r="10" fill="var(--on-accent)"/>
+          </g>
+        </svg>
+        <small>TREES / DESIGN SYSTEM</small>
+        <h1>界面设计系统</h1>
+        <p>
+          左栏切换任务，主区读写对话，右栏查找分支和追溯来源。绿色串起当前分支、Agent 回复和下一次发送。
+        </p>
+      </section>
+      <section class="panel">
+        <h2>主题与阅读偏好</h2>
+        <p>在这里试用两套主题和不同字号。调整只影响这张设计样张，工作台保留自己的外观设置。</p>
+        <div id="appearance-demo"></div>
+      </section>
+      <section class="panel">
+        <h2>导航与操作归属</h2>
+        <div class="sample"><b>工作区 › 会话</b>　空工作区与项目加号打开同一个任务输入页。提交首条任务后，会话带着自动生成的标题出现在所属项目下。会话行显示运行状态，支持归档与改名。</div>
+        <div class="sample"><b>Trees Agent 设置</b>　应用设置使用左右分栏。左侧选择外观、模型或已归档会话。右侧调整阅读偏好、编辑全局模型或管理归档历史。</div>
+        <div class="sample"><b>会话 › 分支</b>　左栏平铺当前会话的分支，最多预览五条。右栏负责查找和查看继承关系，可打开完整拓扑图。</div>
+        <div class="sample"><b>分支 › 对话与上下文</b>　分支栏标明收件目标。消息和工具按记录阅读，按完整段处理历史。</div>
+        <div class="sample"><b>回复下方的操作</b>　复制只取本条正文，成功后短暂显示对勾。分叉前可核对继承到哪一段末。压缩时先核对整段范围，默认生成摘要，也可以主动省略，只留提示和原文出处。</div>
+        <a class="btn" href="界面结构与组件依据.md">查看逐项组件依据 ↗</a>
+      </section>
+      <section class="panel">
+        <h2>颜色与用途</h2>
+        <p>浅色使用深绿操作，深色使用亮绿和深色文字。选中底色、焦点和图标取自对应主题。等待用琥珀色，失败用红色，都配文字说明。</p>
+        <div class="colors" id="colors"></div>
+      </section>
+      <div class="cols">
+        <section class="panel">
+          <h2>字体与层级</h2>
+          <div class="type">
+            <div class="sample">
+              <b style="font-size:15px">Atlas Web　/　列表页改版</b>
+              <span class="spec">路径末项 · 当前会话</span>
+            </div>
+            <div>
+              <h2>前端实现</h2>
+              <span class="spec">18 / 28 · 当前分支</span>
+            </div>
+            <p>分页约定已发送到前端实现分支。</p>
+            <span class="spec">对话正文 · 随外观预览变化</span><code>~/work/atlas-web · 14:32</code
+            ><span class="spec">11–12 / 18 · 目录、时间与记录编号</span>
+          </div>
+        </section>
+        <section class="panel">
+          <h2>间距与容器</h2>
+          <div class="sample">4 / 8 px　图标、标签及按钮内部间距</div>
+          <div class="sample">12 / 16 px　同一组记录与表单控件</div>
+          <div class="sample">24 / 32 px　页面留白与工作区域</div>
+          <div class="sample">812 px　桌面正文与输入框共用的最大宽度</div>
+          <div class="sample">8 / 12 / 16 px　控件、面板及对话框圆角</div>
+          <div class="sample">分隔线区分区域，浅阴影托起输入框，弹出菜单和确认框使用更深一层阴影。</div>
+        </section>
+      </div>
+      <section class="panel">
+        <h2>操作与状态</h2>
+        <p>主按钮对应当前要提交的操作。Tab 移动焦点，Esc 取消。只有运行中的圆点持续提示状态。开启减少动态效果后，保留颜色与文字。</p>
+        <div class="row wrap">
+          <button class="btn primary" onclick="preview.showModal()">预览分叉表单</button
+          ><button class="btn" disabled>发送消息</button>
+        </div>
+        <div class="states sample" style="margin-top: 16px">
+          <span class="pill"><i class="dot"></i>空闲</span
+          ><span class="pill run"><i class="dot"></i>执行中</span
+          ><span class="pill wait"><i class="dot"></i>等待共享响应</span
+          ><span class="pill stop"><i class="dot"></i>已停止</span>
+          <span class="pill error"><i class="dot"></i>工具执行失败</span>
+        </div>
+      </section>
+      <div class="cols">
+        <section class="panel">
+          <h2>分支选择与来源</h2>
+          <p>点击下方两条同级分支，比较选中与运行两种独立状态。</p>
+          <div class="sample">右栏最多缩进四层，深层和筛选结果标明直接父分支。拓扑以会话为唯一根，初始分支和从空上下文开始的分支并列。绿色标出当前路径。滚轮缩放，拖动画布平移。</div>
+          <div id="branches" class="specimen" aria-label="选择样例分支"></div>
+          <div class="row sample">
+            <span aria-hidden="true">→</span><span>收到的分支消息随对话显示，来源可在上下文中核对</span>
+          </div>
+          <div class="sample">
+            左栏各级标题以 18 px 为缩进单位，项目与会话行高 36 px，分支行高 32 px。折叠、搜索、查看拓扑均不改变输入目标。
+          </div>
+        </section>
+        <section class="panel">
+          <h2>交互与适配</h2>
+          <div class="sample">
+            窄屏用导航按钮打开工作区、会话与分支列表。选中分支后回到正文。
+          </div>
+          <div class="sample">
+            输入框随文本增高。列表打开时，↑ ↓ 移动，Enter 选择，Esc 收起。平时 Enter 发送，Shift + Enter 换行。中文输入法优先处理选词。
+          </div>
+        </section>
+      </div>
+      <section class="panel">
+        <h2>输入框与候选列表</h2>
+        <div class="sample"><b>/　命令与技能</b>　命令行显示动作和作用范围，选中后打开确认表单。技能行注明全局或项目来源，选中后可以从草稿移除。</div>
+        <div class="sample"><b>@　目录、文件与分支</b>　文件夹行可以直接选取或进入下一级。分支来自当前会话。选中的对象留在句中，例如「请查询 <mark style="background:var(--accent-soft);color:var(--accent-ink);border-radius:4px">@接口约定</mark> 的上下文」。</div>
+        <div class="sample">候选列表贴近输入框上沿。分组标题和说明用次要文字，浅绿底指示当前选项。长列表独立滚动，窄屏保留操作名称和对象来源。</div>
+      </section>
+      <section class="panel">
+        <h2>布局预览</h2>
+        <p>三种评审视图使用同一份会话数据与交互规则。</p>
+        <div class="links">
+          <a class="btn" href="index.html?variant=A">工作台视图</a
+          ><a class="btn" href="index.html?variant=B">对话聚焦视图</a
+          ><a class="btn" href="index.html?variant=C">分支目录预览</a>
+          <a class="btn" href="index.html?example=workspaces">双工作区样例</a>
+          <a class="btn" href="index.html?example=large-tree&amp;view=tree">120 条分支规模样例</a>
+          <a class="btn" href="index.html?example=deep-branches">长会话名与深层分支样例</a>
+        </div>
+      </section>
+    </main>
+    <dialog id="preview">
+      <div class="dialog-head">
+        <h2>分叉操作预览</h2>
+        <button class="ib" onclick="preview.close()" aria-label="关闭">×</button>
+      </div>
+      <div class="dialog-body stack">
+        <label class="field">分支名称<input value="分页验证" /></label>
+        <p class="note">从所选段末开始，继承到该段为止的对话。</p>
+      </div>
+      <div class="dialog-foot"><button class="btn" onclick="preview.close()">关闭预览</button></div>
+    </dialog>
+    <script src="icons.js?v=relations-1"></script>
+    <script>
+      logo.innerHTML = wordmark();
+      const examples = document.querySelector('#branches');
+      examples.innerHTML = ['接口约定','前端实现'].map((name, i) =>
+        '<button class="row' + (i ? ' selection' : '') + '" aria-pressed="' + Boolean(i) + '">' +
+        I('branch') + name + (i ? '' : '<span class="pill run"><i class="dot"></i>执行中</span>') + '</button>'
+      ).join('');
+      examples.onclick = (event) => {
+        const target = event.target.closest('button');
+        if (!target) return;
+        for (const button of examples.children) {
+          button.classList.toggle('selection', button === target);
+          button.setAttribute('aria-pressed', button === target);
+        }
+      };
+      function displayTokens() {
+      colors.innerHTML = [
+        ['Trees 绿', '--accent'],
+        ['正文', '--ink'],
+        ['选中底色', '--accent-soft', document.documentElement.dataset.theme==='dark' ? '#1C3C31' : 'Trees 绿 12%'],
+        ['次要文字', '--muted'],
+        ['侧栏', '--side'],
+        ['阅读面', '--surface'],
+      ]
+        .map(([name, token, formula]) => {
+          const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+          return '<div class="sw"><i style="--color:var(' + token + ')"></i><b>' + name +
+            '</b><code>' + (formula || value.toUpperCase()) + '</code></div>';
+        })
+        .join('');
+      }
+      window.addEventListener('trees-appearance',displayTokens);
+      TreesAppearance.mount(document.querySelector('#appearance-demo'));
+    </script>
+  </body>
+</html>

@@ -1,0 +1,146 @@
+.welcome-project {
+  max-width: 100%;
+  margin-top: -9px;
+  font-size: 13px;
+}
+.welcome-project > span {
+  gap: 6px;
+}
+.welcome-project > span::after {
+  content: "";
+  width: 1px;
+  height: 12px;
+  background: var(--line-strong);
+  margin-left: 6px;
+}
+button.access {
+  font-size: 13px;
+  gap: 5px;
+  flex: none;
+  padding-inline: 6px;
+}
+button.access svg {
+  color: var(--green);
+}
+button.access[data-shell="true"],
+button.access[data-shell="true"] svg {
+  color: var(--amber);
+}
+.start-choices {
+  flex-wrap: wrap;
+  align-items: end;
+}
+.start-choices .field:first-child {
+  flex: 3 1 240px;
+  min-width: 0;
+}
+.start-choices .field + .field {
+  flex: 1 1 116px;
+}
+.start-choices .field select {
+  width: 100%;
+}
+.start-choices .choose-missing {
+  color: var(--accent);
+}
+.starter {
+  width: 100%;
+  margin-top: 10px;
+  border-radius: 20px;
+  border: 1px solid var(--line-strong);
+  padding: 12px;
+  background: var(--bg);
+  box-shadow:
+    0 2px 6px rgb(15 23 42 / 4%),
+    0 10px 38px rgb(15 23 42 / 5%);
+}
+.starter:focus-within {
+  border-color: color-mix(in srgb, var(--green) 66%, var(--line-strong));
+}
+.starter textarea {
+  border: none;
+  display: block;
+  width: 100%;
+  outline: none;
+  resize: none;
+  min-height: 92px;
+  max-height: 32vh;
+  field-sizing: content;
+  font-size: max(16px, var(--text-size));
+  padding: 5px 8px 12px;
+}
+.starter .effort.start-model {
+  min-width: 0;
+  flex-shrink: 1;
+  color: var(--fg);
+}
+.start-note {
+  width: 100%;
+  margin-top: -11px;
+  padding: 0 8px;
+  justify-content: space-between;
+}
+.start-note button {
+  min-width: 0;
+  max-width: 60%;
+}
+.start-note small {
+  color: var(--faint);
+}
+@media (max-width: 660px) {
+  .starter {
+    padding: 9px;
+    border-radius: 16px;
+  }
+  .starter .start-model > svg:first-child {
+    display: none;
+  }
+  .start-note {
+    padding: 0;
+  }
+  .start-note small {
+    font-size: 11px;
+  }
+  .welcome .welcome-nav {
+    top: 10px;
+    left: 10px;
+  }
+  .welcome h1 {
+    font-size: 22px;
+  }
+}
+
+.boot {
+  overflow: auto;
+  grid-template-columns: minmax(0, 1fr);
+  padding-block: 32px;
+}
+.boot section {
+  grid-template-columns: minmax(0, 1fr);
+  width: min(520px, 94%);
+  line-height: 1.8;
+  color: var(--muted);
+}
+.boot h1 {
+  color: var(--fg);
+}
+.boot pre {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--nav);
+  font: 14px / 1.65 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+  color: var(--fg);
+}
+@media (max-width: 650px) {
+  .top-line button.access::after {
+    content: attr(data-access);
+    font-size: 12px;
+  }
+  .top-line button.access {
+    gap: 4px;
+  }
+}

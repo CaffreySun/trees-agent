@@ -1,0 +1,420 @@
+import { Folder, PanelLeft, Settings2, X } from 'lucide-react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import type { Accepted, CommandBody } from '../protocol/index.ts'
+import { ControlDialog, Direct, EditDialog } from './Controls.tsx'
+import { command, describe, Fault, pair, request, sessionPath, uncertain } from './client.ts'
+import { Inspector } from './Dialogs.tsx'
+import { Conversation } from './History.tsx'
+import { useDirectory, useSnapshot } from './live.ts'
+import { Navigation, Topbar } from './Navigation.tsx'
+import { Access, QuickStart } from './Opening.tsx'
+import { ApprovalNotice, EmptyProjects } from './Projects.tsx'
+import { Relations } from './Relations.tsx'
+import { Settings } from './Settings.tsx'
+import { initial, input } from './state/input.ts'
+import type { Appearance, Position } from './types.ts'
+import {
+  Dialogs,
+  guarded,
+  Icon,
+  Load,
+  lastName,
+  Mark,
+  SiteContext,
+  TreeContext,
+  type TreeContextValue,
+  useDialogs,
+  useSite,
+  useStack,
+} from './ui.tsx'
+
+function Gate({ error, connect }: { error: string; connect: (ticket?: string) => void }) {
+  const [value, set] = useState('')
+  return (
+    <main className="gate">
+      <section>
+        <Mark />
+        {error ? (
+          <>
+            <h1>连接本地工作台</h1>
+            <p className="muted">{error}</p>
+            <p>
+              在可信项目目录运行 <code>treesa --no-open</code>{' '}
+              获取新链接。独立前台服务请在原终端按回车。仅粘贴本机生成的链接。
+            </p>
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault()
+                connect(value)
+                set('')
+              }}
+            >
+              <input
+                type="password"
+                autoComplete="off"
+                aria-label="打开链接"
+                placeholder="一次性打开链接"
+                value={value}
+                onChange={(e) => set(e.target.value)}
+              />
+              <button type="submit" className="primary" disabled={!value.trim()}>
+                连接
+              </button>
+            </form>
+          </>
+        ) : (
+          <Load />
+        )}
+      </section>
+    </main>
+  )
+}
+function restore(): Position {
+  const params = new URLSearchParams(location.search)
+  if (params.has('space'))
+    return {
+      workspace: params.get('space') ?? '',
+      session: params.get('session') ?? '',
+      branch: params.get('branch') ?? '',
+    }
+  try {
+    return JSON.parse(sessionStorage.getItem('trees.location') ?? 'null') ?? {}
+  } catch {
+    return {} as Position
+  }
+}
+function theme(value: Appearance['value']) {
+  const root = document.documentElement
+  root.dataset.theme = value.theme
+  root.style.setProperty('--text-size', value.text.px + 'px')
+  root.style.setProperty('--code-size', value.code.px + 'px')
+  root.style.setProperty(
+    '--reading',
+    {
+      system: 'var(--system)',
+      sans: 'Arial,"PingFang SC",sans-serif',
+      serif: 'Georgia,"Songti SC",serif',
+    }[value.text.font],
+  )
+  root.style.setProperty(
+    '--mono',
+    value.code.font === 'monospace'
+      ? 'ui-monospace,Menlo,monospace'
+      : '"' + value.code.font + '",ui-monospace,monospace',
+  )
+}
+export function App() {
+  const [auth, setAuth] = useState(0),
+    [problem, fail] = useState('')
+  const [local, dispatch] = useReducer(input, initial)
+  const [preview, setPreview] = useState<Appearance['value']>()
+  const [pos, move] = useState(restore),
+    [recent, remember] = useState<Record<string, string[]>>({})
+  const [left, setLeft] = useState(() => window.innerWidth >= 900)
+  const [toast, say] = useState('')
+  useEffect(() => {
+    const desktop = matchMedia('(min-width: 900px)')
+    const adapt = () => setLeft(desktop.matches)
+    desktop.addEventListener('change', adapt)
+    return () => desktop.removeEventListener('change', adapt)
+  }, [])
+  const initialized = useRef(false)
+  const connect = useCallback((code?: string) => {
+    fail('')
+    pair(code).then(
+      () => setAuth((x) => x + 1),
+      (e) => fail(describe(e)),
+    )
+  }, [])
+  useEffect(() => {
+    if (!initialized.current) {
+      initialized.current = true
+      connect()
+    }
+  }, [connect])
+  useEffect(() => {
+    if (!toast) return
+    const id = window.setTimeout(() => say(''), 5200)
+    return () => window.clearTimeout(id)
+  }, [toast])
+  const feed = useDirectory(auth, (target) => {
+    if (space?.id !== target) {
+      const next = dir?.folders.find((item) => item.space.id === target)
+      go(target, next?.active[0]?.id)
+    }
+  })
+  const dir = feed.value
+  const folder = dir?.folders.find((x) => x.space.id === pos.workspace) ?? dir?.folders[0]
+  const space = folder?.space
+  const session =
+    !pos.workspace || space?.id === pos.workspace ? (pos.session ?? folder?.active[0]?.id ?? '') : ''
+  const current = useSnapshot(space?.id ?? '', session, auth, space?.grant)
+  const revision = folder?.active.concat(folder.archive).find((x) => x.id === session)?.revision
+  const update = useRef(current.refresh)
+  update.current = current.refresh
+  useEffect(() => {
+    // A newly restored connection can change the guard even without a session write.
+    if (session && space?.version && revision !== 0) update.current()
+  }, [session, revision, space?.version])
+  const snap = current.value
+  const branch =
+    snap?.branches.find((x) => x.id === (pos.branch || recent[session]?.[0])) ?? snap?.branches[0]
+  const appearance = preview ?? dir?.appearance.value
+  useEffect(() => {
+    if (appearance) theme(appearance)
+  }, [appearance])
+  useEffect(() => {
+    if (!space || !snap || !branch) {
+      document.title = 'Trees'
+      return
+    }
+    document.title = branch.name + ' · ' + snap.info.name + ' · Trees'
+    const saved = { workspace: space.id, session: snap.sessionId, branch: branch.id }
+    move((prev) => (prev.session === undefined ? saved : prev))
+    sessionStorage.setItem('trees.location', JSON.stringify(saved))
+    remember((prev) =>
+      prev[snap.sessionId]?.[0] === branch.id
+        ? prev
+        : {
+            ...prev,
+            [snap.sessionId]: [
+              branch.id,
+              ...(prev[snap.sessionId] ?? []).filter((x) => x !== branch.id),
+            ].slice(0, 10),
+          },
+    )
+  }, [space, snap, branch])
+  const needsPair = feed.status === 'expired' || current.status === 'expired'
+  const online = feed.status === 'ready' && !needsPair
+  if (!auth || needsPair || !dir)
+    return (
+      <Gate
+        connect={connect}
+        error={problem || (needsPair ? describe('access_denied') : (feed.error ?? ''))}
+      />
+    )
+  if (!space)
+    return (
+      <Dialogs>
+        <EmptyProjects directory={dir} online={online} go={go} refresh={feed.refresh} />
+      </Dialogs>
+    )
+  function go(workspace: string, next = '', b = '') {
+    const position = { workspace, session: next, branch: b }
+    move(position)
+    sessionStorage.setItem('trees.location', JSON.stringify(position))
+    if (window.innerWidth < 900) setLeft(false)
+  }
+  const site = {
+    directory: dir,
+    space,
+    online,
+    snapshot: snap,
+    session,
+    branch,
+    go,
+    left,
+    setLeft,
+    refresh: feed.refresh,
+    notify: say,
+    preview: setPreview,
+    local,
+    dispatch,
+    recent,
+  }
+  return (
+    <SiteContext.Provider value={site}>
+      <div className={'workbench' + (left ? ' show-nav' : '')}>
+        <Dialogs key={space.id + '/' + session + '/' + (space.grant ?? '')}>
+          {left && (
+            <>
+              <button
+                aria-label="关闭导航"
+                type="button"
+                className="veil nav-veil"
+                onClick={() => setLeft(false)}
+              />
+              <Navigation />
+            </>
+          )}
+          {!online && (
+            <div className="offline" role="alert">
+              {feed.error ?? '正在同步目录…'}
+            </div>
+          )}
+          {snap && branch ? (
+            <Tree
+              key={snap.epoch}
+              ready={current.status === 'ready'}
+              refresh={current.refresh}
+              error={current.error}
+            />
+          ) : session && !current.error ? (
+            <main className="welcome">
+              <Load />
+            </main>
+          ) : (
+            <Welcome error={current.error} />
+          )}
+        </Dialogs>
+        {toast && (
+          <div className="toast" role="status">
+            {toast}
+            <Icon label="关闭提示" onClick={() => say('')}>
+              <X />
+            </Icon>
+          </div>
+        )}
+      </div>
+    </SiteContext.Provider>
+  )
+}
+function Welcome({ error }: { error?: string }) {
+  const { space, online, left, setLeft } = useSite()
+  const { open } = useDialogs()
+  const configured = space.connections.some((m) => m.available)
+  return (
+    <main className="welcome">
+      <Icon label="切换导航" className="welcome-nav" onClick={() => setLeft(!left)}>
+        <PanelLeft />
+      </Icon>
+      <section>
+        <img src="/icon.svg" width="44" height="44" alt="" />
+        <h1>{configured ? '从一个会话开始' : '连接你的模型'}</h1>
+        <div className="welcome-project row">
+          <span className="row muted cut" title={space.root}>
+            <Folder />
+            <span className="cut">{space.label ?? lastName(space.directory)}</span>
+          </span>
+          <Access />
+        </div>
+        <ApprovalNotice />
+        {error && (
+          <p className="negative" role="alert">
+            {error}
+          </p>
+        )}
+        {configured ? (
+          <QuickStart key={space.id} />
+        ) : (
+          <>
+            <p>
+              {space.missingDefault
+                ? '当前项目的默认模型已失效，请重新选择。'
+                : space.connections.length
+                  ? '为已保存的模型补充密钥，或选择其他可用模型。'
+                  : '选一个服务商，填入密钥就可以开始。也可以连接在本机运行的模型。'}
+            </p>
+            <button
+              className="primary"
+              type="button"
+              disabled={!online}
+              onClick={() => open(<Settings initial="models" />)}
+            >
+              <Settings2 />
+              配置模型
+            </button>
+          </>
+        )}
+      </section>
+    </main>
+  )
+}
+
+function Tree({ ready, error, refresh }: { ready: boolean; error?: string; refresh: () => void }) {
+  const { space, online, snapshot: s, branch: b, go, notify } = useSite()
+  const layer = useStack()
+  const { open } = layer
+  const [mode, setMode] = useState<'chat' | 'context'>('chat')
+  const [right, panel] = useState(false)
+  if (!s || !b) return null
+  const base = sessionPath(s.sessionId)
+  const writable = online && ready && !s.info.archived && !s.storagePending
+  async function send(body: CommandBody, op: string = crypto.randomUUID()): Promise<Accepted> {
+    if (!s || !writable) throw new Fault('stale_action', 409)
+    try {
+      return await command(space, s, body, op)
+    } catch (e) {
+      if (!uncertain(e)) throw e
+      try {
+        const receipt = await request<Accepted>(space.id, base + '/operations/' + op)
+        return { ...receipt, sessionId: s.sessionId, epoch: s.epoch }
+      } catch {
+        throw e
+      }
+    } finally {
+      refresh()
+    }
+  }
+  const context: TreeContextValue = {
+    snapshot: s,
+    branch: b,
+    space,
+    writable,
+    base,
+    refresh,
+    read: (body, signal) => request(space, base + '/read', body, signal),
+    command: send,
+    control: async (cmd, branch = b) => send(guarded(branch, cmd)),
+    visit: (id: string) => {
+      layer.clear()
+      go(space.id, s.sessionId, id)
+      setMode('chat')
+      if (window.innerWidth < 1120) panel(false)
+    },
+    edit: (what, range, target = b) =>
+      open(
+        what === 'direct' ? (
+          <Direct from={target} />
+        ) : (
+          <EditDialog from={target} mode={what} range={range ?? { source: target.source }} />
+        ),
+      ),
+    inspect: (query) => open(<Inspector query={query} />),
+  }
+  return (
+    <TreeContext.Provider value={context}>
+      <Dialogs key={b.id} layer={layer}>
+        <main className="main">
+          <Topbar mode={mode} onMode={setMode} right={right} onRight={panel} />
+          <ApprovalNotice />
+          {error && (
+            <div className="notice negative" role="alert">
+              {error}
+            </div>
+          )}
+          {s.storagePending && (
+            <div className="notice" role="alert">
+              保存结果待核对，已暂停新操作。
+              <button
+                type="button"
+                className="secondary"
+                onClick={() =>
+                  request(space, base + '/reconcile', {}).then(refresh, (e) => notify(describe(e)))
+                }
+              >
+                核对保存结果
+              </button>
+            </div>
+          )}
+          {s.allowance && s.allowance.used >= s.allowance.limit && (
+            <div className="notice">
+              已使用本会话的 {s.allowance.limit} 次模型调用。
+              <button
+                type="button"
+                className="secondary"
+                disabled={!writable}
+                onClick={() => open(<ControlDialog kind="grant" target={b} />)}
+              >
+                追加额度
+              </button>
+            </div>
+          )}
+          <Conversation mode={mode} />
+        </main>
+        {right && <Relations close={() => panel(false)} />}
+      </Dialogs>
+    </TreeContext.Provider>
+  )
+}

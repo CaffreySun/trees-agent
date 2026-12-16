@@ -1,0 +1,33 @@
+name: Verify Trees Agent
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - name: Test business rules without dependencies
+        run: npm test
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:design
+      - run: npm run test:integration
+      - run: npm run test:service
+      - run: npm run test:web
+      - run: npm run test:package
+      - name: Audit dependencies included at build time
+        run: npm audit --include=dev --audit-level=high

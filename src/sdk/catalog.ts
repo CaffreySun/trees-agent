@@ -1,0 +1,184 @@
+import { join } from 'node:path'
+import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
+import { checkDatabases, openDatabase } from '../sqlite/index.ts'
+export type Phase = 'creating' | 'live' | 'archiving' | 'archived' | 'deleting' | 'failed' | 'deleted'
+export interface Entry {
+  id: string
+  name: string
+  revision: number
+  phase: Phase
+  error?: string
+  updated: number
+}
+export interface SessionInfo {
+  id: string
+  name: string
+  revision: number
+  archived: boolean
+  updated: number
+}
+export interface Checked {
+  id: string
+  revision: number
+  operationId?: string
+}
+export interface Listing {
+  term?: string
+  archived?: boolean
+  cursor?: string
+  limit?: number
+}
+export function describe(x: Entry): SessionInfo {
+  return {
+    id: x.id,
+    name: x.name,
+    revision: x.revision,
+    archived: x.phase === 'archived',
+    updated: x.updated,
+  }
+}
+export function openCatalog(data: string, workspace: string) {
+  checkDatabases(data, ['catalog.db'])
+  const db = openDatabase(join(data, 'catalog.db'))
+  db.exec(`PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;
+ CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, workspace TEXT NOT NULL,name TEXT NOT NULL,phase TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS creation_failures(session TEXT PRIMARY KEY,code TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS actions(workspace TEXT NOT NULL,operation TEXT NOT NULL,digest TEXT NOT NULL,session TEXT NOT NULL,PRIMARY KEY(workspace,operation));
+ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,revision INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS by_workspace ON sessions(workspace,phase,updated);`)
+  function atomic<T>(work: () => T) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = work()
+      db.exec('COMMIT')
+      return result
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+  }
+  function get(key: string, includeDeleted = false) {
+    const row = db
+      .prepare('SELECT id,name,phase,revision,updated FROM sessions WHERE workspace=? AND id=?')
+      .get(workspace, key) as unknown as Entry | undefined
+    requireThat(row && (includeDeleted || row.phase !== 'deleted'), 'missing_session')
+    return row
+  }
+  function failCreation(key: string, cause: unknown) {
+    const code = cause instanceof TreesError ? cause.code : 'initialization_failed'
+    // Another owner may still be confirming the first commit.
+    if (code === 'session_busy') return
+    atomic(() => {
+      if (get(key, true).phase !== 'creating') return
+      db.prepare('INSERT INTO creation_failures VALUES(?,?)').run(key, code)
+      transition(key, 'failed')
+    })
+  }
+  function failure(key: string) {
+    const row = db.prepare('SELECT code FROM creation_failures WHERE session=?').get(key)
+    return { error: String(row?.code ?? 'initialization_failed') }
+  }
+  function perform(operation: string | undefined, body: unknown, work: () => Entry) {
+    requireThat(!operation || (typeof operation === 'string' && operation.length <= 256), 'invalid_id')
+    const digest = fingerprint(body)
+    return atomic(() => {
+      if (operation) {
+        const past = db
+          .prepare('SELECT digest,session FROM actions WHERE workspace=? AND operation=?')
+          .get(workspace, operation)
+        if (past) {
+          requireThat(past.digest === digest, 'id_conflict')
+          return { item: get(String(past.session), true), repeated: true }
+        }
+      }
+      const item = work()
+      if (operation)
+        db.prepare('INSERT INTO actions VALUES(?,?,?,?)').run(workspace, operation, digest, item.id)
+      return { item, repeated: false }
+    })
+  }
+  function transition(key: string, phase: Phase) {
+    db.prepare(
+      "UPDATE sessions SET phase=?,revision=revision+1,updated=?,name=CASE WHEN ?='deleted' THEN '' ELSE name END WHERE id=? AND workspace=?",
+    ).run(phase, Date.now(), phase, key, workspace)
+    return get(key, true)
+  }
+  function check(input: Checked) {
+    const row = get(input.id)
+    requireThat(row.revision === input.revision, 'revision_conflict')
+    return row
+  }
+  function list({ term = '', archived = false, cursor, limit = 100 }: Listing = {}) {
+    requireThat(Number.isInteger(limit) && limit > 0 && limit <= 500, 'invalid_limit')
+    const rows = db
+      .prepare(
+        `SELECT id,name,phase,revision,updated FROM sessions WHERE workspace=? AND phase=? AND instr(lower(name),lower(?))>0 ORDER BY updated DESC,id ASC`,
+      )
+      .all(workspace, archived ? 'archived' : 'live', term.trim()) as unknown as Entry[]
+    const offset = cursor ? rows.findIndex((x) => x.id === cursor) + 1 : 0
+    requireThat(!cursor || offset > 0, 'invalid_cursor')
+    const items = rows.slice(offset, offset + limit).map(describe)
+    return { items, cursor: offset + limit < rows.length ? items.at(-1)?.id : undefined }
+  }
+  function create(name: string, operation?: string, choice?: { model: string; thinking?: string }) {
+    requireThat(name.trim() && name.length <= 200, 'invalid_name')
+    return perform(operation, choice ? ['create', name, choice] : ['create', name], () => {
+      const key = id()
+      db.prepare("INSERT INTO sessions VALUES(?,?,?,'creating',1,?)").run(
+        key,
+        workspace,
+        name.trim(),
+        Date.now(),
+      )
+      return get(key)
+    })
+  }
+  function rename(input: Checked & { name: string }) {
+    const name = input.name.trim()
+    requireThat(name && name.length <= 200, 'invalid_name')
+    const result = perform(input.operationId, ['rename', input.id, input.revision, name], () => {
+      const x = check(input)
+      requireThat(x.phase === 'live' || x.phase === 'archived', 'not_ready')
+      db.prepare('UPDATE sessions SET name=?,updated=?,revision=revision+1 WHERE id=?').run(
+        name,
+        Date.now(),
+        x.id,
+      )
+      return get(x.id)
+    })
+    requireThat(result.item.phase !== 'deleted', 'missing_session')
+    return describe(result.item)
+  }
+  function incomplete() {
+    const rows = db
+      .prepare(
+        "SELECT id,name,phase,revision,updated FROM sessions WHERE workspace=? AND phase IN ('creating','archiving','deleting','failed')",
+      )
+      .all(workspace) as unknown as Entry[]
+    return rows.map((row) => (row.phase === 'failed' ? { ...row, ...failure(row.id) } : row))
+  }
+  function operation(key: string) {
+    const row = db
+      .prepare('SELECT session FROM actions WHERE workspace=? AND operation=?')
+      .get(workspace, key)
+    if (row) {
+      const item = get(String(row.session), true)
+      return { id: item.id, phase: item.phase, ...(item.phase === 'failed' ? failure(item.id) : {}) }
+    }
+  }
+  return {
+    get,
+    create,
+    list,
+    rename,
+    check,
+    transition,
+    perform,
+    incomplete,
+    failCreation,
+    operation,
+    db,
+    atomic,
+    close: () => db.close(),
+  }
+}

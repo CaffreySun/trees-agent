@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 328" width="420" height="328" role="img" aria-labelledby="title desc" lang="en">
+  <title id="title">Two branches from one shipping rule</title>
+  <desc id="desc">Implementation and Boundary tests share the original rule. A message from Boundary tests asks Implementation to check an order of exactly $50.</desc>
+  <style>
+    svg { font: 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #20322d }
+    .canvas { fill: #f3f8f6; stroke: #dce9e3 }
+    .grid { fill: #bfd6cb }
+    .card { fill: #fff; stroke: #c8ded4 }
+    .fork { color: #008550 }
+    .rule { fill: #006d46 }
+    .message { fill: #ebf3ff; stroke: #b2cff6 }
+    .send { color: #2266b9 }
+    .label { fill: currentColor; font-size: 17px; font-weight: 650 }
+    .code { font: 18px ui-monospace, "SFMono-Regular", Consolas, monospace }
+    @media (prefers-color-scheme: dark) {
+      svg { fill: #e9f5ef }
+      .canvas { fill: #111e1c; stroke: #283c35 }
+      .grid { fill: #354f45 }
+      .card { fill: #1b2b27; stroke: #34594b }
+      .fork { color: #6bdfaa }
+      .rule { fill: #075e42 }
+      .message { fill: #172b44; stroke: #355e89 }
+      .send { color: #93c5fd }
+    }
+  </style>
+  <defs>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle class="grid" cx="4" cy="4" r="1"/>
+    </pattern>
+  </defs>
+  <rect x="1" y="1" width="418" height="326" rx="16" class="canvas"/>
+  <rect x="1" y="1" width="418" height="326" rx="16" fill="url(#dots)"/>
+  <g class="fork">
+    <path d="M210 79 V90 Q210 102 198 102 H122 Q109 102 109 115 V239 M210 90 Q210 102 222 102 H298 Q311 102 311 115 V140" fill="none" stroke="currentColor" stroke-width="2.6"/>
+    <circle cx="210" cy="94" r="5" fill="currentColor"/>
+    <rect class="rule" x="90" y="12" width="240" height="68" rx="12"/>
+    <g fill="#fff" text-anchor="middle">
+      <text x="210" y="39" font-size="18" font-weight="650">Shared rule</text>
+      <text x="210" y="63">Free shipping at $50+</text>
+    </g>
+    <rect class="card" x="12" y="125" width="194" height="75" rx="12"/>
+    <rect class="card" x="214" y="125" width="194" height="75" rx="12"/>
+    <g text-anchor="middle">
+      <text class="label" x="109" y="154">Implementation</text>
+      <text class="code" x="109" y="181">cents &gt;= 5000</text>
+      <text class="label" x="311" y="154">Boundary tests</text>
+      <text x="311" y="181">$49.99 · $50 · $50.01</text>
+    </g>
+  </g>
+  <g class="send">
+    <rect class="message" x="12" y="238" width="238" height="76" rx="12"/>
+    <text class="label" x="32" y="268">Message received</text>
+    <text x="32" y="294">Does $50 qualify?</text>
+    <path d="M311 201 V254 Q311 276 289 276 H268" stroke="currentColor" stroke-width="2.6" stroke-dasharray="6 6" stroke-linecap="round" fill="none"/>
+    <path d="M270 269 L255 276 270 283Z" fill="currentColor"/>
+  </g>
+</svg>

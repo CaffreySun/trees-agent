@@ -3,7 +3,7 @@
 <p align="center"><strong>One conversation. Parallel branches.</strong></p>
 <p align="center"><strong>English</strong> · <a href="./docs/readme/zh-CN.md" lang="zh-CN">简体中文</a></p>
 
-Trees is a coding agent that runs locally and opens in your browser. You can discuss requirements, edit code and run commands. You and the agent can both branch from an earlier exchange to pursue different tasks.
+Trees is an AI agent that runs locally and opens in your browser. You and the agent can branch from an earlier exchange to work on different tasks in parallel. For example, once you’ve agreed on the details of an event, one branch can draft an invitation while another reviews the schedule.
 
 ## The conversation tree
 

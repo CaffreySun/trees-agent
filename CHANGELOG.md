@@ -2,6 +2,11 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Clarified how the agent chooses a fork point, checks replies and reads long messages. Agent 现在能看到更明确的分叉、回信核对和长消息读取指引。
+- Fixed how history searches identify the current branch’s input during a turn. 修正了工具调用期间查询历史时对本分支当轮输入位置的标记。
+
 ## 0.4.13-preview.3 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.3`

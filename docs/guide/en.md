@@ -29,7 +29,13 @@ Each run creates a new directory. To resume a chat, rerun the last command with 
 
 ## Try a fork
 
-Try this entirely in chat. Leave writes and commands disabled.
+Try asking the agent to split up a task. Send “The book club meets Saturday at 3 pm, with room for 28 people. Please confirm.” After it confirms, add “I’m considering Sunday instead, but I haven’t decided.” Wait for the reply, then ask the agent to delegate the invitation.
+
+> Fork a branch named Poster at the end of your first confirmation. Have it write a one-line invitation with the day, time and attendance cap we agreed on then. Ask it to send the line back here once.
+
+Open **Poster** to check that the inherited conversation ends with the Saturday plan. The later discussion of Sunday stays on the original branch. Switch back there to read the invitation.
+
+To try the controls yourself, follow this shipping example. You can leave writes and commands disabled for both examples.
 
 1. **State the rule.** Send `Orders of $50 or more ship free. Restate the rule in one sentence.` Wait for the reply.
 2. **Ask for code.** Send `Write a JavaScript check using integer cents.` After the reply, use **分支操作 → 重命名分支** (Branch actions → Rename) to name this branch **Implementation**.

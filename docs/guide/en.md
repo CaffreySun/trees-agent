@@ -2,7 +2,7 @@
 
 **English** · [简体中文](./zh-CN.md) · [Back to Trees Agent](../../README.md)
 
-This guide covers Trees Agent 0.4.13-preview.3. [Install the preview with npm](#install-the-cli) or start from source. For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
+This guide covers Trees Agent 0.4.13-preview.3 and the current source tree. [Install the preview with npm](#install-the-cli) or start from source. For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
 
 [Models](#models) · [Permissions and data](#permissions-and-data) · [Development](#development)
 
@@ -134,8 +134,14 @@ If the default shared service is running, the installer asks to stop and restart
 
 - Finish tasks before upgrading. Services from 0.3.3 onward block upgrades during active work, pending approvals, writes and unresolved saves. Older versions cannot check for you. Back up your data after shutdown.
 - Automatic restarts apply to the same global installation and default data directory. Stop a custom service with `trees-agent --stop --data-dir "/your/path"`. Stop foreground services with Ctrl+C. When using `--ignore-scripts`, stop and restart manually.
-- Sessions, settings and recent projects persist. Reopen projects and resume tasks yourself. For projects last saved by 0.4.5 or earlier, confirm trust on the first browser reopen. Restart manually to restore environment-based models or custom limits from before 0.3.3.
+- Sessions, settings and recent projects persist. For projects last saved by 0.4.5 or earlier, confirm trust on the first browser reopen. Restart manually to restore environment-based models or custom limits from before 0.3.3.
 - From 0.4.2 onward, signed-in tabs reconnect after upgrades. Idle tabs reload. Copy important drafts before upgrading. For earlier versions, use the new browser page or run `trees` to sign in again.
+
+**Workbench recovery in the current source tree.** After a restart or upgrade the shared service reopens projects in their previous order. Each existing tab keeps its own place. A new window without a specific destination returns to the last project, session and branch you used. Closed, missing or replaced directories stay closed. Interrupted tasks and queues wait for your input.
+
+Trees verifies each directory and its saved trust before restoring trusted access. Read-only locks persist on open projects. Temporary write access, command approval mode and one-time trust expire, leaving those projects read-only. Standalone foreground services keep their own access rules.
+
+On the first upgrade from a release without workbench recovery, the installer can read the open project list from a running service. Keep the original tab open to retain its position. If that service has already stopped, select projects once from **最近打开** (Recent projects).
 
 ### Open more projects, manage the service or uninstall
 

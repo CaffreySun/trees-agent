@@ -3,6 +3,8 @@ import { uncertain } from './client.ts'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
+import { compressionError, phaseNotice, receiptPhase } from './state/compression.ts'
+import { activeCompression } from './state/input.ts'
 import type { Branch, EditTarget, Impact, PickRange, Segment } from './types.ts'
 import {
   contextLabels,
@@ -262,18 +264,17 @@ export function EditDialog({
           mode: omit ? 'omit' : 'summary',
           focus: omit ? undefined : focus.trim() || undefined,
         })
+        const span = {
+          mode: omit ? ('omit' as const) : ('summary' as const),
+          first: i + 1,
+          last: j + 1,
+          records: chosen.reduce((total, row) => total + row.count, 0),
+        }
         const key = JSON.stringify(body)
-        // 重新打开弹窗后以相同内容确认，也沿用本实例尚未确认结果的原操作。
-        const open = Object.values(local.compressions).find(
-          (entry) =>
-            entry.branch === from.id &&
-            entry.state === 'unknown' &&
-            entry.epoch === s.epoch &&
-            entry.body &&
-            JSON.stringify(entry.body) === key,
-        )
+        // 重新打开弹窗后以相同内容确认，也沿用本实例尚未确认或提交中的原操作。
+        const open = activeCompression(local, from.id, s.epoch, body)
         const same = attempt?.key === key
-        const operationId = same ? attempt.id : (open?.operationId ?? crypto.randomUUID())
+        const operationId = open?.operationId ?? (same ? attempt.id : crypto.randomUUID())
         if (!same) setAttempt({ key, id: operationId })
         const branch = from.id
         dispatch({
@@ -286,20 +287,12 @@ export function EditDialog({
         })
         let submitted = false
         try {
-          dispatch({ type: 'compressSubmit', branch, operationId, body })
+          dispatch({ type: 'compressSubmit', branch, operationId, body, span })
           submitted = true
           const receipt = await command(body, operationId)
-          const phase = receipt.current?.phase
+          const phase = receiptPhase(receipt)
           dispatch({ type: 'compressAck', branch, operationId })
-          notify(
-            phase === 'done'
-              ? omit
-                ? '已提交主动省略，原文可从替换历史查看。'
-                : '已提交摘要压缩，原文可从替换历史查看。'
-              : omit
-                ? '已提交主动省略，正在处理。'
-                : '已提交摘要压缩，正在生成摘要。',
-          )
+          notify(phaseNotice(omit, phase, compressionError(receipt)))
           return
         } catch (e) {
           dispatch({

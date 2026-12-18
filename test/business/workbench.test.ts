@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { directions, geometry } from '../../src/web/state/graph.ts'
 import {
+  activeCompression,
   compressionsOf,
   edit,
   initial,
@@ -363,4 +364,46 @@ test('同一命令重新发出时只清理已经确定无法执行的原记录',
     epoch: 'e1',
   })
   assert.deepEqual(Object.keys(state.compressions).sort(), ['op2', 'op3'])
+})
+
+test('同分支同实例的完整请求在待确认和提交中都复用原操作，范围与条数随提交保存', () => {
+  const body = {
+    kind: 'replace',
+    mode: 'summary',
+    range: { view: 'v1', firstSegment: 's1', lastSegment: 's2' },
+  } as never
+  const other = {
+    kind: 'replace',
+    mode: 'summary',
+    range: { view: 'v1', firstSegment: 's1', lastSegment: 's1' },
+  } as never
+  const span = { mode: 'summary' as const, first: 1, last: 2, records: 4 }
+  let state = input(initial, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op1',
+    command: 'customReplace',
+    commandId: 'c1',
+    epoch: 'e1',
+  })
+  // 尚未记录请求体的读取阶段不参与去重。
+  assert.equal(activeCompression(state, 'a', 'e1', body), undefined)
+  state = input(state, { type: 'compressSubmit', branch: 'a', operationId: 'op1', body, span })
+  assert.deepEqual(state.compressions.op1.span, span)
+  // 提交中或回执不明时，同一分支、同一实例、同一请求复用原操作。
+  assert.equal(activeCompression(state, 'a', 'e1', body)?.operationId, 'op1')
+  state = input(state, { type: 'compressCheck', branch: 'a', operationId: 'op1' })
+  assert.equal(activeCompression(state, 'a', 'e1', body)?.operationId, 'op1')
+  assert.equal(activeCompression(state, 'a', 'e2', body), undefined)
+  assert.equal(activeCompression(state, 'b', 'e1', body), undefined)
+  assert.equal(activeCompression(state, 'a', 'e1', other), undefined)
+  // 查询、重提和迟到受理都不丢失原范围与条数。
+  state = input(state, { type: 'compressFinding', branch: 'a', operationId: 'op1', finding: 'absent' })
+  assert.deepEqual(state.compressions.op1.span, span)
+  state = input(state, { type: 'compressResend', branch: 'a', operationId: 'op1' })
+  assert.deepEqual(state.compressions.op1.span, span)
+  assert.equal(activeCompression(state, 'a', 'e1', body)?.operationId, 'op1')
+  state = input(state, { type: 'compressAck', branch: 'a', operationId: 'op1' })
+  assert.deepEqual(state.compressions, {})
+  assert.equal(activeCompression(state, 'a', 'e1', body), undefined)
 })

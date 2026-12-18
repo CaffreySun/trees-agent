@@ -10,6 +10,7 @@ import { useDirectory, useSnapshot } from './live.ts'
 import { Navigation, Topbar } from './Navigation.tsx'
 import { Access, CreateSession, QuickStart } from './Opening.tsx'
 import { ApprovalNotice } from './Projects.tsx'
+import { CompressionSync } from './Queue.tsx'
 import { Relations } from './Relations.tsx'
 import { Settings } from './Settings.tsx'
 import { initial, input } from './state/input.ts'
@@ -409,10 +410,14 @@ function Tree({ ready, error, refresh }: { ready: boolean; error?: string; refre
   if (!s || !b) return null
   const base = sessionPath(s.sessionId)
   const writable = online && ready && !s.info.archived && !s.storagePending
-  async function send(body: CommandBody, op: string = crypto.randomUUID()): Promise<Accepted> {
+  async function send(
+    body: CommandBody,
+    op: string = crypto.randomUUID(),
+    epoch?: string,
+  ): Promise<Accepted> {
     if (!s || !writable) throw new Fault('stale_action', 409)
     try {
-      return await command(space, s, body, op)
+      return await command(space, s, body, op, epoch)
     } catch (e) {
       if (!uncertain(e)) throw e
       try {
@@ -489,6 +494,7 @@ function Tree({ ready, error, refresh }: { ready: boolean; error?: string; refre
               </button>
             </div>
           )}
+          <CompressionSync />
           <Conversation mode={mode} />
         </main>
         {right && <Relations close={() => panel(false)} />}

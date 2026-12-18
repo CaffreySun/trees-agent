@@ -25,6 +25,7 @@ import { describe, request, uncertain } from './client.ts'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Queue } from './Queue.tsx'
+import { compressionError, phaseNotice, receiptPhase } from './state/compression.ts'
 import {
   type Draft,
   edit,
@@ -227,15 +228,18 @@ export function Composer() {
         range: { view: data.source, firstSegment: first.id, lastSegment: last.id },
         mode: 'summary',
       })
-      dispatch({ type: 'compressSubmit', branch: b.id, operationId, body })
+      const span = {
+        mode: 'summary' as const,
+        first: 1,
+        last: data.segments.length,
+        records: data.segments.reduce((total, row) => total + row.count, 0),
+      }
+      dispatch({ type: 'compressSubmit', branch: b.id, operationId, body, span })
       submitted = true
       const receipt = await command(body, operationId)
+      const phase = receiptPhase(receipt)
       dispatch({ type: 'compressAck', branch: b.id, operationId })
-      notify(
-        receipt.current?.phase === 'done'
-          ? '已提交摘要压缩，原文可从替换历史查看。'
-          : '已提交摘要压缩，正在生成摘要。',
-      )
+      notify(phaseNotice(false, phase, compressionError(receipt)))
     } catch (e) {
       dispatch({
         type: submitted && uncertain(e) ? 'compressCheck' : 'compressFail',

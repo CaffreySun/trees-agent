@@ -5,6 +5,12 @@ export type PendingCommand = 'replace' | 'customReplace'
 export type Draft = Input & { command?: PendingCommand; commandId?: string }
 type Outgoing = { branch: string; draft: Input; state: 'posting' | 'checking' | 'failed' }
 export type CompressionFinding = 'running' | 'absent' | 'foreign' | 'stale'
+export type CompressionSpan = {
+  mode: 'summary' | 'omit'
+  first: number
+  last: number
+  records: number
+}
 export type Compression = {
   branch: string
   operationId: string
@@ -13,6 +19,7 @@ export type Compression = {
   epoch: string
   state: 'reading' | 'posting' | 'unknown'
   body?: CommandBody
+  span?: CompressionSpan
   finding?: CompressionFinding
   querying?: boolean
   problem?: string
@@ -45,7 +52,13 @@ type Event =
       commandId: string
       epoch: string
     }
-  | { type: 'compressSubmit'; branch: string; operationId: string; body: CommandBody }
+  | {
+      type: 'compressSubmit'
+      branch: string
+      operationId: string
+      body: CommandBody
+      span?: CompressionSpan
+    }
   | { type: 'compressCheck'; branch: string; operationId: string }
   | { type: 'compressQueryStart' | 'compressResend'; branch: string; operationId: string }
   | { type: 'compressFinding'; branch: string; operationId: string; finding: CompressionFinding }
@@ -103,7 +116,7 @@ export function input(prev: Local, event: Event): Local {
     if (event.type === 'compressSubmit' || event.type === 'compressCheck') {
       const reset =
         event.type === 'compressSubmit'
-          ? { state: 'posting' as const, body: event.body }
+          ? { state: 'posting' as const, body: event.body, span: event.span }
           : { state: 'unknown' as const }
       return {
         ...prev,
@@ -212,6 +225,18 @@ export function input(prev: Local, event: Event): Local {
 
 export function compressionsOf(local: Local, branch: string) {
   return Object.values(local.compressions).filter((entry) => entry.branch === branch)
+}
+// 同分支、同服务实例下与完整请求一致的待确认或提交中记录，用于避免重复登记。
+export function activeCompression(local: Local, branch: string, epoch: string, body: CommandBody) {
+  const key = JSON.stringify(body)
+  return Object.values(local.compressions).find(
+    (entry) =>
+      entry.branch === branch &&
+      entry.epoch === epoch &&
+      (entry.state === 'unknown' || entry.state === 'posting') &&
+      entry.body &&
+      JSON.stringify(entry.body) === key,
+  )
 }
 // 命令标签与哪次压缩提交绑定，用于禁用重复发送并显示待确认说明。
 export function pendingCompression(local: Local, branch: string, draft: Draft) {

@@ -1244,3 +1244,629 @@ test('自定义压缩回执不明后关闭并重开弹窗，以相同内容确�
   )
   assert.equal(await input.inputValue(), '保留的草稿')
 })
+
+test('查询按钮原位置双击只查状态，结果操作避开原点击位置', async (t) => {
+  const { app, window } = await bench(t)
+  const session = await app.sessions.create({ name: '查询双击' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const send = button(page, '发送消息')
+  const tag = page.locator('.compose .chips .command-tag')
+  const posted: { operationId: string; body: { kind: string } }[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) posted.push(r.postDataJSON())
+  })
+  for (const point of ['first', 'center'] as const) {
+    await page.route('**/commands', (r) => r.abort(), { times: 1 })
+    await page.route('**/operations/*', (r) => r.abort(), { times: 1 })
+    await input.fill('保留的草稿')
+    await click(page, '添加引用、命令或技能')
+    await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+    await tag.waitFor()
+    await send.click()
+    const check = button(page, '查询压缩结果')
+    await check.waitFor()
+    const box = await check.boundingBox()
+    assert.ok(box)
+    const offset = {
+      x: point === 'first' ? 12 : Math.floor(box.width / 2),
+      y: Math.floor(box.height / 2),
+    }
+    const at = { x: box.x + offset.x, y: box.y + offset.y }
+    const written = posted.length
+    await check.dblclick({ position: offset, delay: 70 })
+    await page.waitForTimeout(350)
+    await button(page, '按原范围重新提交').waitFor()
+    assert.equal(await button(page, '暂不提交').count(), 1)
+    assert.equal(posted.length, written, '双击查询不应新增提交')
+    assert.equal((await session.history({ current: a })).length, before.length)
+    assert.equal((await session.replacements(a)).length, 0)
+    assert.equal(await input.inputValue(), '保留的草稿')
+    const rects = await page.locator('.compress-row button').evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect()
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+      }),
+    )
+    assert.equal(rects.length, 2)
+    for (const r of rects)
+      assert.ok(
+        at.x < r.left || at.x > r.right || at.y < r.top || at.y > r.bottom,
+        '结果操作不得出现在查询按钮的原点击位置',
+      )
+    await click(page, '暂不提交')
+    await page.locator('.compress-row').waitFor({ state: 'hidden' })
+  }
+  assert.ok(posted.every((p) => p.body.kind === 'replace'))
+})
+
+test('窄屏触摸连续点查询只读，不触发重提或放弃', async (t) => {
+  const { app, server, window } = await bench(t)
+  const session = await app.sessions.create({ name: '触摸查询' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const init = await window()
+  const browser = init.context().browser()
+  assert.ok(browser)
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 640 },
+    isMobile: true,
+    hasTouch: true,
+    locale: 'zh-CN',
+  })
+  const page = await window(320, server.issue(), context)
+  await init.close()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const tag = page.locator('.compose .chips .command-tag')
+  const posted: string[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) posted.push(r.postDataJSON().operationId)
+  })
+  await page.route('**/commands', (r) => r.abort(), { times: 1 })
+  await page.route('**/operations/*', (r) => r.abort(), { times: 1 })
+  await input.fill('窄屏保留的草稿')
+  await button(page, '添加引用、命令或技能').tap()
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).tap()
+  await tag.waitFor()
+  await button(page, '发送消息').tap()
+  const check = button(page, '查询压缩结果')
+  await check.waitFor()
+  const box = await check.boundingBox()
+  assert.ok(box)
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2
+  await page.touchscreen.tap(x, y)
+  await page.waitForTimeout(135)
+  await page.touchscreen.tap(x, y)
+  await page.waitForTimeout(350)
+  await button(page, '按原范围重新提交').waitFor()
+  assert.equal(await button(page, '暂不提交').count(), 1)
+  assert.equal(posted.length, 1)
+  assert.equal((await session.history({ current: a })).length, before.length)
+  assert.equal((await session.replacements(a)).length, 0)
+  assert.equal(await input.inputValue(), '窄屏保留的草稿')
+})
+
+test('主动重提受理回执在途时重开自定义压缩原样确认只登记一次', async (t) => {
+  const model = Promise.withResolvers<void>(),
+    started = Promise.withResolvers<void>()
+  const { app, window, provider } = await bench(t, async (p) => {
+    if (p.tools?.length) return frames('普通回复')
+    started.resolve()
+    await model.promise
+    return frames('中段摘要')
+  })
+  const session = await app.sessions.create({ name: '重提去重' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const send = button(page, '发送消息')
+  const dlg = page.getByRole('dialog')
+  const posted: {
+    operationId: string
+    epoch: string
+    body: { kind: string; branch: string }
+  }[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) posted.push(r.postDataJSON())
+  })
+  const pick = async (name: string) => {
+    await click(page, '添加引用、命令或技能')
+    await page.locator('.suggestions').getByText(name, { exact: true }).click()
+  }
+  const fillPartial = async () => {
+    await dlg.getByText('已选 6 条记录', { exact: true }).waitFor()
+    await dlg.getByLabel('开始位置').selectOption({ index: 1 })
+    await dlg.getByLabel('结束位置').selectOption({ index: 1 })
+    await dlg.getByText('已选 2 条记录', { exact: true }).waitFor()
+    await dlg.getByLabel('摘要重点（可选）').fill('保留第二段的依据')
+  }
+  await page.route('**/commands', (r) => r.abort(), { times: 1 })
+  await page.route('**/operations/*', (r) => r.abort(), { times: 1 })
+  await input.fill('保留此稿')
+  await pick('自定义压缩')
+  await page.locator('.compose .chips .command-tag').waitFor()
+  await send.click()
+  await dlg.getByRole('heading', { name: '压缩上下文' }).waitFor()
+  await fillPartial()
+  await click(page, '确认压缩')
+  await dlg.getByRole('alert').filter({ hasText: '连接中断' }).waitFor()
+  await page.keyboard.press('Escape')
+  await dlg.waitFor({ state: 'hidden' })
+  await button(page, '查询压缩结果').waitFor()
+  await click(page, '查询压缩结果')
+  await button(page, '按原范围重新提交').waitFor()
+  assert.equal(posted.length, 1)
+  const received = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>()
+  await page.route(
+    '**/commands',
+    async (route) => {
+      const response = await route.fetch()
+      assert.ok(response.ok())
+      received.resolve()
+      await release.promise
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
+  try {
+    await click(page, '按原范围重新提交')
+    await received.promise
+    await started.promise
+    await input.fill('保留此稿')
+    await pick('自定义压缩')
+    await send.click()
+    await dlg.getByRole('heading', { name: '压缩上下文' }).waitFor()
+    await fillPartial()
+    const confirm = button(page, '确认压缩')
+    assert.equal(await confirm.isEnabled(), true)
+    await confirm.click()
+    await dlg.waitFor({ state: 'hidden' })
+    assert.equal(posted.length, 3)
+    assert.equal(new Set(posted.map((p) => p.operationId)).size, 1)
+    assert.ok(posted.every((p) => JSON.stringify(p) === JSON.stringify(posted[0])))
+    const work = (await session.snapshot()).branches.find((x) => x.id === a)?.work ?? []
+    assert.deepEqual(
+      work.map((x) => x.id),
+      [posted[0].operationId],
+    )
+  } finally {
+    release.resolve()
+    model.resolve()
+  }
+  await page.locator('.entry.replaced-entry').waitFor()
+  await settle(session)
+  assert.equal((await session.replacements(a)).length, 1)
+  assert.equal(await input.inputValue(), '保留此稿')
+  const summary = materials(provider.packets)
+  assert.equal(summary.length, 1)
+  const expected = before.slice(2, 4).map((r) => r.id)
+  assert.deepEqual(summary[0].selection, expected)
+  await page.locator('.entry.replaced-entry').getByRole('button', { name: '查看原文' }).click()
+  await dlg.locator('[data-record]').first().waitFor()
+  const shown = await dlg
+    .locator('[data-record]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-record')))
+  assert.deepEqual(shown, expected)
+  await page.keyboard.press('Escape')
+  const idle = (await session.snapshot()).branches.find((x) => x.id === a)
+  assert.deepEqual([idle?.work ?? [], idle?.queue ?? []], [[], []])
+  await input.fill('重开确认后的普通消息')
+  const sent = page.waitForResponse(
+    (r) => r.url().endsWith('/commands') && r.request().postDataJSON().body?.kind === 'send',
+  )
+  await input.press('Enter')
+  assert.ok((await sent).ok())
+  await settle(session)
+  assert.equal(
+    (await session.history({ current: a })).filter((r) => r.kind === 'message').at(-1)?.text,
+    '重开确认后的普通消息',
+  )
+})
+
+test('查询未受理后服务重启，旧重提入口失效且重新确认后使用新操作', async (t) => {
+  const { app, window, server, boot, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '查询后重启' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const base = provider.packets.length
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const posted: { operationId: string; epoch: string; body: { kind: string } }[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) posted.push(r.postDataJSON())
+  })
+  await page.route('**/commands', (r) => r.abort(), { times: 1 })
+  await page.route('**/operations/*', (r) => r.abort(), { times: 1 })
+  await input.fill('查询后重启前的草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await page.locator('.compose .chips .command-tag').waitFor()
+  await button(page, '发送消息').click()
+  await button(page, '查询压缩结果').waitFor()
+  await click(page, '查询压缩结果')
+  await button(page, '按原范围重新提交').waitFor()
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].body.kind, 'replace')
+  await server.close()
+  await page.locator('.offline').waitFor()
+  const restarted = await boot(Number(new URL(server.origin).port))
+  try {
+    await page.getByLabel('打开链接').fill(restarted.issue())
+    await click(page, '连接')
+    const restored = await restarted.app.sessions.open(session.id)
+    await page.locator('.offline').waitFor({ state: 'hidden' })
+    await page.locator('[data-record]').first().waitFor()
+    await button(page, '重新确认').waitFor()
+    assert.equal(await button(page, '按原范围重新提交').count(), 0)
+    assert.equal(await button(page, '暂不提交').count(), 1)
+    assert.equal(posted.length, 1)
+    await restored.idle()
+    assert.equal((await restored.replacements(a)).length, 0)
+    assert.deepEqual(
+      (await restored.history({ current: a })).map((r) => r.id),
+      before.map((r) => r.id),
+    )
+    assert.equal(await input.inputValue(), '查询后重启前的草稿')
+    await click(page, '重新确认')
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('heading', { name: '压缩上下文' }).waitFor()
+    await dialog.getByText('已选 6 条记录', { exact: true }).waitFor()
+    await click(page, '确认压缩')
+    await dialog.waitFor({ state: 'hidden' })
+    await page.locator('.entry.replaced-entry').waitFor()
+    await restored.idle()
+    assert.equal(posted.length, 2)
+    assert.notEqual(posted[0].operationId, posted[1].operationId)
+    assert.notEqual(posted[0].epoch, posted[1].epoch)
+    assert.equal((await restored.replacements(a)).length, 1)
+    assert.deepEqual(
+      materials(provider.packets.slice(base)).map((m) => m.selection),
+      [before.map((r) => r.id)],
+    )
+    const shown = await page
+      .locator('.entry.replaced-entry')
+      .getByRole('button', { name: '查看原文' })
+      .click()
+      .then(async () => {
+        const records = dialog.locator('[data-record]')
+        await records.first().waitFor()
+        return records.evaluateAll((rows) => rows.map((r) => r.getAttribute('data-record')))
+      })
+    assert.deepEqual(
+      shown,
+      before.map((r) => r.id),
+    )
+    await page.keyboard.press('Escape')
+    assert.equal(await input.inputValue(), '查询后重启前的草稿')
+  } finally {
+    await restarted.close()
+  }
+})
+
+test('首次受理回执丢失后自动查询到失败，应按失败提示并保留原对话', async (t) => {
+  const { app, window, provider } = await bench(t, (p) =>
+    p.tools?.length
+      ? frames('普通回复')
+      : Response.json({ error: { message: 'unauthorized' } }, { status: 401 }),
+  )
+  const session = await app.sessions.create({ name: '自动失败' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const send = button(page, '发送消息')
+  const tag = page.locator('.compose .chips .command-tag')
+  const keys: string[] = []
+  let checks = 0
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) keys.push(r.postDataJSON().operationId)
+    if (r.url().includes('/operations/')) checks++
+  })
+  const received = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>()
+  await page.route(
+    '**/commands',
+    async (route) => {
+      const response = await route.fetch()
+      assert.ok(response.ok())
+      received.resolve()
+      await release.promise
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await input.fill('保留的草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await send.click()
+  await received.promise
+  await session.idle()
+  release.resolve()
+  await page.locator('.toast').filter({ hasText: '压缩失败' }).waitFor()
+  await tag.waitFor({ state: 'hidden' })
+  await button(page, '重试').waitFor()
+  assert.equal(keys.length, 1)
+  assert.equal(checks, 1)
+  assert.equal(materials(provider.packets).length, 1)
+  assert.equal((await session.replacements(a)).length, 0)
+  assert.deepEqual(
+    (await session.history({ current: a })).map((r) => r.id),
+    before.map((r) => r.id),
+  )
+  assert.equal(await input.inputValue(), '保留的草稿')
+  assert.equal(await send.isEnabled(), true)
+  const toast = await page.locator('.toast').innerText()
+  assert.doesNotMatch(toast, /正在生成|原文可从/)
+})
+
+test('首次受理回执丢失后自动查询到完成，才提示查看原文并核对选区', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '自动完成' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const base = provider.packets.length
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const send = button(page, '发送消息')
+  const tag = page.locator('.compose .chips .command-tag')
+  const keys: string[] = []
+  let checks = 0
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) keys.push(r.postDataJSON().operationId)
+    if (r.url().includes('/operations/')) checks++
+  })
+  const received = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>()
+  await page.route(
+    '**/commands',
+    async (route) => {
+      const response = await route.fetch()
+      assert.ok(response.ok())
+      received.resolve()
+      await release.promise
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await input.fill('保留的草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await send.click()
+  await received.promise
+  await session.idle()
+  release.resolve()
+  await page.locator('.toast').filter({ hasText: '原文可从替换历史查看' }).waitFor()
+  await tag.waitFor({ state: 'hidden' })
+  await page.locator('.entry.replaced-entry').waitFor()
+  assert.equal(keys.length, 1)
+  assert.equal(checks, 1)
+  assert.equal((await session.replacements(a)).length, 1)
+  const selection = materials(provider.packets.slice(base)).map((m) => m.selection)
+  assert.deepEqual(selection, [before.map((r) => r.id)])
+  await page.locator('.entry.replaced-entry').getByRole('button', { name: '查看原文' }).click()
+  const dialog = page.getByRole('dialog')
+  const records = dialog.locator('[data-record]')
+  await records.first().waitFor()
+  const shown = await records.evaluateAll((rows) => rows.map((r) => r.getAttribute('data-record')))
+  assert.deepEqual(
+    shown,
+    before.map((r) => r.id),
+  )
+  await page.keyboard.press('Escape')
+  assert.equal(await input.inputValue(), '保留的草稿')
+  assert.equal(await send.isEnabled(), true)
+})
+
+test('查询到进行中后任务完成，无需再次查询即可更新提示并恢复发送', async (t) => {
+  const gate = Promise.withResolvers<void>(),
+    started = Promise.withResolvers<void>()
+  const { app, window, provider } = await bench(t, async (p) => {
+    if (p.tools?.length) return frames('普通回复')
+    started.resolve()
+    await gate.promise
+    return frames('完成摘要')
+  })
+  const session = await app.sessions.create({ name: '进行到完成' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const send = button(page, '发送消息')
+  const tag = page.locator('.compose .chips .command-tag')
+  const keys: string[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) keys.push(r.postDataJSON().operationId)
+  })
+  await page.route(
+    '**/commands',
+    async (route) => {
+      const response = await route.fetch()
+      assert.ok(response.ok())
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await page.route('**/operations/*', (r) => r.abort(), { times: 1 })
+  await input.fill('保留的草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await send.click()
+  await button(page, '查询压缩结果').waitFor()
+  await started.promise
+  await click(page, '查询压缩结果')
+  await button(page, '重新查询').waitFor()
+  assert.equal(await send.isDisabled(), true)
+  gate.resolve()
+  await page.locator('.entry.replaced-entry').waitFor()
+  await page.locator('.toast').filter({ hasText: '原文可从替换历史查看' }).waitFor()
+  await tag.waitFor({ state: 'hidden' })
+  assert.equal(await send.isEnabled(), true)
+  assert.equal(await page.locator('.compress-row').count(), 0)
+  await settle(session)
+  assert.equal(keys.length, 1)
+  assert.equal((await session.replacements(a)).length, 1)
+  assert.deepEqual(
+    materials(provider.packets).map((m) => m.selection),
+    [before.map((r) => r.id)],
+  )
+  assert.equal(await input.inputValue(), '保留的草稿')
+})
+
+test('查询到进行中后任务失败，无需再次查询即可按失败提示并恢复发送', async (t) => {
+  const gate = Promise.withResolvers<void>(),
+    started = Promise.withResolvers<void>()
+  const { app, window } = await bench(t, async (p) => {
+    if (p.tools?.length) return frames('普通回复')
+    started.resolve()
+    await gate.promise
+    return Response.json({ error: { message: 'unauthorized' } }, { status: 401 })
+  })
+  const session = await app.sessions.create({ name: '进行到失败' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const send = button(page, '发送消息')
+  const tag = page.locator('.compose .chips .command-tag')
+  const keys: string[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) keys.push(r.postDataJSON().operationId)
+  })
+  await page.route(
+    '**/commands',
+    async (route) => {
+      const response = await route.fetch()
+      assert.ok(response.ok())
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await page.route('**/operations/*', (r) => r.abort(), { times: 1 })
+  await input.fill('保留的草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await send.click()
+  await button(page, '查询压缩结果').waitFor()
+  await started.promise
+  await click(page, '查询压缩结果')
+  await button(page, '重新查询').waitFor()
+  gate.resolve()
+  await button(page, '重试').waitFor()
+  await page.locator('.toast').filter({ hasText: '压缩失败' }).waitFor()
+  await tag.waitFor({ state: 'hidden' })
+  assert.equal(await send.isEnabled(), true)
+  assert.equal(await page.locator('.compress-row').count(), 0)
+  await settle(session)
+  assert.equal(keys.length, 1)
+  assert.equal((await session.replacements(a)).length, 0)
+  assert.deepEqual(
+    (await session.history({ current: a })).map((r) => r.id),
+    before.map((r) => r.id),
+  )
+  assert.doesNotMatch(await page.locator('.toast').innerText(), /原文可从|正在生成/)
+  assert.equal(await input.inputValue(), '保留的草稿')
+})
+
+test('查询到进行中后取消任务，无需再次查询即可按取消提示并恢复发送', async (t) => {
+  const gate = Promise.withResolvers<void>(),
+    started = Promise.withResolvers<void>()
+  const { app, window } = await bench(t, async (p) => {
+    if (p.tools?.length) return frames('普通回复')
+    started.resolve()
+    await gate.promise
+    return frames('不应写入')
+  })
+  const session = await app.sessions.create({ name: '进行到取消' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const send = button(page, '发送消息')
+  const tag = page.locator('.compose .chips .command-tag')
+  const keys: string[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) {
+      const data = r.postDataJSON()
+      if (data.body?.kind === 'replace') keys.push(data.operationId)
+    }
+  })
+  await page.route(
+    '**/commands',
+    async (route) => {
+      const response = await route.fetch()
+      assert.ok(response.ok())
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await page.route('**/operations/*', (r) => r.abort(), { times: 1 })
+  await input.fill('保留的草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await send.click()
+  await button(page, '查询压缩结果').waitFor()
+  await started.promise
+  await click(page, '查询压缩结果')
+  await button(page, '重新查询').waitFor()
+  await click(page, '取消操作')
+  await page.locator('.toast').filter({ hasText: '已取消压缩' }).waitFor()
+  await tag.waitFor({ state: 'hidden' })
+  assert.equal(await send.isEnabled(), true)
+  assert.equal(await page.locator('.compress-row').count(), 0)
+  assert.equal((await session.replacements(a)).length, 0)
+  assert.deepEqual(
+    (await session.history({ current: a })).map((r) => r.id),
+    before.map((r) => r.id),
+  )
+  assert.doesNotMatch(await page.locator('.toast').innerText(), /原文可从|正在生成/)
+  gate.resolve()
+  await settle(session)
+  assert.equal(keys.length, 1)
+  assert.equal(await input.inputValue(), '保留的草稿')
+})

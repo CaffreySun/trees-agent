@@ -731,6 +731,12 @@
   min-height: 30px;
   padding: 4px 8px;
 }
+.queue-row.compress-row.has-choices .compress-note {
+  flex-basis: 100%;
+}
+.queue-row.compress-row > button.compress-choice {
+  padding: 4px 5px;
+}
 .queue-row > span,
 .queue-row > details {
   min-width: 0;

@@ -1,8 +1,14 @@
-# 私下报告安全问题
+# Security reports · 私下报告安全问题
+
+For issues involving credentials, unauthorized access, unintended command execution or data sent to the wrong model, use [GitHub private vulnerability reporting](https://github.com/CaffreySun/trees-agent/security/advisories/new). If the form is unavailable, ask the maintainer to enable it without sharing details. Keep security reports out of public issues and pull requests.
+
+Use a disposable project and synthetic data. Include the version, OS, Node.js version, workspace permissions, steps, expected behavior and impact. Never send keys, pairing links, cookies, browser storage, session databases or real project files. Revoke compromised credentials at their source. See [permissions and data](./docs/guide/en.md#permissions-and-data) for the local trust model.
+
+## 中文
 
 如果你发现配对凭据泄露、越权读取文件、向错误的模型发送材料，或其他可能影响用户数据的问题，请勿在公开 issue、讨论或合并请求中披露细节。
 
-在项目 GitHub 仓库进入 **Security → Advisories**。如果能看到 **Report a vulnerability**，请通过它[私下报告](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)。入口不可用时，请先通过已知的私密渠道联系维护者，也可以公开请求维护者开启该入口，暂不附上问题细节。
+请在项目 GitHub 仓库的 **Security → Advisories** 中[私下报告](https://github.com/CaffreySun/trees-agent/security/advisories/new)。入口不可用时，请先通过已知的私密渠道联系维护者，也可以公开请求维护者开启该入口，暂不附上问题细节。
 
 请用隔离项目和合成数据说明以下信息。
 

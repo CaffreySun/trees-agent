@@ -185,4 +185,4 @@ The detailed project documents are in Simplified Chinese.
 - [Implementation order](../plans/首版验收与实施顺序.md) · [Acceptance coverage](../verification/README.md#验收对照) · [Test results and limits](../verification/首版实测.md)
 - [Document structure](../standards/目录与文档组织规范.md) · [Review standards](../standards/文档维护与验收标准.md) · [Agent instructions](../../AGENTS.md)
 
-**License** · No open-source license has been granted. See [release preparation](../plans/开源与发布准备.md).
+**License** · [Apache-2.0](../../LICENSE). See [release preparation](../plans/开源与发布准备.md) for package checks and third-party notices.

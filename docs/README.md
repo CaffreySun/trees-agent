@@ -4,6 +4,8 @@
 
 有关安装、模型配置、权限和开发命令，请查阅[中文使用指南](./guide/zh-CN.md)或[英文使用指南](./guide/en.md)。
 
+查看[版本变化](../CHANGELOG.md)和[项目许可](../LICENSE)。提交问题、建议或代码前请读[贡献指南](../CONTRIBUTING.md)和[行为准则](../CODE_OF_CONDUCT.md)。涉及安全或隐私的问题请[私下报告](../SECURITY.md)。
+
 ## 产品与原型
 
 | 要弄清的问题 | 从这里读 |

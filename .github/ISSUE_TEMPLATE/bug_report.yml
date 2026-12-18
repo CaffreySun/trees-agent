@@ -1,0 +1,45 @@
+name: Bug report · 报告问题
+description: Reproduce an unexpected result with synthetic data. 用虚构材料复现异常。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security or privacy concerns, [report privately](https://github.com/CaffreySun/trees-agent/security/policy).
+        涉及安全或隐私请私下报告。请勿粘贴完整日志、会话、密钥、配对链接、个人路径或真实项目材料。
+  - type: input
+    id: environment
+    attributes:
+      label: Version, OS and Node.js · 版本与环境
+      description: Use treesa --version or a source commit. 可填源码提交号。
+    validations:
+      required: true
+  - type: dropdown
+    id: access
+    attributes:
+      label: Project permissions · 项目权限
+      options:
+        - Read-only · 只读
+        - Write without commands · 可写但禁用命令
+        - Confirm each command · 逐条确认命令
+        - Trusted · 信任并直接执行命令
+        - Unknown or no project · 不确定或未打开项目
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce · 复现步骤
+      description: Use a made-up example. Include the fork point if relevant. 请用虚构例子，涉及分叉时指出分叉位置。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results · 预期和实际结果
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy · 隐私
+      options:
+        - label: I removed credentials, private data and identifying details. 已移除凭据、私人数据及身份信息。
+          required: true

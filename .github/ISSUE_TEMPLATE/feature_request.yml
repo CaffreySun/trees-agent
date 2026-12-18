@@ -1,0 +1,25 @@
+name: Feature request · 功能建议
+description: Describe the task and the change you need. 描述任务和期望的改进。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic examples. Leave out private data, names, URLs and keys.
+        请使用虚构示例，去掉私人数据、姓名、单位、服务地址和凭据。
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do? · 你想完成什么任务？
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Where do you get stuck? · 目前卡在哪一步？
+      description: Mention any workaround you tried. 可以补充试过的替代办法。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome · 希望得到什么结果？

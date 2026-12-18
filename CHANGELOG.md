@@ -1,0 +1,18 @@
+# Changelog · 版本记录
+
+This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
+
+## Unreleased · 待发布
+
+- Adopted [Apache-2.0](./LICENSE) and added a package check for the license. 项目采用 Apache-2.0，安装测试会核对许可证。
+- Retained license notices while stripping ordinary comments from the CLI bundle. 命令行安装包移除普通源码注释，保留许可声明。
+- Added [feedback forms](https://github.com/CaffreySun/trees-agent/issues/new/choose) and [contribution guidelines](./CONTRIBUTING.md). 新增问题、建议与体验反馈表单和贡献指南。
+
+## 0.4.12 · 2026-12-18
+
+Changes since the 0.2.1 snapshot · 相对 0.2.1 的主要变化
+
+- **Startup** · `treesa` opens the workbench. Use `treesa .` to open the current directory. 启动命令默认打开工作台，旧脚本若要打开当前目录请加上 `.`。
+- **Trust** · The browser remembers trusted directories. Trust permits direct command execution. For a locked read-only project use `treesa . --read-only --single-workspace`. 网页会记住信任的目录，信任后可直接执行命令。上面的命令可锁定只读并只打开当前项目。
+- **Tasks and upgrades** · Session calls are unlimited by default. Set `--calls` for a limit. Signed-in tabs can reconnect after an upgrade. 会话默认不限调用次数，可用 `--calls` 设置上限。升级后已登录页面可以自动重连。
+- **Models and context** · Search models, edit gateway settings and inspect the current branch’s estimated context use. Expand tool rows to see results. 可搜索模型、编辑网关配置、查看分支上下文用量估算，展开工具记录核对结果。

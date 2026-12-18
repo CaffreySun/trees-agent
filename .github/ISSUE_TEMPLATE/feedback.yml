@@ -1,0 +1,19 @@
+name: Experience report · 使用反馈
+description: Share something that helped or got in the way. 说说好用或不顺手的地方。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Avoid real project data, session history, screenshots with private details and credentials.
+        请勿上传真实项目、会话记录、带私人信息的截图或凭据。
+  - type: textarea
+    id: experience
+    attributes:
+      label: Task and experience · 任务和使用体验
+      description: Which step worked well or surprised you? 哪一步很有帮助，或跟预想不同？
+    validations:
+      required: true
+  - type: textarea
+    id: follow_up
+    attributes:
+      label: What would you keep or change? · 希望保留或改进什么？

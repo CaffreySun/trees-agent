@@ -50,4 +50,12 @@ npm start -- --workspace "$(mktemp -d)" --read-only --single-workspace
 
 Open the private, one-time link in your terminal and select **配置模型** (Configure model) to connect a model. Even in read-only mode, project data may reach the model. Press Ctrl+C to stop.
 
+**Before trusting a project**, check its files and instructions. Trust lets the agent edit files and run commands with your OS permissions, without a sandbox or per-command confirmation. Trees remembers trusted directories across restarts. [Permissions and data](./docs/guide/en.md#permissions-and-data) explains how to revoke access.
+
 [Install a local npm package](./docs/guide/en.md#install-the-cli) · [User guide](./docs/guide/en.md) · [Conversation tree (中文)](./docs/product/会话树与上下文管理机制.md) · [Documentation (中文)](./docs/README.md)
+
+## Feedback and license
+
+See the [changelog](./CHANGELOG.md) and [open an issue](https://github.com/CaffreySun/trees-agent/issues/new/choose) for a bug, an idea or a story about using Trees. We welcome feedback in English and Chinese. For now, [pull requests are limited to collaborators](./CONTRIBUTING.md). [Report security issues privately](./SECURITY.md).
+
+Trees Agent is licensed under [Apache-2.0](./LICENSE). Third-party components retain their own licenses. The build writes their notices to `dist/THIRD-PARTY-NOTICES.txt`.

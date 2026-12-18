@@ -50,4 +50,12 @@ npm start -- --workspace "$(mktemp -d)" --read-only --single-workspace
 
 打开终端里的一次性链接，点「配置模型」接入模型。请勿转发链接。只读时项目材料仍可能发给模型。按 Ctrl+C 停止服务。
 
+**信任项目前请先检查文件和指令。** 信任后，Agent 能修改文件，直接以当前系统用户的权限执行命令。命令没有系统沙箱，也无需逐条确认。重启后工作台仍会记住已信任的目录。撤销方法见[权限和数据](../guide/zh-CN.md#权限和数据)。
+
 [用 npm 安装本地包](../guide/zh-CN.md#用-npm-安装) · [使用指南](../guide/zh-CN.md) · [会话树机制](../product/会话树与上下文管理机制.md) · [文档索引](../README.md)
+
+## 反馈与许可
+
+欢迎查看[版本变化](../../CHANGELOG.md)，用中文或英文[提交 Issue](https://github.com/CaffreySun/trees-agent/issues/new/choose)，报告问题、提出建议或分享使用体验。目前[仅协作者可以提交 PR](../../CONTRIBUTING.md)。涉及安全或隐私的问题请[私下报告](../../SECURITY.md)。
+
+Trees Agent 采用 [Apache-2.0](../../LICENSE)。第三方组件沿用各自的许可证，构建时会将相关声明写入 `dist/THIRD-PARTY-NOTICES.txt`。

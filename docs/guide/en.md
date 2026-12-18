@@ -2,7 +2,7 @@
 
 **English** · [简体中文](./zh-CN.md) · [Back to Trees Agent](../../README.md)
 
-This guide covers Trees Agent 0.4.13. Start from source or [install a local package](#install-the-cli). For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
+This guide covers Trees Agent 0.4.13-preview.1. [Install the preview with npm](#install-the-cli) or start from source. For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
 
 [Models](#models) · [Permissions and data](#permissions-and-data) · [Development](#development)
 
@@ -117,15 +117,14 @@ Choose **添加项目** (Add project) and check the resolved directory. On macOS
 
 ## Install the CLI
 
-Starting with 0.4.13, the short command is `trees`. Update any scripts that use `treesa`. The full command `trees-agent` still works.
-
-If you already have `trees-agent-0.4.13.tgz`, skip `npm pack`. Otherwise run it in the checkout after `npm ci`. It builds the package.
+Use the `preview` tag to install or update the CLI. The short command is now `trees`. Update any scripts that use `treesa`. The full command `trees-agent` still works.
 
 ```sh
-npm pack
-npm install -g ./trees-agent-0.4.13.tgz
+npm install -g trees-agent@preview
 trees --version
 ```
+
+To install this exact build, use `npm install -g trees-agent@0.4.13-preview.1`. To build your own, run `npm ci` and `npm pack` in the checkout, then `npm install -g ./trees-agent-0.4.13-preview.1.tgz`.
 
 If the default shared service is running, the installer asks to stop and restart it. Press **y** once to confirm. Pressing **n**, Enter or Ctrl+C, or waiting 60 seconds cancels the installation. The previous service keeps running. Without an interactive terminal the prompt cannot proceed. Retry interactively with `--foreground-scripts` if needed.
 

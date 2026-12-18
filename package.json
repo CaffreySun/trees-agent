@@ -1,8 +1,13 @@
 {
   "name": "trees-agent",
-  "version": "0.4.13",
-  "private": true,
-  "description": "本机运行的 Agent 工作台，在一棵会话树中并行处理任务、分叉对话和追溯历史。",
+  "version": "0.4.13-preview.1",
+  "description": "A local coding agent with branching conversations and parallel tasks. 支持分叉对话与并行任务的本机编程工作台。",
+  "keywords": ["coding-agent", "cli", "conversation-tree"],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public",
+    "tag": "preview"
+  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

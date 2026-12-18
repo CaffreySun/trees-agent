@@ -37,22 +37,22 @@ Trees 保存整棵会话树的历史。每条分支有自己的上下文，需�
 
 条件写成 `>`，正好 50 元就要付运费。写成 `>=` 才能通过这条测试。点消息下的「查看来源 → 发送位置」，就能回到测试分支发送这条用例的地方。
 
-## 安装
+## 安装预览版
 
-需要 **Node.js 24.14.0 或更高版本**。下面的命令从源码启动 Trees Agent 0.4.13。在 macOS 或 Linux 上，可以先用只读的临时空目录试试上面的例子。
+需要 **Node.js 24.14.0 或更高版本**。Trees Agent 目前处于预览阶段。安装 `preview` 版本后，运行 `trees` 打开工作台。
 
 ```sh
-git clone https://github.com/CaffreySun/trees-agent.git
-cd trees-agent
-npm ci
-npm start -- --workspace "$(mktemp -d)" --read-only --single-workspace
+npm install -g trees-agent@preview
+trees
 ```
 
-打开终端里的一次性链接，点「配置模型」接入模型。请勿转发链接。只读时项目材料仍可能发给模型。按 Ctrl+C 停止服务。
+如果浏览器没有自动打开，请使用终端里的一次性链接，点「配置模型」接入模型。请勿转发链接。运行 `trees --stop` 可停止后台服务。
+
+在 macOS 或 Linux 上首次试用时，也可以把第二条命令换成 `trees "$(mktemp -d)" --read-only --single-workspace`，只打开一个临时空目录并锁定只读。按 Ctrl+C 停止。只读时项目材料仍可能发给模型。
 
 **信任项目前请先检查文件和指令。** 信任后，Agent 能修改文件，直接以当前系统用户的权限执行命令。命令没有系统沙箱，也无需逐条确认。重启后工作台仍会记住已信任的目录。撤销方法见[权限和数据](../guide/zh-CN.md#权限和数据)。
 
-[用 npm 安装本地包](../guide/zh-CN.md#用-npm-安装) · [使用指南](../guide/zh-CN.md) · [会话树机制](../product/会话树与上下文管理机制.md) · [文档索引](../README.md)
+[安装与升级](../guide/zh-CN.md#用-npm-安装) · [从源码运行](../guide/zh-CN.md#本机试用) · [使用指南](../guide/zh-CN.md) · [会话树机制](../product/会话树与上下文管理机制.md) · [文档索引](../README.md)
 
 ## 反馈与许可
 

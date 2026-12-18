@@ -37,22 +37,22 @@ You can also do this yourself. Click **分叉** (Fork) under the first reply and
 
 A `>` check would charge shipping on a $50 order. The `>=` check passes. Click **查看来源 → 发送位置** (View source → Sent from) to go back to the point where the test branch sent the message.
 
-## Install
+## Install the preview
 
-Requires **Node.js 24.14.0+**. The steps below run Trees Agent 0.4.13 from source. On macOS or Linux, try the example in an empty, read-only workspace.
+Requires **Node.js 24.14.0+**. Trees Agent is in preview. Install the `preview` channel and run `trees` to open the workbench. The interface is in Simplified Chinese.
 
 ```sh
-git clone https://github.com/CaffreySun/trees-agent.git
-cd trees-agent
-npm ci
-npm start -- --workspace "$(mktemp -d)" --read-only --single-workspace
+npm install -g trees-agent@preview
+trees
 ```
 
-Open the private, one-time link in your terminal and select **配置模型** (Configure model) to connect a model. Even in read-only mode, project data may reach the model. Press Ctrl+C to stop.
+If the browser doesn't open, use the private, one-time link in your terminal. Select **配置模型** (Configure model) to connect a model. Run `trees --stop` to stop the background service.
+
+For a first test on macOS or Linux, run `trees "$(mktemp -d)" --read-only --single-workspace` in place of `trees`. This opens only an empty temporary project. Press Ctrl+C to stop. Even in read-only mode, project data may reach the model.
 
 **Before trusting a project**, check its files and instructions. Trust lets the agent edit files and run commands with your OS permissions, without a sandbox or per-command confirmation. Trees remembers trusted directories across restarts. [Permissions and data](./docs/guide/en.md#permissions-and-data) explains how to revoke access.
 
-[Install a local npm package](./docs/guide/en.md#install-the-cli) · [User guide](./docs/guide/en.md) · [Conversation tree (中文)](./docs/product/会话树与上下文管理机制.md) · [Documentation (中文)](./docs/README.md)
+[Install and upgrade](./docs/guide/en.md#install-the-cli) · [Run from source](./docs/guide/en.md#quick-start) · [User guide](./docs/guide/en.md) · [Conversation tree (中文)](./docs/product/会话树与上下文管理机制.md) · [Documentation (中文)](./docs/README.md)
 
 ## Feedback and license
 

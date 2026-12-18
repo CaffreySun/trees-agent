@@ -2,8 +2,9 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 待发布
+## 0.4.13-preview.1 · Preview · 预览版
 
+- The npm preview uses the `preview` tag. 通过 `npm install -g trees-agent@preview` 安装预览版。
 - Renamed `treesa` to `trees`. Update scripts that use the short command. `trees-agent` still works. 短命令由 `treesa` 改为 `trees`，请同步修改脚本。完整命令 `trees-agent` 仍可用。
 - Adopted [Apache-2.0](./LICENSE) and added a package check for the license. 项目采用 Apache-2.0，安装测试会核对许可证。
 - Retained license notices while stripping ordinary comments from the CLI bundle. 命令行安装包移除普通源码注释，保留许可声明。

@@ -25,6 +25,9 @@ const server = await build({
   entryPoints: ['src/server/cli.ts'],
   outfile: cli,
   bundle: true,
+  // Omit ordinary source comments from the distributed CLI while retaining legal notices.
+  minifyWhitespace: true,
+  legalComments: 'eof',
   format: 'esm',
   target: 'node24',
   platform: 'node',

@@ -3,7 +3,15 @@
   "version": "0.4.12",
   "private": true,
   "description": "本机运行的 Agent 工作台，在一棵会话树中并行处理任务、分叉对话和追溯历史。",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CaffreySun/trees-agent.git"
+  },
+  "homepage": "https://github.com/CaffreySun/trees-agent#readme",
+  "bugs": {
+    "url": "https://github.com/CaffreySun/trees-agent/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=24.14.0"

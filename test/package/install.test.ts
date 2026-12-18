@@ -107,11 +107,14 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
       },
     )
   const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
+  assert.equal(manifest.license, 'Apache-2.0')
+  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'))
+  assert.equal(lock.packages[''].license, manifest.license)
   const [packed] = JSON.parse(npm(resolve('.'), 'pack', '--json', '--pack-destination', home))
   const files = packed.files.map((f: { path: string }) => f.path).sort()
   assert.ok(files.includes('dist/bin/trees-agent.js'), 'npm 包缺少可执行入口')
   assert.deepEqual(files, [
-    ...(existsSync('LICENSE') ? ['LICENSE'] : []),
+    'LICENSE',
     'README.md',
     'dist/THIRD-PARTY-NOTICES.txt',
     'dist/bin/trees-agent.js',
@@ -128,6 +131,12 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
   mkdirSync(dirname(unrelated), { recursive: true })
   writeFileSync(unrelated, 'other cli', { mode: 0o755 })
   npm(home, 'install', '--global', '--prefix', prefix, join(home, packed.filename))
+  const installed = join(dirname(realpathSync(bin)), '../..')
+  assert.equal(readFileSync(join(installed, 'LICENSE'), 'utf8'), readFileSync('LICENSE', 'utf8'))
+  assert.equal(
+    JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).license,
+    manifest.license,
+  )
   assert.equal(readFileSync(unrelated, 'utf8'), 'other cli')
   assert.ok(existsSync(bin), '全局安装后应能直接运行 treesa')
   const run = (...args: string[]) => execFileSync(bin, args, { cwd: home, env, encoding: 'utf8' })

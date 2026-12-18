@@ -84,10 +84,11 @@ function contexts(s: View, scope: Scope, branch?: string) {
     if (!branch || x.branch === branch) parts.push(whole(s, x.before))
   return parts
 }
-function place(s: View, part: Section, record: string): Place {
+function place(s: View, part: Section, record: string, scope: Scope): Place {
   const { source, branch } = part
-  const context = s.get('sources', source).bounds?.context ?? source
-  const result: Place = { source, branch, record, current: s.get('branches', branch).source === context }
+  const context = sourceOf(s, { contextOf: source }, scope)
+  const current = sourceOf(s, { current: branch }, scope) === context
+  const result: Place = { source, branch, record, current }
   if (!result.current) result.replacement = s.all('replacements').find((r) => r.before === context)?.id
   return result
 }
@@ -145,7 +146,7 @@ export function read(s: View, target: ReadTarget, scope: Scope): ReadResult {
     return {
       locations: contexts(s, scope, target.branch)
         .filter((p) => p.lines.some((r) => r.id === target.locations))
-        .map((p) => place(s, p, target.locations)),
+        .map((p) => place(s, p, target.locations, scope)),
     }
   }
   if ('sharedAt' in target) {
@@ -210,7 +211,7 @@ export function search(s: View, query: Search, scope: Scope) {
         }
         hits.set(r.id, hit)
       }
-      hit.locations.push(place(s, part, r.id))
+      hit.locations.push(place(s, part, r.id, scope))
     }
   }
   return [...hits.values()]

@@ -7,6 +7,55 @@ async function use(io: Turn, id: string, name: string, args: Record<string, unkn
   await io.startCall(id)
   return io.invoke(id)
 }
+
+test('Agent 查位置和搜索都以本轮输入为当前对话，保留同一记录在省略前的出处', async (t) => {
+  const tree = await createTreesCore({
+    model: 'm',
+    async execute(io) {
+      if (io.records.at(-1)?.text !== '核对时间') {
+        await io.respond('收到')
+        return
+      }
+      const record = io.records.find((r) => r.text === '周六开幕')?.id
+      assert.ok(record)
+      await use(io, 'locations', 'read_tree', { target: { locations: record } })
+      await use(io, 'search', 'search_tree', { term: '周六开幕', scope: 'session' })
+    },
+  })
+  t.after(() => tree.close())
+  const to = tree.initialBranchId
+  for (const text of ['会场备选方案', '周六开幕']) {
+    await tree.send({ to, text })
+    await tree.idle()
+  }
+  const [first, , event] = await tree.history({ current: to })
+  await tree.control({
+    branch: to,
+    kind: 'replace',
+    mode: 'omit',
+    guard: await tree.guard(to, 'replace'),
+    range: { view: first.source, firstSegment: first.segment, lastSegment: first.segment },
+  })
+  await tree.idle()
+  await tree.send({ to, text: '核对时间' })
+  await tree.idle()
+  const response = (await tree.history({ current: to })).find((r) => r.calls?.length)
+  assert.ok(response?.calls)
+  const [locations, hits] = response.calls.map((c) => {
+    assert.equal(c.state, 'done')
+    assert.ok(c.text)
+    return JSON.parse(c.text)
+  })
+  assert.deepEqual(locations.locations, hits[0].locations)
+  const [now, before] = locations.locations
+  assert.equal(now.current, true)
+  assert.equal(now.record, event.id)
+  assert.equal((await tree.history({ source: now.source })).at(-1)?.text, '核对时间')
+  assert.equal(before.current, false)
+  assert.equal(before.source, first.source)
+  assert.ok(before.replacement)
+})
+
 test('工具按实际调用方分叉和投递，只有发起方可查凭据，派生分支不接管调用', async () => {
   const turns: Turn[] = []
   let sent = '',

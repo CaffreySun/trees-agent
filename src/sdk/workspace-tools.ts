@@ -120,7 +120,30 @@ export function workspaceTools(directory: string, options: Permissions) {
       }))
       .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, 'zh'))
   }
-  const definitions = createCodingTools(root)
+  // Use the same descriptions for budgeting and execution. Trees controls
+  // which results survive a tool call and which file revisions can be edited.
+  const descriptions = new Map([
+    [
+      'read',
+      'Read a project text file. For long files, use offset (first line is 1) and limit in lines. Use a listed skill:// URI to read a skill.',
+    ],
+    [
+      'write',
+      'Create or overwrite a project file, making parent directories as needed. Read an existing file on this branch before overwriting it. Use the requested language for the content.',
+    ],
+    [
+      'edit',
+      'Edit a file after reading it on this branch. Each edits[].oldText must match exactly once in the original file. Replacements must not overlap.',
+    ],
+    [
+      'bash',
+      'Run an authorized command in a fresh shell in the project directory. Specify timeout in seconds. Returns the exit code and combined output up to the storage limit. The rest is not saved. Ask the user to clarify ambiguous branch requests before running any command.',
+    ],
+  ])
+  const definitions = createCodingTools(root).map((tool) => ({
+    ...tool,
+    description: descriptions.get(tool.name) ?? tool.description,
+  }))
   const enabled = (tool: { name: string }) =>
     tool.name === 'read' ||
     (!readOnly && (tool.name === 'bash' ? allowShell : ['write', 'edit'].includes(tool.name)))

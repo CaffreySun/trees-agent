@@ -199,7 +199,7 @@ export function createPi(options: PiOptions) {
       const { model, settings, problem } = connect(options, id, thinking)
       const signal = AbortSignal.any([stop, AbortSignal.timeout(30000)])
       const context = normalizeContext({
-        messages: [{ role: 'user', content: '只回复 OK。', timestamp: Date.now() }],
+        messages: [{ role: 'user', content: 'Reply only with OK.', timestamp: Date.now() }],
       })
       const maxTokens = Math.min(1024, settings.maxTokens)
       try {
@@ -339,7 +339,7 @@ export function createPi(options: PiOptions) {
                   content: { type: string; text?: string }[]
                 }
                 const text = result.content
-                  .map((b) => (b.type === 'text' ? b.text : '[未保存的非文本内容]'))
+                  .map((b) => (b.type === 'text' ? b.text : '[Non-text content was not saved]'))
                   .join('\n')
                 await io.finishCall(id, {
                   text,

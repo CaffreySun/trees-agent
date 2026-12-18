@@ -388,7 +388,7 @@ test('压缩到本次响应时，旧页继续采用省略提示，原文问答�
   assert.equal(materials[0]?.purpose, 'summary')
   const first = materials[0].records[0]
   assert.equal(first.calls?.[0].omitted, true)
-  assert.ok(first.calls?.[0].text?.includes('省略'))
+  assert.match(first.calls?.[0].text ?? '', /omitted.*read_tree.*record.*result/)
   assert.doesNotMatch(JSON.stringify(materials[0].records), /E104/)
   assert.equal(materials[1]?.purpose, 'question')
   assert.match(materials[1].records[0].calls?.[0].text ?? '', /E104/)

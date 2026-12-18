@@ -307,12 +307,12 @@ function toolError(error: unknown) {
   if (error.code === 'record_replaced')
     return (
       error.message +
-      '。该记录已被替换。用 read_tree 的 target.locations 查旧出处，不要改选摘要或省略提示。若用户限定当前对话，说明记录已被替换。'
+      '. The record was replaced. Use read_tree with target.locations to find its earlier location. Do not substitute the summary or omission notice. If limited to the current conversation, explain that the record was replaced.'
     )
   if (error.code === 'record_not_on_path')
     return (
       error.message +
-      '。所选范围没有这条记录。用 read_tree 的 target.locations 查它所在的分支和出处，再核对前文。'
+      '. The record is outside the selected range. Use read_tree with target.locations to find its branch and source, then verify the preceding history.'
     )
   return error.message
 }

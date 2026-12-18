@@ -79,19 +79,20 @@ const schema = (name: string, description: string, parameters: Schema) => ({
 export const treeTools = [
   schema(
     'list_trees_branches',
-    '传 {} 列出全部会话分支（含空分支），指定 branch 只查该会话分支。结果含状态和分叉来源，空闲不代表任务完成。',
+    'Pass {} to list all conversation branches, including empty ones, or set branch to inspect only that ID. Results include state and fork origin. Idle does not imply completion.',
     obj({ branch: value }, []),
   ),
   schema(
     'read_tree',
-    'target 选一种。读单条用 {"record":"记录编号"}，查同一记录在不同前文中的位置用 {"locations":"记录编号"}。' +
-      '读当前对话用 {"path":{"current":"会话分支标识"}}，读引用原文用 {"range":{"originalOf":"引用记录编号"}}。' +
-      'source 填查到的出处编号，限定原范围，path.contextOf 可展开所在对话。record 填记录的 id。只查某次工具结果时加 result，填该记录的 calls[].id。截取时再加 offset 和 length（从 0 按码点计）。续读只传 cursor。',
+    'Choose one target. Use {"record":"record ID"} alone for a single record or {"locations":"record ID"} to find its positions in different histories. ' +
+      'Use {"path":{"current":"branch ID"}} for the current conversation, {"position":{"current":"branch ID","record":"record ID"}} for history through a record, or {"range":{"originalOf":"referencing record ID"}} for referenced originals. ' +
+      'Use path.source with a returned source ID for its original range or path.contextOf for the surrounding conversation. ' +
+      'For one tool result, pass record (record ID) and result (calls[].id on that record). For a slice, add a zero-based offset and length in Unicode code points. To continue, use only cursor in target.',
     obj({ target: read }),
   ),
   schema(
     'search_tree',
-    '按关键词搜索。scope 用 "session" 查整个会话及替换前的历史，用 {"current":"会话分支标识"} 查当前对话。局部搜索可加 references:true 追查引用原文。按命中的 record 和 locations 核对出处。',
+    'Search by keyword. Set scope to "session" for all history including replaced records, or {"current":"branch ID"} for a branch’s current conversation. Add references:true in a local search to follow references. Verify each hit using record and locations.',
     obj(
       {
         term: value,
@@ -103,22 +104,22 @@ export const treeTools = [
   ),
   schema(
     'ask_context',
-    '单独请模型依据一段连续记录回答并指出缺口。evidencePoints 只指向选区内的记录，仅选摘要时证据也只会指向摘要。' +
-      '问引用原文用 range={"originalOf":"引用记录编号"}。问本分支最近一次摘要替换的原文用 range={"compression":{"latest":"self"}}，在 range 内加 full:true 可问压缩前完整对话。',
+    'Ask a separate model about a contiguous range in the requested language. It identifies gaps. Entries in evidencePoints cite only records in the selection, so selecting just a summary cites only that summary. ' +
+      'Use range={"originalOf":"referencing record ID"} for referenced originals, range={"compression":{"latest":"self"}} for records replaced by this branch’s latest summary, or range={"compression":{"latest":"self"},"full":true} for the entire conversation before compression.',
     obj({ question: value, range: area }),
   ),
   schema(
     'fork_trees_branch',
-    '从对话记录末尾创建会话分支。用户要求建分支但类型不明时先问清。from 用 {"current":"会话分支标识","record":"记录编号"} 选择本分支本轮输入或其他分支的当前对话。' +
-      '沿用当时的前文用 {"source":"出处编号","record":"记录编号"}，确认出处包含目标记录后可直接用 evidencePoints 中的一项。' +
-      '从起点用 {"start":"会话分支标识"}，共享本次响应用 {"response":"this"}。可用 task 交代首条任务。',
+    'Create a conversation branch. If the branch type is ambiguous (e.g. just a name in a Git project), ask before calling this tool. Use from={"current":"branch ID","record":"record ID"} to fork just after a record in this turn’s input or another branch’s current conversation. ' +
+      'Use {"source":"source ID","record":"record ID"} for the history at a specific location. You can pass an evidencePoints entry directly after verifying that its source includes the intended record. ' +
+      'Use {"start":"branch ID"} for an empty history or {"response":"this"} to share this response. Optionally assign the first task with task.',
     obj({ from: one(obj({ start: value }), point, currentResponse), name: value, task: value }, [
       'from',
     ]),
   ),
   schema(
     'send_to_trees_branch',
-    'to 填另一条会话分支的标识。message.text 直接发正文，或用 message.range 从本分支已结束的连续记录生成带引用的摘要，如 {"on":{"current":"本分支标识"},"span":{"first":"首记录编号","last":"末记录编号"}}。focus 只影响摘要重点。',
+    'Set "to" to the ID of another conversation branch, even when a Git branch shares its name. Use message.text for a direct message, or message.range to send a summary with references from completed consecutive records on this branch, e.g. {"on":{"current":"this branch ID"},"span":{"first":"first record ID","last":"last record ID"}}. Use message.focus for emphasis or a requested summary language.',
     obj({
       to: value,
       message: one(obj({ text: value }), obj({ range: area, focus: value }, ['range'])),
@@ -126,13 +127,13 @@ export const treeTools = [
   ),
   schema(
     'check_delivery',
-    '用 messageId 核对本分支通过工具发出的消息或分叉任务。queued 表示排队，written 表示已写入，receivedAs 为 reference 时只写入了正文引用。查询失败勿自动重发。',
+    'Use messageId to check a message or fork task sent by a tool on this branch. queued means waiting, written means recorded. If receivedAs is reference, only a reference to the body was written. Do not automatically resend if the check fails.',
     obj({ messageId: value }),
   ),
   schema(
     'compress_context',
-    '只替换本分支当前连续记录，含首尾。默认以本轮输入为背景概括已结束的选区，focus 只提示重点。mode=omit 直接省略。' +
-      '若包含本次响应，两种方式都须作为本次唯一工具调用，摘要只读选区内调用前的内容。成功后结果写回原响应再结束它，本分支下轮使用替换记录，共享方仍见原响应。',
+    'Replace a contiguous selection on this branch’s current path, including both endpoints. By default, summarize completed records using this turn’s input as background. Use operation.focus for emphasis or summary language, or operation.mode="omit" to omit without summarizing. ' +
+      'If selection includes this response, either mode must be the only tool call in this response. The summary sees only selected content before the call. On success the original response records the result and ends. This branch uses the replacement next turn. Other branches sharing the response keep the original.',
     obj({ selection: inputRange, operation }, ['selection']),
   ),
 ]

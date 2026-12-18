@@ -644,6 +644,7 @@ test('同段内的两次工具响应可以主动省略，按原出处再问或�
   await send('核实')
   assert.match(results[1], /record_replaced/)
   assert.match(results[1], /read_tree.*locations/)
+  assert.doesNotMatch(results[1], /\p{Script=Han}/u)
   const copy = JSON.parse(results[2]).branchId
   assert.deepEqual(
     (await tree.history({ current: copy })).map((r) => r.id),

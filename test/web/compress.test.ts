@@ -303,3 +303,358 @@ test('压缩命令跨历史分页覆盖当前分支全部上下文', async (t) =
     before.map((r) => r.id),
   )
 })
+
+test('保留草稿双击压缩只提交一次，普通消息未发送，移除标签后仍可正常发送', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '双击压缩' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const send = button(page, '发送消息')
+  const tag = page.locator('.compose .chips .command-tag')
+  const bodies: { kind: string }[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) bodies.push(r.postDataJSON().body)
+  })
+  await input.fill('尚未准备发送的草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await send.dblclick({ delay: 80 })
+  await page.locator('.entry.replaced-entry').waitFor()
+  await settle(session)
+  assert.deepEqual(
+    bodies.map((b) => b.kind),
+    ['replace'],
+  )
+  assert.equal(await input.inputValue(), '尚未准备发送的草稿')
+  assert.equal(await tag.count(), 0)
+  assert.equal((await session.replacements(a)).length, 1)
+  assert.deepEqual(
+    materials(provider.packets).map((m) => m.selection),
+    [before.map((r) => r.id)],
+  )
+  const compressed = await session.history({ current: a })
+  assert.equal(compressed.length, 1)
+  assert.equal(compressed[0].kind, 'summary')
+
+  await input.fill('移除标签后的普通消息')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await click(page, '移除命令 压缩')
+  assert.equal(await tag.count(), 0)
+  const sent = page.waitForResponse(
+    (r) => r.url().endsWith('/commands') && r.request().postDataJSON().body?.kind === 'send',
+  )
+  await send.click()
+  await sent
+  await settle(session)
+  assert.deepEqual(
+    bodies.map((b) => b.kind),
+    ['replace', 'send'],
+  )
+  assert.equal(
+    (await session.history({ current: a })).filter((r) => r.kind === 'message').at(-1)?.text,
+    '移除标签后的普通消息',
+  )
+})
+
+test('压缩回执迟到时切页返回不重复提交，受理后重新选择命令可以再次压缩', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '切页压缩' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const base = provider.packets.length
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const send = button(page, '发送消息')
+  const tag = page.locator('.compose .chips .command-tag')
+  const bodies: { body: { kind: string; branch: string }; operationId: string }[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) bodies.push(r.postDataJSON())
+  })
+  const gate = Promise.withResolvers<void>()
+  await page.route(
+    '**/commands',
+    async (route) => {
+      const response = await route.fetch()
+      await gate.promise
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
+  await input.fill('保留的草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await send.click()
+  await page.locator('.entry.replaced-entry').waitFor()
+  assert.equal((await session.history({ current: a })).length, 1)
+  await click(page, '上下文')
+  await page.locator('.context-view').waitFor()
+  await click(page, '对话')
+  await page.locator('.entry.replaced-entry').waitFor()
+  assert.equal(await tag.count(), 1)
+  assert.equal(await send.isDisabled(), true)
+  gate.resolve()
+  await tag.waitFor({ state: 'hidden' })
+  await page.locator('.toast').filter({ hasText: '已提交摘要压缩' }).waitFor()
+  await settle(session)
+  assert.equal(new Set(bodies.map((b) => b.operationId)).size, 1)
+  assert.deepEqual(
+    bodies.map((b) => b.body.kind),
+    ['replace'],
+  )
+  assert.equal((await session.replacements(a)).length, 1)
+  assert.deepEqual(
+    materials(provider.packets.slice(base)).map((m) => m.selection),
+    [before.map((r) => r.id)],
+  )
+
+  const second = page.waitForResponse(
+    (r) => r.url().endsWith('/commands') && r.request().postDataJSON().body?.kind === 'replace',
+  )
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await send.click()
+  assert.equal((await second).status(), 202)
+  await settle(session)
+  await page.locator('.timeline .entry[aria-label="压缩摘要"]').waitFor()
+  assert.equal((await session.replacements(a)).length, 2)
+  assert.equal(materials(provider.packets).length, 2)
+  assert.equal(materials(provider.packets)[1].selection.length, 1)
+  assert.deepEqual(
+    bodies.map((b) => b.body.kind),
+    ['replace', 'replace'],
+  )
+})
+
+test('压缩回执与首次核对都丢失时保留待核对命令，核对原操作后只清理原命令', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '核对压缩' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const send = button(page, '发送消息')
+  const tag = page.locator('.compose .chips .command-tag')
+  const keys: string[] = []
+  let checks = 0
+  page.on('request', (r) => {
+    if (r.url().endsWith('/commands')) keys.push(r.postDataJSON().operationId)
+  })
+  await page.route(
+    '**/commands',
+    async (route) => {
+      await route.fetch()
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await page.route(
+    '**/operations/*',
+    async (route) => {
+      checks++
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await input.fill('保留的草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await send.click()
+  await page.locator('.toast').filter({ hasText: '连接中断' }).waitFor()
+  await page.locator('.entry.replaced-entry').waitFor()
+  assert.equal(checks, 1)
+  assert.equal(keys.length, 1)
+  assert.equal(await tag.count(), 1)
+  assert.equal(await send.isDisabled(), true)
+  await button(page, '核对回执').waitFor()
+  await click(page, '核对回执')
+  await tag.waitFor({ state: 'hidden' })
+  await page.locator('.toast').filter({ hasText: '已提交摘要压缩' }).waitFor()
+  await settle(session)
+  assert.equal(keys.length, 1)
+  assert.equal((await session.replacements(a)).length, 1)
+  assert.deepEqual(
+    materials(provider.packets).map((m) => m.selection),
+    [before.map((r) => r.id)],
+  )
+  assert.equal(await input.inputValue(), '保留的草稿')
+})
+
+test('迟到回执保留分支新草稿与新选命令，普通发送失败不覆盖刚选的压缩标签', async (t) => {
+  const { app, window } = await bench(t)
+  const session = await app.sessions.create({ name: '迟到回执' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const b = (
+    await session.fork({ from: { source: before[0].source, record: before[3].id }, name: '对照分支' })
+  ).branchId
+  const shared = await session.history({ current: b })
+  assert.equal(shared.length, 4)
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const send = button(page, '发送消息')
+  const tag = page.locator('.compose .chips .command-tag')
+  const gate = Promise.withResolvers<void>(),
+    fetched = Promise.withResolvers<void>()
+  await page.route(
+    '**/commands',
+    async (route) => {
+      const response = await route.fetch()
+      fetched.resolve()
+      await gate.promise
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
+  await input.fill('甲分支草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await send.click()
+  await fetched.promise
+  await click(page, '对照分支')
+  await page.getByRole('heading', { name: '对照分支', exact: true }).waitFor()
+  await input.fill('乙分支草稿')
+  await click(page, '起始分支')
+  await page.getByRole('heading', { name: '起始分支', exact: true }).waitFor()
+  await input.fill('甲分支重返后新写的内容')
+  gate.resolve()
+  await tag.waitFor({ state: 'hidden' })
+  await page.locator('.toast').filter({ hasText: '已提交摘要压缩' }).waitFor()
+  await settle(session)
+  assert.equal(await input.inputValue(), '甲分支重返后新写的内容')
+  await click(page, '对照分支')
+  assert.equal(await input.inputValue(), '乙分支草稿')
+  assert.deepEqual(
+    (await session.history({ current: b })).map((r) => r.id),
+    shared.map((r) => r.id),
+  )
+  await click(page, '关闭提示')
+
+  const gate2 = Promise.withResolvers<void>(),
+    fetched2 = Promise.withResolvers<void>(),
+    fulfilled2 = Promise.withResolvers<void>()
+  await page.route(
+    '**/commands',
+    async (route) => {
+      const response = await route.fetch()
+      fetched2.resolve()
+      await gate2.promise
+      await route.fulfill({ response })
+      fulfilled2.resolve()
+    },
+    { times: 1 },
+  )
+  await click(page, '起始分支')
+  await input.fill('新草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  await tag.waitFor()
+  await send.click()
+  await fetched2.promise
+  await input.fill('收到回执前的新草稿')
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('自定义压缩', { exact: true }).click()
+  assert.match(await tag.innerText(), /自定义压缩/)
+  gate2.resolve()
+  await fulfilled2.promise
+  await page.locator('.toast').filter({ hasText: '已提交摘要压缩' }).waitFor()
+  await settle(session)
+  assert.equal(await input.inputValue(), '收到回执前的新草稿')
+  assert.equal(await button(page, '移除命令 自定义压缩').count(), 1)
+
+  await page.getByRole('button', { name: '移除命令 自定义压缩' }).click()
+  await input.fill('应由用户决定是否重送的普通消息')
+  const seen = Promise.withResolvers<void>(),
+    hold = Promise.withResolvers<void>()
+  await page.route(
+    '**/commands',
+    async (route) => {
+      seen.resolve()
+      await hold.promise
+      await route.fulfill({ status: 409, json: { code: 'model_changed' } })
+    },
+    { times: 1 },
+  )
+  await send.click()
+  await seen.promise
+  await click(page, '添加引用、命令或技能')
+  await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
+  assert.equal(await input.inputValue(), '')
+  hold.resolve()
+  await page.locator('.toast').filter({ hasText: '消息未发送' }).waitFor()
+  assert.equal(await tag.count(), 1)
+  assert.equal(await input.inputValue(), '')
+})
+
+test('自定义压缩只改结束位置保留首段，只改开始位置保留末段', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '单端范围' })
+  const a = session.initialBranchId
+  for (const text of ['第一段内容', '第二段内容', '第三段内容']) {
+    await session.send({ to: a, text })
+    await session.idle()
+  }
+  const before = await session.history({ current: a })
+  const segments = before.map((r) => r.segment).filter((id, i, rows) => i === 0 || id !== rows[i - 1])
+  assert.equal(segments.length, 3)
+  assert.equal(before.length, 6)
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const dialog = page.getByRole('dialog')
+  const open = async () => {
+    await input.fill('保留的草稿 /自定义压缩')
+    await page.locator('.suggestions').getByText('自定义压缩', { exact: true }).waitFor()
+    await input.press('Enter')
+    await page.locator('.compose .chips .command-tag').waitFor()
+    await input.press('Enter')
+    await dialog.getByRole('heading', { name: '压缩上下文' }).waitFor()
+    await dialog.getByText('已选 6 条记录', { exact: true }).waitFor()
+  }
+  await open()
+  await dialog.getByLabel('开始位置').selectOption(segments[1])
+  await dialog.getByText('已选 4 条记录', { exact: true }).waitFor()
+  assert.equal(await dialog.getByLabel('结束位置').inputValue(), segments[2])
+  await click(page, '取消')
+  await dialog.waitFor({ state: 'hidden' })
+
+  await open()
+  await dialog.getByLabel('结束位置').selectOption(segments[1])
+  await dialog.getByText('已选 4 条记录', { exact: true }).waitFor()
+  assert.equal(await dialog.getByLabel('开始位置').inputValue(), segments[0])
+  await click(page, '确认压缩')
+  await page.locator('.entry.replaced-entry').waitFor()
+  await settle(session)
+  const expected = before.slice(0, 4).map((r) => r.id)
+  assert.deepEqual(materials(provider.packets).at(-1)?.selection, expected)
+  await page.locator('.entry.replaced-entry').getByRole('button', { name: '查看原文' }).click()
+  await dialog.locator('[data-record]').first().waitFor()
+  const shown = await dialog
+    .locator('[data-record]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-record')))
+  assert.deepEqual(shown, expected)
+  await page.keyboard.press('Escape')
+})

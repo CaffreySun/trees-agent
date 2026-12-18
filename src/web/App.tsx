@@ -187,8 +187,11 @@ export function App() {
     if (
       previous &&
       !Object.keys(local.outbox).length &&
+      !Object.keys(local.compressions).length &&
       !Object.values(local.openings).some((x) => x.name || x.task || x.operationId) &&
-      !Object.values(local.drafts).some((x) => x.text || x.skills?.length || x.mentions?.length) &&
+      !Object.values(local.drafts).some(
+        (x) => x.text || x.skills?.length || x.mentions?.length || x.command,
+      ) &&
       !document.querySelector('dialog[open]')
     )
       location.reload()

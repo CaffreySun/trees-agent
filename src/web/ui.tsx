@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Copy, Ellipsis, LoaderCircle, X } from 'lucide-react'
 import {
+  type MouseEvent as ActionEvent,
   createContext,
   type Dispatch,
   type ReactNode,
@@ -205,7 +206,7 @@ export function Icon({
 }: {
   label: string
   children: ReactNode
-  onClick: () => void
+  onClick: (event: ActionEvent<HTMLButtonElement>) => void
   disabled?: boolean
   active?: boolean
   className?: string

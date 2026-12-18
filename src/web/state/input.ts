@@ -1,8 +1,17 @@
 import type { Input, Thinking } from '../../core/index.ts'
+import type { CommandBody } from '../../protocol/index.ts'
 
 export type PendingCommand = 'replace' | 'customReplace'
-export type Draft = Input & { command?: PendingCommand }
+export type Draft = Input & { command?: PendingCommand; commandId?: string }
 type Outgoing = { branch: string; draft: Input; state: 'posting' | 'checking' | 'failed' }
+export type Compression = {
+  branch: string
+  operationId: string
+  command: PendingCommand
+  commandId: string
+  state: 'reading' | 'posting' | 'checking'
+  body?: CommandBody
+}
 export type Opening = {
   name: string
   task: string
@@ -14,14 +23,25 @@ interface Local {
   openings: Record<string, Opening>
   drafts: Record<string, Draft>
   outbox: Record<string, Outgoing>
+  compressions: Record<string, Compression>
 }
-export const initial: Local = { openings: {}, drafts: {}, outbox: {} }
+export const initial: Local = { openings: {}, drafts: {}, outbox: {}, compressions: {} }
 type Event =
   | { type: 'prepare'; workspace: string; value: Opening }
   | { type: 'created'; workspace: string; branch: string; operationId: string; check: boolean }
   | { type: 'edit'; branch: string; draft: Draft }
   | { type: 'begin'; branch: string; operationId: string }
   | { type: 'ack' | 'uncertain' | 'failed'; operationId: string }
+  | {
+      type: 'compressBegin'
+      branch: string
+      operationId: string
+      command: PendingCommand
+      commandId: string
+    }
+  | { type: 'compressSubmit'; branch: string; operationId: string; body: CommandBody }
+  | { type: 'compressCheck'; branch: string; operationId: string }
+  | { type: 'compressAck' | 'compressFail'; branch: string; operationId: string }
 export function input(prev: Local, event: Event): Local {
   if (event.type === 'prepare')
     return { ...prev, openings: { ...prev.openings, [event.workspace]: event.value } }
@@ -40,6 +60,50 @@ export function input(prev: Local, event: Event): Local {
     return { ...prev, openings, outbox }
   }
   if (event.type === 'edit') return { ...prev, drafts: { ...prev.drafts, [event.branch]: event.draft } }
+  if (event.type === 'compressBegin')
+    return {
+      ...prev,
+      compressions: {
+        ...prev.compressions,
+        [event.branch]: {
+          branch: event.branch,
+          operationId: event.operationId,
+          command: event.command,
+          commandId: event.commandId,
+          state: 'reading',
+        },
+      },
+    }
+  if (event.type === 'compressSubmit' || event.type === 'compressCheck') {
+    const current = prev.compressions[event.branch]
+    if (!current || current.operationId !== event.operationId) return prev
+    return {
+      ...prev,
+      compressions: {
+        ...prev.compressions,
+        [event.branch]: {
+          ...current,
+          state: event.type === 'compressSubmit' ? 'posting' : 'checking',
+          ...(event.type === 'compressSubmit' ? { body: event.body } : {}),
+        },
+      },
+    }
+  }
+  if (event.type === 'compressAck' || event.type === 'compressFail') {
+    const current = prev.compressions[event.branch]
+    if (!current || current.operationId !== event.operationId) return prev
+    const compressions = { ...prev.compressions }
+    delete compressions[event.branch]
+    if (event.type === 'compressFail') return { ...prev, compressions }
+    const draft = prev.drafts[event.branch]
+    const clears =
+      draft &&
+      (draft.commandId === current.commandId || (!draft.commandId && draft.command === current.command))
+    const drafts = clears
+      ? { ...prev.drafts, [event.branch]: { ...draft, command: undefined, commandId: undefined } }
+      : prev.drafts
+    return { ...prev, compressions, drafts }
+  }
   const key = event.operationId,
     outbox = { ...prev.outbox },
     sent = outbox[key]
@@ -53,7 +117,7 @@ export function input(prev: Local, event: Event): Local {
   if (event.type === 'ack') delete outbox[key]
   else if (event.type === 'failed') {
     const current = prev.drafts[sent.branch]
-    if (!current?.text && !current?.skills?.length) {
+    if (!current?.text && !current?.skills?.length && !current?.mentions?.length && !current?.command) {
       delete outbox[key]
       return { ...prev, drafts: { ...prev.drafts, [sent.branch]: sent.draft }, outbox }
     }

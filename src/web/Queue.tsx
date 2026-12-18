@@ -1,7 +1,7 @@
 import { ChevronDown, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Delivery } from '../core/index.ts'
-import { describe, request } from './client.ts'
+import { describe, Fault, request, uncertain } from './client.ts'
 import { useLoad } from './live.ts'
 import type { Branch } from './types.ts'
 import {
@@ -155,6 +155,56 @@ function Pending({ operationId }: { operationId: string }) {
     </div>
   )
 }
+function PendingCompression({ operationId }: { operationId: string }) {
+  const { branch: b, space, base, writable, command } = useTree()
+  const { local, dispatch, notify } = useSite()
+  const [trying, check] = useState(false)
+  const [problem, report] = useState('')
+  const entry = local.compressions[b.id]
+  if (!entry || entry.operationId !== operationId) return null
+  async function verify() {
+    if (trying || !writable || !entry) return
+    check(true)
+    report('')
+    try {
+      const found = await request<{ operationId?: string }>(
+        space.id,
+        base + '/operations/' + entry.operationId,
+      )
+      if (found?.operationId === entry.operationId) {
+        dispatch({ type: 'compressAck', branch: b.id, operationId: entry.operationId })
+        notify('已提交摘要压缩，原文可从替换历史查看。')
+        return
+      }
+      throw new Fault('not_found', 404)
+    } catch (e) {
+      if (e instanceof Fault && e.message === 'not_found' && entry.body) {
+        try {
+          await command(entry.body, entry.operationId)
+          dispatch({ type: 'compressAck', branch: b.id, operationId: entry.operationId })
+          notify('已提交摘要压缩，原文可从替换历史查看。')
+        } catch (err) {
+          if (!uncertain(err))
+            dispatch({ type: 'compressFail', branch: b.id, operationId: entry.operationId })
+          notify(describe(err))
+        }
+      } else {
+        report(describe(e))
+        notify(describe(e))
+      }
+    } finally {
+      check(false)
+    }
+  }
+  return (
+    <div className="queue-row">
+      <span className="cut">摘要压缩待核对{problem ? ' · ' + problem : ''}</span>
+      <button type="button" disabled={trying || !writable} onClick={() => void verify()}>
+        {trying ? '正在核对' : '核对回执'}
+      </button>
+    </div>
+  )
+}
 export function Queue() {
   const { branch: b, snapshot: s, control, read, writable, inspect } = useTree()
   const { notify, local } = useSite(),
@@ -165,6 +215,9 @@ export function Queue() {
   )
   const items = value?.items
   const pending = Object.keys(local.outbox).filter((key) => local.outbox[key].branch === b.id)
+  const checking = Object.values(local.compressions)
+    .filter((entry) => entry.branch === b.id && entry.state === 'checking')
+    .map((entry) => entry.operationId)
   const waiting = b.initiator && b.initiator !== b.id
   const resume = action(b, 'resume'),
     drain = action(b, 'drain'),
@@ -172,7 +225,14 @@ export function Queue() {
   const decision = action(b, 'processPrefix') || action(b, 'acceptReference', b.overflow?.referenceId)
   const work = b.work ?? []
   const show =
-    pending.length || b.queue.length || b.stopped || b.paused || waiting || work.length || b.automatic
+    checking.length ||
+    pending.length ||
+    b.queue.length ||
+    b.stopped ||
+    b.paused ||
+    waiting ||
+    work.length ||
+    b.automatic
   if (!show) return null
   const go = (task: Promise<unknown>) => task.catch((e) => notify(describe(e)))
   return (
@@ -225,6 +285,9 @@ export function Queue() {
             </button>
           )}
         </div>
+      ))}
+      {checking.map((key) => (
+        <PendingCompression key={key} operationId={key} />
       ))}
       {pending.map((key) => (
         <Pending key={key} operationId={key} />

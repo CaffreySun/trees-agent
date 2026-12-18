@@ -35,7 +35,7 @@ import {
 } from './state/input.ts'
 import { candidates, compression, type Option } from './state/menu.ts'
 import type { EditTarget, Folder as Entries, Segment } from './types.ts'
-import { action, Icon, lookup, useDialogs, useSite, useTree } from './ui.tsx'
+import { action, guarded, Icon, lookup, useDialogs, useSite, useTree } from './ui.tsx'
 
 const filters = [
   ['+', '全部', '搜索文件、分支、命令或技能'],
@@ -76,8 +76,11 @@ export function Composer() {
   const sending = useRef<string | undefined>(undefined)
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
-  const latest = useRef(draft)
-  latest.current = draft
+  const pending = local.compressions[b.id]
+  const samePending =
+    !!pending &&
+    (pending.commandId === draft.commandId || (!draft.commandId && pending.command === draft.command))
+  const locked = busy || samePending
   const set = (draft: Draft) => dispatch({ type: 'edit', branch: b.id, draft })
   const close = useCallback(() => {
     choose(undefined)
@@ -160,7 +163,7 @@ export function Composer() {
     const caret = token.end + next.text.length - draft.text.length
     close()
     if (item.kind === 'command' && (item.id === 'replace' || item.id === 'customReplace')) {
-      set({ ...next, command: item.id as PendingCommand })
+      set({ ...next, command: item.id as PendingCommand, commandId: crypto.randomUUID() })
       selection.current = caret
       move(caret)
       ref.current?.focus()
@@ -190,13 +193,23 @@ export function Composer() {
         ?.scrollIntoView({ block: 'nearest' })
   }, [selected])
   async function compressAll() {
-    if (submitting.current) return
+    if (submitting.current || samePending) return
     if (!b.tip.record) {
       notify('当前分支还没有可选内容，请先发送消息。')
       return
     }
+    const operationId = crypto.randomUUID()
+    const commandId = draft.commandId ?? crypto.randomUUID()
+    let submitted = false
     submitting.current = true
     setBusy(true)
+    dispatch({
+      type: 'compressBegin',
+      branch: b.id,
+      operationId,
+      command: draft.command ?? 'replace',
+      commandId,
+    })
     try {
       const data = await read<{ source: string; segments: Segment[] }>({
         kind: 'segments',
@@ -205,20 +218,26 @@ export function Composer() {
       const first = data.segments[0],
         last = data.segments.at(-1)
       if (!first || !last) {
+        dispatch({ type: 'compressFail', branch: b.id, operationId })
         notify('当前分支还没有可选内容，请先发送消息。')
         return
       }
-      await control(
-        {
-          kind: 'replace',
-          range: { view: data.source, firstSegment: first.id, lastSegment: last.id },
-          mode: 'summary',
-        },
-        b,
-      )
-      set({ ...latest.current, command: undefined })
+      const body = guarded(b, {
+        kind: 'replace',
+        range: { view: data.source, firstSegment: first.id, lastSegment: last.id },
+        mode: 'summary',
+      })
+      dispatch({ type: 'compressSubmit', branch: b.id, operationId, body })
+      submitted = true
+      await command(body, operationId)
+      dispatch({ type: 'compressAck', branch: b.id, operationId })
       notify('已提交摘要压缩，原文可从替换历史查看。')
     } catch (e) {
+      dispatch({
+        type: submitted && uncertain(e) ? 'compressCheck' : 'compressFail',
+        branch: b.id,
+        operationId,
+      })
       notify(describe(e))
     } finally {
       submitting.current = false
@@ -226,14 +245,14 @@ export function Composer() {
     }
   }
   async function send() {
-    if (!writable || switching || token || composing.current || submitting.current) return
+    if (!writable || switching || token || composing.current || submitting.current || samePending) return
     if (!draft.command && !draft.text.trim()) return
     if (draft.command === 'customReplace') {
       if (!b.tip.record) {
         notify('当前分支还没有可选内容，请先发送消息。')
         return
       }
-      set({ ...draft, command: undefined })
+      set({ ...draft, command: undefined, commandId: undefined })
       launch('replace', { source: b.source })
       ref.current?.focus()
       return
@@ -406,7 +425,7 @@ export function Composer() {
                   className="command-tag"
                   aria-label={'移除命令 ' + compression[draft.command].label}
                   title="点击移除命令"
-                  onClick={() => set({ ...draft, command: undefined })}
+                  onClick={() => set({ ...draft, command: undefined, commandId: undefined })}
                 >
                   / {compression[draft.command].label}
                   <span>{compression[draft.command].hint}</span>
@@ -511,9 +530,12 @@ export function Composer() {
             <Icon
               label="发送消息"
               disabled={
-                (!draft.text.trim() && !draft.command) || !writable || switching || !!token || busy
+                (!draft.text.trim() && !draft.command) || !writable || switching || !!token || locked
               }
-              onClick={send}
+              onClick={(e) => {
+                if (e.detail > 1) return
+                void send()
+              }}
               className="send"
             >
               <ArrowUp />

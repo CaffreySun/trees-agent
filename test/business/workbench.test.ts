@@ -162,3 +162,56 @@ test('待发送的压缩命令随分支草稿保留，不写入普通消息输�
   })
   assert.deepEqual(state.drafts.a, { text: '保留', command: undefined })
 })
+
+test('压缩受理只清理对应命令，迟到或失败不覆盖新稿、新命令和普通发送失败后的标签', () => {
+  const body = { kind: 'replace' } as never
+  let state = input(initial, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '保留', command: 'replace', commandId: 'c1' },
+  })
+  state = input(state, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op1',
+    command: 'replace',
+    commandId: 'c1',
+  })
+  state = input(state, { type: 'compressSubmit', branch: 'a', operationId: 'op1', body })
+  state = input(state, { type: 'edit', branch: 'a', draft: { ...state.drafts.a, text: '新稿' } })
+  state = input(state, { type: 'compressAck', branch: 'a', operationId: 'op1' })
+  assert.deepEqual(state.drafts.a, { text: '新稿', command: undefined, commandId: undefined })
+  assert.deepEqual(state.compressions, {})
+
+  state = input(state, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '新稿', command: 'replace', commandId: 'c2' },
+  })
+  state = input(state, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op2',
+    command: 'replace',
+    commandId: 'c2',
+  })
+  state = input(state, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '新稿', command: 'customReplace', commandId: 'c3' },
+  })
+  state = input(state, { type: 'compressAck', branch: 'a', operationId: 'op2' })
+  assert.equal(state.drafts.a.command, 'customReplace')
+  assert.equal(state.drafts.a.commandId, 'c3')
+
+  let other = input(initial, { type: 'edit', branch: 'a', draft: { text: '普通消息' } })
+  other = input(other, { type: 'begin', branch: 'a', operationId: 'send1' })
+  other = input(other, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '', command: 'replace', commandId: 'c4' },
+  })
+  other = input(other, { type: 'failed', operationId: 'send1' })
+  assert.equal(other.drafts.a.command, 'replace')
+  assert.equal(other.drafts.a.commandId, 'c4')
+})

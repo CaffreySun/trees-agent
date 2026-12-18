@@ -35,7 +35,9 @@ Try asking the agent to split up a task. Send “The book club meets Saturday at
 
 Open **Poster** to check that the inherited conversation ends with the Saturday plan. The later discussion of Sunday stays on the original branch. Switch back there to read the invitation.
 
-To try the controls yourself, follow this shipping example. You can leave writes and commands disabled for both examples.
+**Conversation branches and Git branches.** In projects that use Git, you can say “Fork a conversation branch named review from this reply” or “Create a Git branch named review from the current commit.” Forking a conversation leaves Git branches untouched. Conversation branches share the project directory, so switching Git branches there can change the files that other conversations see.
+
+To try the controls yourself, follow this shipping example. You can leave writes and commands disabled for the book club and shipping examples.
 
 1. **State the rule.** Send `Orders of $50 or more ship free. Restate the rule in one sentence.` Wait for the reply.
 2. **Ask for code.** Send `Write a JavaScript check using integer cents.` After the reply, use **分支操作 → 重命名分支** (Branch actions → Rename) to name this branch **Implementation**.

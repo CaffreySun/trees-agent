@@ -9,7 +9,7 @@ import { definitions } from '../design/core/tools.mjs';
 let external = 0;
 globalThis.fetch = async () => { external++; throw Error('offline'); };
 const params={to:'B',message:{text:'核对📝编号'}};
-const name='send_branch', id='call_delivery';
+const name='send_to_trees_branch', id='call_delivery';
 const receipt={messageId:'M4',to:'B',state:'queued',sentAt:'R6#1'};
 const args=JSON.stringify(params);
 function frames(model,cut) {
@@ -46,7 +46,7 @@ function response(events) {
     controller.close();
   }}),{headers:{'Content-Type':'text/event-stream'}});
 }
-const history=()=>[{role:'system',content:'当前分支 A',timestamp:1},{role:'user',content:'交代任务',timestamp:2}];
+const history=()=>[{role:'system',content:'当前会话分支 A',timestamp:1},{role:'user',content:'交代任务',timestamp:2}];
 const options={apiKey:'sk-test-fixture',maxRetries:0,disableContinuation:true,cacheRetention:'none'};
 async function check(model,make,cut) {
   const captured=[], calls=[];

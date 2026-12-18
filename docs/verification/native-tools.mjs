@@ -10,7 +10,7 @@ import { definitions } from '../design/core/tools.mjs';
 
 let fetches = 0;
 globalThis.fetch = async () => { fetches++; throw Error('offline'); };
-const request = () => [{role:'system', content:'当前分支 A', timestamp:1},
+const request = () => [{role:'system', content:'当前会话分支 A', timestamp:1},
   {role:'user', content:'查看原文', timestamp:2}];
 async function capture(model, make, context) {
   let payload;
@@ -24,12 +24,12 @@ async function capture(model, make, context) {
 const old = {first:'R1',last:'R2'};
 const area = {on:{current:'A'},span:old};
 const valid = [
-  ['list_branches',{}],
+  ['list_trees_branches',{}],
   ['read_tree',{target:{record:'R42',result:'a',offset:30,length:2}}],
   ['search_tree',{term:'E104',scope:{range:area},references:true}],
   ['ask_context',{question:'结论是什么？',range:{on:{contextOf:'R4#1'},through:'R3'}}],
-  ['fork_tree',{from:{source:'R4#1',record:'R3'},task:'核对'}],
-  ['send_branch',{to:'B',message:{text:'请确认'}}],
+  ['fork_trees_branch',{from:{source:'R4#1',record:'R3'},task:'核对'}],
+  ['send_to_trees_branch',{to:'B',message:{text:'请确认'}}],
   ['check_delivery',{messageId:'M4'}],
   ['compress_context',{selection:old,operation:{focus:'保留限制'}}],
   ['read_tree',{target:{cursor:'p2'}}],
@@ -40,17 +40,17 @@ const valid = [
   ['ask_context',{question:'谁提出的？',range:{compression:{previousOf:'S1'},full:true,part:old}}],
   ['ask_context',{question:'有哪些要求？',range:{originalOf:'S1',part:old}}],
   ['read_tree',{target:{range:{compression:{latest:'self'}}}}],
-  ['fork_tree',{from:{response:'this'}}],
-  ['fork_tree',{from:{start:'B'}}],
-  ['send_branch',{to:'B',message:{range:area,focus:'约束'}}],
+  ['fork_trees_branch',{from:{response:'this'}}],
+  ['fork_trees_branch',{from:{start:'B'}}],
+  ['send_to_trees_branch',{to:'B',message:{range:area,focus:'约束'}}],
   ['compress_context',{selection:old,operation:{mode:'omit'}}],
 ];
 const invalid = [
-  ['fork_tree',{from:{current:'A',source:'R4#1',record:'R1'}}],
-  ['fork_tree',{from:{record:'R1'}}],
-  ['send_branch',{to:'B',from:'C',message:{text:'越权'}}],
-  ['send_branch',{to:'B',message:{text:'选择',range:area}}],
-  ['list_branches',{sessionId:'伪造'}],
+  ['fork_trees_branch',{from:{current:'A',source:'R4#1',record:'R1'}}],
+  ['fork_trees_branch',{from:{record:'R1'}}],
+  ['send_to_trees_branch',{to:'B',from:'C',message:{text:'越权'}}],
+  ['send_to_trees_branch',{to:'B',message:{text:'选择',range:area}}],
+  ['list_trees_branches',{sessionId:'伪造'}],
   ['read_tree',{target:{result:'a',offset:1,length:5}}],
   ['read_tree',{target:{record:'R1',cursor:'p2'}}],
   ['read_tree',{target:{record:'R1',result:'a',offset:-1,length:1}}],
@@ -61,7 +61,7 @@ const invalid = [
   ['compress_context',{selection:old,operation:{mode:'omit',focus:'禁止混用'}}],
   ['compress_context',{selection:{...old,source:'R4#1'}}],
   ['compress_context',{selection:{response:'this'}}], // valid only when alone
-  ['send_branch',{to:123,message:{text:'不能把数字自动改成字符串'}}],
+  ['send_to_trees_branch',{to:123,message:{text:'不能把数字自动改成字符串'}}],
 ];
 function fixture(model,calls) {
   const message = {role:'assistant',api:model.api,provider:model.provider,model:model.id,

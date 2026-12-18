@@ -4,6 +4,14 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 
 ## Unreleased · 未发布
 
+- Trees distinguishes conversation branches from Git branches. Update any explicit tool names in custom instructions. Trees 在提示词中区分会话分支和 Git 分支。自定义指令若直接点名工具，请按下表更新。旧会话可直接继续使用。
+
+  | Previous name · 原名 | Current name · 新名 |
+  | --- | --- |
+  | `list_branches` | `list_trees_branches` |
+  | `fork_tree` | `fork_trees_branch` |
+  | `send_branch` | `send_to_trees_branch` |
+
 - Clarified how the agent chooses a fork point, checks replies and reads long messages. Agent 现在能看到更明确的分叉、回信核对和长消息读取指引。
 - Fixed how history searches identify the current branch’s input during a turn. 修正了工具调用期间查询历史时对本分支当轮输入位置的标记。
 

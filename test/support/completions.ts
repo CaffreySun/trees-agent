@@ -46,7 +46,12 @@ export function frames(
 }
 export type Packet = {
   model: string
-  messages: { role: string; content: string; tool_call_id?: string }[]
+  messages: {
+    role: string
+    content: string
+    tool_call_id?: string
+    tool_calls?: { function: { name: string; arguments: string } }[]
+  }[]
   tools?: { function: { name: string; description: string } }[]
 }
 export function capture(

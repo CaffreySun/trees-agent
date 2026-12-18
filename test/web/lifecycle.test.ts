@@ -275,7 +275,9 @@ test('工作台切换模型后延续原顺序，拒绝时只手动继续，从�
       return Response.json({ error: { message: 'maximum context length exceeded' } }, { status: 400 })
     if (i === 2) return Response.json({ error: { message: 'unauthorized' } }, { status: 401 })
     if (i === 3)
-      return frames('', [{ name: 'fork_tree', args: { name: '按来源分叉', from: { current, record } } }])
+      return frames('', [
+        { name: 'fork_trees_branch', args: { name: '按来源分叉', from: { current, record } } },
+      ])
     return frames('分支已分出')
   })
   const session = await app.sessions.create({ name: '服务切换' })

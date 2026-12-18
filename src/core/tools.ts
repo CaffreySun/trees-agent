@@ -64,11 +64,11 @@ async function prepare(
     scope: Scope = { self: e.owner, execution: e }
   requireThat(valid(c.name, args), 'invalid_arguments')
   switch (c.name) {
-    case 'list_branches': {
+    case 'list_trees_branches': {
       const branches = args.branch ? [String(args.branch)] : s.all('branches').map((b) => b.id)
       return () => branches.map((id) => branchSummary(s, id))
     }
-    case 'fork_tree': {
+    case 'fork_trees_branch': {
       const from = args.from as Point | { start: string } | { response: 'this' }
       const selected =
         'start' in from || 'response' in from
@@ -93,7 +93,7 @@ async function prepare(
         }
       }
     }
-    case 'send_branch': {
+    case 'send_to_trees_branch': {
       const to = String(args.to)
       requireThat(to !== e.owner && s.find('branches', to), 'invalid_target')
       const message = args.message as { text: string } | { range: Area; focus?: string }
@@ -330,14 +330,17 @@ export async function invoke(
     const committed = await db.write((d) => {
       signal.throwIfAborted()
       bound(d, key, callId)
-      if (['fork_tree', 'send_branch'].includes(call.name)) requireThat(!exhausted(d), 'call_limit')
+      if (['fork_trees_branch', 'send_to_trees_branch'].includes(call.name))
+        requireThat(!exhausted(d), 'call_limit')
       const result = effect(d)
       const target =
         call.name === 'read_tree'
           ? (call.args.target as { cursor?: string; message?: string })
           : undefined
       const raw: Outcome = { state: 'done', text: visible(d, result) }
-      const output = ['read_tree', 'search_tree', 'ask_context', 'list_branches'].includes(call.name)
+      const output = ['read_tree', 'search_tree', 'ask_context', 'list_trees_branches'].includes(
+        call.name,
+      )
         ? savePage(d, options, e, call, raw, target?.cursor, target?.message)
         : raw
       const pending = d.get('executions', key).pendingReplacement?.callId === callId

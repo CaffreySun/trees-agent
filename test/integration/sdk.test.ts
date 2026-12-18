@@ -146,13 +146,16 @@ test('普通对话先说明会话树和分工，提到分支不等于投递，�
   await s.idle()
   const [system, user] = f.packets[0].messages
   assert.equal(system.role, 'system')
-  assert.ok(system.content.includes(to))
+  assert.ok(system.content.includes('当前会话分支 ' + to))
   assert.match(system.content, /按需使用会话树/)
   assert.doesNotMatch(
     system.content,
     /编程助手|仅明确要求发送或分叉|record_replaced|page\.expired|truncated|attachment/,
   )
   assert.match(system.content, /会话树.*本分支.*上下文/)
+  assert.match(system.content, /会话分叉不会创建或切换 Git 分支/)
+  assert.match(system.content, /发消息.*会话树工具.*无需查 Git/)
+  assert.match(system.content, /新建.*切换.*先问.*会话分支.*Git 分支.*不调用工具/)
   assert.match(system.content, /分叉.*继承.*分叉点/)
   assert.match(system.content, /查询.*不会.*启动/)
   assert.match(system.content, /只要求.*发一次.*不追加/)

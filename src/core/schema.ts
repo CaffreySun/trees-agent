@@ -78,20 +78,20 @@ const schema = (name: string, description: string, parameters: Schema) => ({
 })
 export const treeTools = [
   schema(
-    'list_branches',
-    '传 {} 列出本会话全部分支（含空分支），指定 branch 只查该分支。结果含状态和分叉来源，空闲不代表任务完成。',
+    'list_trees_branches',
+    '传 {} 列出全部会话分支（含空分支），指定 branch 只查该会话分支。结果含状态和分叉来源，空闲不代表任务完成。',
     obj({ branch: value }, []),
   ),
   schema(
     'read_tree',
     'target 选一种。读单条用 {"record":"记录编号"}，查同一记录在不同前文中的位置用 {"locations":"记录编号"}。' +
-      '读当前对话用 {"path":{"current":"分支标识"}}，读引用原文用 {"range":{"originalOf":"引用记录编号"}}。' +
+      '读当前对话用 {"path":{"current":"会话分支标识"}}，读引用原文用 {"range":{"originalOf":"引用记录编号"}}。' +
       'source 填查到的出处编号，限定原范围，path.contextOf 可展开所在对话。record 填记录的 id。只查某次工具结果时加 result，填该记录的 calls[].id。截取时再加 offset 和 length（从 0 按码点计）。续读只传 cursor。',
     obj({ target: read }),
   ),
   schema(
     'search_tree',
-    '按关键词搜索。scope 用 "session" 查整个会话及替换前的历史，用 {"current":"分支标识"} 查当前对话。局部搜索可加 references:true 追查引用原文。按命中的 record 和 locations 核对出处。',
+    '按关键词搜索。scope 用 "session" 查整个会话及替换前的历史，用 {"current":"会话分支标识"} 查当前对话。局部搜索可加 references:true 追查引用原文。按命中的 record 和 locations 核对出处。',
     obj(
       {
         term: value,
@@ -108,17 +108,17 @@ export const treeTools = [
     obj({ question: value, range: area }),
   ),
   schema(
-    'fork_tree',
-    '从记录末尾分叉。from 用 {"current":"分支标识","record":"记录编号"} 选择本分支本轮输入或其他分支的当前对话。' +
+    'fork_trees_branch',
+    '从对话记录末尾创建会话分支。用户要求建分支但类型不明时先问清。from 用 {"current":"会话分支标识","record":"记录编号"} 选择本分支本轮输入或其他分支的当前对话。' +
       '沿用当时的前文用 {"source":"出处编号","record":"记录编号"}，确认出处包含目标记录后可直接用 evidencePoints 中的一项。' +
-      '从起点用 {"start":"分支标识"}，共享本次响应用 {"response":"this"}。可用 task 交代首条任务。',
+      '从起点用 {"start":"会话分支标识"}，共享本次响应用 {"response":"this"}。可用 task 交代首条任务。',
     obj({ from: one(obj({ start: value }), point, currentResponse), name: value, task: value }, [
       'from',
     ]),
   ),
   schema(
-    'send_branch',
-    'to 填另一分支的标识。message.text 直接发正文，或用 message.range 从本分支已结束的连续记录生成带引用的摘要，如 {"on":{"current":"本分支标识"},"span":{"first":"首记录编号","last":"末记录编号"}}。focus 只影响摘要重点。',
+    'send_to_trees_branch',
+    'to 填另一条会话分支的标识。message.text 直接发正文，或用 message.range 从本分支已结束的连续记录生成带引用的摘要，如 {"on":{"current":"本分支标识"},"span":{"first":"首记录编号","last":"末记录编号"}}。focus 只影响摘要重点。',
     obj({
       to: value,
       message: one(obj({ text: value }), obj({ range: area, focus: value }, ['range'])),

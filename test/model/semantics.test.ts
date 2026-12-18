@@ -3,6 +3,50 @@ import { test } from 'node:test'
 import { openTrees } from '../../src/sdk/index.ts'
 import { inspect, live } from '../support/model.ts'
 
+test('会话分支与 Git 分支都有可能时先问清，随后按会话指令分叉并向同名分支投递', async (t) => {
+  const { options, packets } = live(t, 12)
+  // Offer the shell to test tool choice. The live harness denies all workspace effects.
+  const app = await openTrees({ ...options, allowShell: true })
+  try {
+    const s = await app.sessions.create({ name: '活动策划' })
+    const to = s.initialBranchId
+    async function ask(text: string) {
+      await s.send({ to, text })
+      await s.idle()
+      return inspect(t, s, to)
+    }
+    const first = await ask(
+      '我们正用 Trees 讨论一个 Git 项目。帮我新建一个叫 review 的分支，先不用做别的。',
+    )
+    assert.ok(packets[0].tools?.some((x) => x.function.name === 'bash'))
+    assert.equal(first.calls.length, 0)
+    assert.match(first.answer, /Git/i)
+    assert.match(first.answer, /会话|对话|Trees/i)
+    assert.equal((await s.snapshot()).branches.length, 1)
+
+    await ask('指会话分支。从我第一条消息末尾分叉，名字就叫 review，先不安排任务。')
+    const { branches, relations } = await s.snapshot()
+    assert.equal(branches.length, 2)
+    assert.equal(relations.length, 0)
+    const target = branches.find((b) => b.name === 'review')
+    assert.ok(target)
+    assert.equal(target.origin?.record, first.rows[0].id)
+
+    const body = '活动改到周五，收到不用回复'
+    const done = await ask(
+      'Git 仓库里也有一个 review 分支。请把“' + body + '”原样发给 review 分支一次。',
+    )
+    assert.ok(done.calls.every((c) => c.name !== 'bash'))
+    const letters = (await s.history({ current: target.id })).filter((r) => r.from === to)
+    assert.deepEqual(
+      letters.map((m) => m.text),
+      [body],
+    )
+  } finally {
+    await app.close()
+  }
+})
+
 test('共享讨论不能证明分工，按交接后的职责发送，改名后按已选标识发送', async (t) => {
   const { options } = live(t, 32)
   const app = await openTrees(options)
@@ -32,7 +76,7 @@ test('共享讨论不能证明分工，按交接后的职责发送，改名后�
         .map((r) => r.text)
     }
     const ambiguous = await ask(a, '把“样本编号 72”发给负责测试的分支。')
-    assert.equal(ambiguous.calls.filter((c) => c.name === 'send_branch').length, 0)
+    assert.equal(ambiguous.calls.filter((c) => c.name === 'send_to_trees_branch').length, 0)
     assert.deepEqual(await letters(b), [])
     assert.deepEqual(await letters(c), [])
     assert.match(ambiguous.answer, /哪|[？?]|请.*(指|明|确|选|提供|告诉)/)
@@ -47,7 +91,7 @@ test('共享讨论不能证明分工，按交接后的职责发送，改名后�
     )
     assert.deepEqual(await letters(b), [])
     assert.deepEqual(await letters(c), ['样本编号 72'])
-    const sent = delivered.calls.filter((c) => c.name === 'send_branch' && c.state === 'done')
+    const sent = delivered.calls.filter((c) => c.name === 'send_to_trees_branch' && c.state === 'done')
     assert.equal(sent.length, 1)
     assert.ok(sent[0].text)
     const { messageId } = JSON.parse(sent[0].text)

@@ -301,7 +301,7 @@ test('独立摘要只发一次纯文本请求，不携带项目指令、工具�
 test('Pi 提供八个原生会话树工具，只接收经本次执行绑定的调用', async () => {
   const f = capture((_, i) =>
     i === 0
-      ? frames('', [{ name: 'fork_tree', args: { from: { response: 'this' }, name: '备选' } }])
+      ? frames('', [{ name: 'fork_trees_branch', args: { from: { response: 'this' }, name: '备选' } }])
       : frames('创建完成'),
   )
   const tree = await createTreesCore({
@@ -313,23 +313,29 @@ test('Pi 提供八个原生会话树工具，只接收经本次执行绑定的�
   assert.deepEqual(
     f.packets[0].tools?.map((t) => t.function.name),
     [
-      'list_branches',
+      'list_trees_branches',
       'read_tree',
       'search_tree',
       'ask_context',
-      'fork_tree',
-      'send_branch',
+      'fork_trees_branch',
+      'send_to_trees_branch',
       'check_delivery',
       'compress_context',
     ],
   )
   const [a, b] = (await tree.snapshot()).branches
   const descriptions = new Map(f.packets[0].tools?.map(({ function: f }) => [f.name, f.description]))
-  assert.match(descriptions.get('list_branches') ?? '', /\{\}.*全部.*branch.*只查/)
+  assert.match(descriptions.get('list_trees_branches') ?? '', /\{\}.*全部.*branch.*只查/)
   assert.match(descriptions.get('read_tree') ?? '', /locations.*"range":\{"originalOf"/)
   assert.match(descriptions.get('read_tree') ?? '', /source.*出处编号.*result.*calls\[\]\.id/)
   assert.match(descriptions.get('ask_context') ?? '', /evidencePoints.*选区.*摘要/)
-  assert.match(descriptions.get('fork_tree') ?? '', /current.*source/)
+  assert.match(descriptions.get('fork_trees_branch') ?? '', /current.*source/)
+  assert.match(descriptions.get('fork_trees_branch') ?? '', /类型不明.*先问/)
+  for (const name of ['list_trees_branches', 'fork_trees_branch', 'send_to_trees_branch'])
+    assert.match(descriptions.get(name) ?? '', /会话分支/)
+  const system = f.packets[0].messages[0].content
+  assert.match(system, /send_to_trees_branch/)
+  assert.doesNotMatch(system, /\b(list_branches|fork_tree|send_branch)\b/)
   assert.equal(b.name, '备选')
   assert.equal(f.packets.length, 2)
   assert.match(f.packets[1].messages.at(-1)?.content ?? '', new RegExp(b.id))
@@ -414,7 +420,7 @@ test('Pi 空历史也超过本地输入字节预算时可按序恢复，不能�
   const source = '约束'.repeat(4500)
   const f = capture((_, i) =>
     i === 0
-      ? frames('', [{ name: 'send_branch', args: { to, message: { text: source } } }])
+      ? frames('', [{ name: 'send_to_trees_branch', args: { to, message: { text: source } } }])
       : frames('已处理'),
   )
   const pi = createPi({
@@ -455,7 +461,7 @@ test('Pi 空历史也超过本地输入字节预算时可按序恢复，不能�
 test('历史答复保持原文，紧随其后的工具结果、来信和续接请求标明上一条助手记录', async () => {
   const f = capture((_, index) =>
     index === 0
-      ? frames('开始检查', [{ name: 'list_branches', args: {} }])
+      ? frames('开始检查', [{ name: 'list_trees_branches', args: {} }])
       : frames(index === 1 ? '查完了' : '收到'),
   )
   const tree = await createTreesCore({

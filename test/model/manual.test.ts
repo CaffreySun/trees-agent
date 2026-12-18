@@ -149,7 +149,7 @@ test('手工整段操作与真实流并行，停止等待方不影响检索，�
           JSON.stringify(c).includes(log.id),
       ),
     )
-    assert.ok(!check.calls.some((c) => ['read', 'bash', 'send_branch'].includes(c.name)))
+    assert.ok(!check.calls.some((c) => ['read', 'bash', 'send_to_trees_branch'].includes(c.name)))
     assert.equal((await history(other)).length, 2)
     const release = gate.hold(code)
     await s.send({ to: code, text: '先只用一段话总结已有判断，不重新执行任何工具。' })

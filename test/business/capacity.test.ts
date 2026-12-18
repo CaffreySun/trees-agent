@@ -73,7 +73,7 @@ async function deliver(messages: string[]) {
       }
       for (const [i, text] of messages.entries()) {
         const id = 's' + i
-        await io.respond('', [{ name: 'send_branch', id, args: { to, message: { text } } }])
+        await io.respond('', [{ name: 'send_to_trees_branch', id, args: { to, message: { text } } }])
         await io.startCall(id)
         const output = await io.invoke(id)
         ids.push(JSON.parse(output.text).messageId)

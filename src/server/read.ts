@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { ReadTarget, Search } from '../core/index.ts'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import { valid } from '../core/schema.ts'
+import type { Segment } from '../protocol/index.ts'
 import type { Session } from '../sdk/index.ts'
 import { key, parse } from './validate.ts'
 
@@ -11,16 +12,19 @@ const selection = z.union([
   z.strictObject({ contextOf: key }),
 ])
 const limit = z.number().int().min(1).max(500).optional()
+const previewLimit = 120
 const commands = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('history'),
     selection,
+    segment: key.optional(),
     before: key.optional(),
     after: key.optional(),
     limit,
     around: key.optional(),
   }),
   z.strictObject({ kind: z.literal('queue'), branch: key }),
+  z.strictObject({ kind: z.literal('contextUsage'), branch: key }),
   z.strictObject({ kind: z.literal('replacements'), branch: key }),
   z.strictObject({
     kind: z.literal('search'),
@@ -59,7 +63,10 @@ export async function read(session: Session, request: unknown) {
       const full = 'contextOf' in q.selection ? await session.read({ path: q.selection }) : undefined
       const source = 'source' in q.selection ? q.selection.source : (full?.source ?? b?.source)
       requireThat(source, 'missing_branches')
-      const records = full?.lines ?? (await session.history({ source }))
+      const lines = full?.lines ?? (await session.history({ source }))
+      // Page within the selected card, including when the page starts mid-response.
+      const records = q.segment ? lines.filter((r) => r.segment === q.segment) : lines
+      requireThat(!q.segment || records.length > 0, 'stale_point')
       const index = q.around ? records.findIndex((x) => x.id === q.around) : undefined
       const size = q.limit ?? 80
       const after = q.after ? records.findIndex((x) => x.id === q.after) : undefined
@@ -70,12 +77,14 @@ export async function read(session: Session, request: unknown) {
           : q.before
             ? records.findIndex((x) => x.id === q.before)
             : index !== undefined
-              ? Math.min(records.length, index + Math.ceil(size / 2))
+              ? Math.min(records.length, q.segment && index === 0 ? size : index + Math.ceil(size / 2))
               : records.length
       requireThat(end >= 0 && (index === undefined || index >= 0), 'stale_point')
       const start = after !== undefined ? after + 1 : Math.max(0, end - size)
       return { ...envelope, source, lines: records.slice(start, end), total: records.length, start, end }
     }
+    case 'contextUsage':
+      return { ...envelope, ...(await session.contextUsage(q.branch)) }
     case 'queue': {
       const b = snapshot.branches.find((b) => b.id === q.branch)
       requireThat(b, 'missing_branches')
@@ -102,22 +111,21 @@ export async function read(session: Session, request: unknown) {
       return { ...envelope, ...(await session.turn(q.record)) }
     case 'segments': {
       const lines = await session.history({ source: q.source })
-      const segments: {
-        id: string
-        first: string
-        last: string
-        preview: string
-        count: number
-        running: boolean
-      }[] = []
+      const segments: Segment[] = []
       for (const r of lines) {
         const previous = segments.at(-1)
         if (!previous || previous.id !== r.segment) {
+          const text = r.text.trim() || r.calls?.[0]?.name || '响应'
+          const preview = Array.from(text.slice(0, previewLimit * 2))
           segments.push({
             id: r.segment,
             first: r.id,
             last: r.id,
-            preview: (r.text || r.calls?.[0]?.name || '响应').slice(0, 120),
+            kind: r.kind,
+            from: r.from,
+            automatic: r.automatic,
+            preview:
+              preview.length > previewLimit ? preview.slice(0, previewLimit - 1).join('') + '…' : text,
             count: 1,
             running: !!r.inProgress,
           })
@@ -127,7 +135,7 @@ export async function read(session: Session, request: unknown) {
           previous.running = !!r.inProgress
         }
       }
-      return { ...envelope, segments }
+      return { ...envelope, source: q.source, segments }
     }
     case 'impact':
       return { ...envelope, ...(await session.impact()) }

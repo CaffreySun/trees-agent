@@ -4,8 +4,63 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { openTrees } from '../../src/sdk/index.ts'
+import { read } from '../../src/server/read.ts'
 import { channel } from '../../src/server/session.ts'
-import { fixture } from '../support/completions.ts'
+import { capture, fixture, frames } from '../support/completions.ts'
+
+test('上下文预览保留来信来源，记录翻页只在当前选择内移动', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-preview-'))
+  const workspace = join(home, 'project')
+  mkdirSync(workspace)
+  const app = await openTrees({
+    home,
+    workspace,
+    trusted: true,
+    connections: [{ id: 'm', ...fixture }],
+    fetch: capture(() => frames('收到')).fetch,
+  })
+  t.after(async () => {
+    await app.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  const session = await app.sessions.create({ name: '预览' })
+  const branch = session.initialBranchId
+  const to = (await session.fork({ from: { start: branch } })).branchId
+  const text = '文'.repeat(119) + '🌳和后文'
+  await session.control({
+    kind: 'sendDirect',
+    branch,
+    to,
+    text,
+    guard: await session.guard(branch, 'sendDirect'),
+  })
+  await session.idle()
+  await session.send({ to, text: '下一次提问' })
+  await session.idle()
+  const lines = await session.history({ current: to })
+  const source = lines[0].source
+  const list = await read(session, { kind: 'segments', source })
+  assert.ok('segments' in list)
+  assert.equal(list.source, source)
+  assert.equal(list.segments.length, 2)
+  const [first, second] = list.segments
+  assert.equal(first.preview, '文'.repeat(119) + '…')
+  assert.equal(first.from, branch)
+  assert.equal(first.count, 2)
+  const query = { kind: 'history', selection: { source }, segment: first.id, limit: 1 }
+  for (const [cursor, record] of [
+    [{ around: first.first }, lines[0]],
+    [{ after: first.first }, lines[1]],
+    [{ before: first.last }, lines[0]],
+  ] as const) {
+    const page = await read(session, { ...query, ...cursor })
+    assert.ok('total' in page && 'lines' in page)
+    assert.equal(page.total, 2)
+    assert.deepEqual(page.lines, [record])
+  }
+  await assert.rejects(read(session, { ...query, after: second.first }), /stale_point/)
+  await assert.rejects(read(session, { ...query, segment: 'missing' }), /stale_point/)
+})
 
 test('同内容并发只投递一次，取消并重启后旧请求只回原凭据，陌生旧操作和冒充 Agent 均拒绝', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'trees-contract-')),
@@ -92,6 +147,85 @@ test('事件窗口只补齐连续提交，过期或旧实例要求重读，取�
   for (const epoch of [session.epoch, 'old'])
     await c.subscribe(epoch, v0, (f) => resets.push(f.type === 'reset' ? f.reason : f.type))
   assert.deepEqual(resets, ['expired', 'epoch'])
+})
+
+test('自定义模型目录仅接受确认后的地址和可选密钥，拒绝隐式读取和额外参数', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-model-list-')),
+    workspace = join(home, 'project')
+  mkdirSync(workspace)
+  t.after(() => rmSync(home, { force: true, recursive: true }))
+  const { router } = await import('../../src/server/router.ts')
+  const requests: (string | null)[] = []
+  const app = await openTrees({
+    workspace,
+    home,
+    trusted: true,
+    fetch: async (_, init) => {
+      requests.push(new Headers(init?.headers).get('authorization'))
+      return Response.json({ data: [{ id: 'demo' }] })
+    },
+  })
+  const api = router(app)
+  t.after(async () => {
+    await api.close()
+    await app.close()
+  })
+  const url = new URL('http://local/v1/connections/models')
+  const call = (body: unknown) => api.handle('POST', url, body)
+  const baseUrl = 'https://relay.example/v1'
+  const args = { baseUrl, confirmed: true }
+  await assert.rejects(api.handle('GET', url, undefined), /not_found/)
+  for (const body of [
+    { baseUrl },
+    { ...args, confirmed: false },
+    { ...args, keyless: true },
+    { ...args, existing: 'another' },
+    { ...args, apiKey: '' },
+  ])
+    await assert.rejects(call(body), /invalid_request/)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(await call(args), ['demo'])
+  assert.deepEqual(await call({ ...args, apiKey: 'once-only' }), ['demo'])
+  assert.deepEqual(requests, [null, 'Bearer once-only'])
+})
+
+test('自定义网关批量添加需明确确认，模型行不能替换服务地址或注入凭据', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-batch-'))
+  const workspace = join(home, 'demo')
+  mkdirSync(workspace)
+  t.after(() => rmSync(home, { force: true, recursive: true }))
+  const { router } = await import('../../src/server/router.ts')
+  const app = await openTrees({ workspace, home, trusted: true })
+  const api = router(app)
+  t.after(async () => {
+    await api.close()
+    await app.close()
+  })
+  const add = (body: unknown) => api.handle('POST', new URL('http://local/v1/connections/batch'), body)
+  const model = { id: 'first', model: 'alpha', maxTokens: 4096, reasoning: 'effort-5' }
+  const request = {
+    version: (await app.workspace()).version,
+    provider: '网关',
+    baseUrl: 'https://example.org/v1',
+    apiKey: 'fixture-test-credential',
+    remember: true,
+    confirmed: true,
+    models: [model, { id: 'second', model: 'beta', maxTokens: 4096 }],
+  }
+  await assert.rejects(add({ ...request, confirmed: false }), /invalid_request/)
+  for (const field of ['baseUrl', 'apiKey', 'preset', 'credentialRef']) {
+    await assert.rejects(
+      add({ ...request, models: [{ ...model, [field]: 'not-allowed' }] }),
+      /invalid_request/,
+    )
+  }
+  assert.equal((await app.workspace()).connections.length, 0)
+  const result = await add(request)
+  assert.doesNotMatch(JSON.stringify(result), /fixture-test-credential|credentialRef/)
+  const [a, b] = (await app.workspace()).connections
+  assert.equal(a.group, b.group)
+  assert.deepEqual(a.levels, ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(b.levels, [])
 })
 
 test('模型目录、成组授权与思考切换走正式协议，校验失败不改变分支，换钥前核对版本', async (t) => {

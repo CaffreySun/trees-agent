@@ -4,13 +4,268 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { test } from 'node:test'
+import { type TestContext, test } from 'node:test'
 import { promisify } from 'node:util'
-import { button, click, launchBrowser, shot } from '../support/browser.ts'
+import { button, chooseLevel, chooseModel, click, launchBrowser, shot } from '../support/browser.ts'
 import { frames, type Packet } from '../support/completions.ts'
 
-test('正式命令行复用配对网页，项目指令、工具与草稿沿各自的项目边界生效', async (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'trees-background-'))
+async function desktopTest(t: TestContext) {
+  const home = mkdtempSync(join(tmpdir(), 'trees-desktop-'))
+  const cli = async (cwd: string, ...args: string[]) => {
+    const result = await promisify(execFile)(
+      process.execPath,
+      [resolve('dist/bin/trees-agent.js'), ...args],
+      {
+        env: { HOME: home, PATH: process.env.PATH },
+        cwd,
+        timeout: 15000,
+      },
+    )
+    return result.stdout
+  }
+  const browser = await launchBrowser()
+  t.after(async () => {
+    try {
+      await cli(home, '--stop')
+    } finally {
+      await browser.close()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+  const context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1280, height: 800 } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(5000)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  async function launch(first = false) {
+    const output = await cli(home)
+    const url = output.split('\n').find((line) => line.startsWith('http://127.0.0.1:'))
+    assert.ok(url)
+    assert.equal(new URL(url).search, '')
+    await page.goto(url)
+    const intro = page.getByRole('heading', { name: '打开一个项目' })
+    if (first) await intro.waitFor()
+    else {
+      await page.getByRole('complementary', { name: '工作区导航' }).waitFor()
+      assert.equal(await intro.count(), 0)
+    }
+    await page.waitForFunction(() => !location.hash)
+    assert.match(await cli(home, '--status'), /0 个项目/)
+  }
+  async function saveModel() {
+    await click(page, '配置模型')
+    await click(page, 'DeepSeek')
+    await page.getByLabel('deepseek-flash', { exact: true }).check()
+    const sampleKey = 'in-memory-fixture-only'
+    await page.getByLabel('API 密钥', { exact: true }).fill(sampleKey)
+    await click(page, '添加 1 个模型')
+    await page.getByText('DeepSeek / deepseek-flash', { exact: true }).waitFor()
+    assert.equal(await button(page, '设为项目默认').count(), 0)
+    assert.equal(await page.content().then((html) => html.includes(sampleKey)), false)
+    await click(page, '设为全局默认')
+    await button(page, '取消全局默认').waitFor()
+    assert.ok(!readFileSync(join(home, '.trees', 'settings.json'), 'utf8').includes(sampleKey))
+    await page.keyboard.press('Escape')
+    await button(page, '管理模型').waitFor()
+    assert.match(await cli(home, '--status'), /0 个项目/)
+  }
+  async function upgrade() {
+    await cli(home, '--stop')
+    // Control only the announced version. The new process must still accept
+    // the saved login and serve the real directory data.
+    const ready = Promise.withResolvers<void>()
+    await page.route('**/v1/desktop', async (route) => {
+      await ready.promise
+      const response = await route.fetch()
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), serviceVersion: 'test-upgrade' },
+      })
+    })
+    await cli(home, '--no-open')
+    ready.resolve()
+  }
+  return { home, page, cli, launch, saveModel, errors, upgrade }
+}
+
+test('后台重启沿用地址，原标签页自动恢复，已登录浏览器只用地址也能重新打开', async (t) => {
+  const { home, page, cli, launch, errors } = await desktopTest(t)
+  await launch(true)
+  const address = page.url()
+  await cli(home, '--stop')
+  const restart = await cli(home, '--no-open')
+  assert.ok(restart.includes(address + '#pair='))
+  await page.getByRole('complementary', { name: '工作区导航' }).waitFor()
+  await button(page, '添加项目').waitFor()
+  assert.equal(await page.getByLabel('打开链接').count(), 0)
+  await page.goto('about:blank')
+  await page.goto(address)
+  await button(page, '添加项目').waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('退出此浏览器撤销同一登录的全部标签页，其他浏览器及其登录保留', async (t) => {
+  const { home, page, cli, launch, errors } = await desktopTest(t)
+  await launch(true)
+  const address = page.url()
+  const second = await page.context().browser()?.newPage()
+  assert.ok(second)
+  second.setDefaultTimeout(5000)
+  await second.goto(address)
+  await second.getByLabel('打开链接').waitFor()
+  const url = (await cli(home, '--no-open')).match(/^http:.*$/m)?.[0]
+  assert.ok(url)
+  await second.getByLabel('打开链接').fill(url)
+  await click(second, '连接')
+  await button(second, '设置').waitFor()
+  const sibling = await page.context().newPage()
+  await sibling.goto(address)
+  await button(sibling, '设置').waitFor({ timeout: 5000 })
+  await click(page, '设置')
+  await click(page, '退出此浏览器')
+  await click(page, '确认退出')
+  for (const tab of [page, sibling]) {
+    await tab.getByLabel('打开链接').waitFor({ timeout: 5000 })
+    await tab.reload()
+    await tab.getByLabel('打开链接').waitFor({ timeout: 5000 })
+  }
+  await second.reload()
+  await button(second, '设置').waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('已登录的空工作台连上新版后自动加载网页，只用原地址且不再索取票据', async (t) => {
+  const { page, upgrade, launch, errors } = await desktopTest(t)
+  await launch(true)
+  const address = page.url()
+  let paired = 0
+  page.on('request', (r) => {
+    if (r.url().endsWith('/v1/pair')) paired++
+  })
+  await Promise.all([page.waitForEvent('domcontentloaded'), upgrade()])
+  await button(page, '添加项目').waitFor()
+  assert.equal(page.url(), address)
+  assert.equal(paired, 0)
+  assert.deepEqual(errors, [])
+})
+
+test('只配过模型，没有项目或临时密钥也进入常规工作台', async (t) => {
+  const { home, page, cli, launch, saveModel, errors } = await desktopTest(t)
+  await launch(true)
+  await saveModel()
+  await button(page, '切换导航').waitFor()
+  await cli(home, '--stop')
+  await launch()
+  await button(page, '管理模型').waitFor()
+  await button(page, '添加项目').waitFor()
+  assert.equal(await page.getByText('最近打开', { exact: true }).count(), 0)
+  await shot(page, 'desktop-model-only')
+  await click(page, '管理模型')
+  await page.getByText('DeepSeek / deepseek-flash', { exact: true }).waitFor()
+  await button(page, '更新密钥').waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('网页只信任一次，重启和升级后从首页或最近项目直接找回原会话', async (t) => {
+  const { home, page, cli, launch, saveModel, errors, upgrade } = await desktopTest(t)
+  const project = join(home, '我的项目')
+  const other = join(home, '不应被打开')
+  mkdirSync(project)
+  mkdirSync(other)
+  await launch(true)
+  await shot(page, 'desktop-empty')
+  await page.setViewportSize({ width: 360, height: 740 })
+  await shot(page, 'desktop-small')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360)
+  await click(page, '设置')
+  assert.equal(await button(page, '项目与技能').count(), 0)
+  const resume = Promise.withResolvers<void>()
+  const desktop = '**/v1/desktop'
+  await page.route(desktop, async (route) => {
+    await resume.promise
+    await route.continue()
+  })
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith('/v1/global/appearance') && r.status() === 200,
+  )
+  try {
+    await click(page, '深色')
+    await saved
+    await page.getByText('自动保存，适用于所有工作区').waitFor()
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await button(page, '切换导航').waitFor()
+    await click(page, '添加项目')
+    await page.getByLabel('项目目录').waitFor()
+    await shot(page, 'desktop-add')
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+  } finally {
+    resume.resolve()
+    await page.unrouteAll({ behavior: 'wait' })
+  }
+  await page.getByLabel('项目目录').fill(home)
+  await click(page, '核对目录')
+  await page.getByRole('alert').filter({ hasText: '数据目录' }).waitFor()
+  await page.getByLabel('项目目录').fill('~/我的项目')
+  await click(page, '核对目录')
+  await button(page, '信任并打开').waitFor()
+  await shot(page, 'desktop-confirm')
+  assert.match(await cli(home, '--status'), /0 个项目/)
+  assert.match(await cli(other), /复用现有工作台/)
+  await click(page, '信任并打开')
+  await button(page, '已信任').waitFor()
+  await page.waitForSelector('html[data-theme=dark]')
+  await shot(page, 'desktop-session')
+  await click(page, '新建空会话')
+  await page.getByLabel('会话名称').fill('第一棵会话树')
+  await click(page, '创建会话')
+  await button(page, '第一棵会话树').waitFor()
+  const output = await cli(other)
+  assert.match(output, /复用现有工作台/)
+  assert.doesNotMatch(output, /pair=/)
+  assert.match(await cli(home, '--status'), /1 个项目\s+.*我的项目.*已信任/)
+  assert.doesNotMatch(readFileSync(join(home, '.trees', 'recent.json'), 'utf8'), /不应被打开/)
+  await cli(home, '--stop')
+  await cli(home, '--no-open')
+  await page.waitForSelector('html[data-theme=dark]')
+  await button(page, '重新打开 我的项目').waitFor()
+  assert.match(await cli(home, '--status'), /0 个项目/)
+  assert.equal(await button(page, '第一棵会话树').count(), 0)
+  await shot(page, 'desktop-recent')
+  await saveModel()
+  await click(page, '打开项目')
+  await button(page, '已信任').waitFor()
+  assert.equal(await button(page, '信任并打开').count(), 0)
+  assert.match(await cli(home, '--status'), /已信任 · 可读写，直接执行本机命令/)
+  await click(page, '设置')
+  await click(page, '模型')
+  await page.getByText('DeepSeek / deepseek-flash', { exact: true }).waitFor()
+  await shot(page, 'desktop-project-model')
+  assert.equal(await button(page, '设为项目默认').isDisabled(), false)
+  await page.keyboard.press('Escape')
+  await page.locator('.top').getByText('第一棵会话树').waitFor()
+  const editor = page.getByRole('textbox', { name: '消息', exact: true })
+  await editor.fill('只保留草稿，不发送')
+  await chooseModel(page, 'deepseek-flash')
+  await chooseLevel(page, '轻度')
+  assert.equal(await editor.inputValue(), '只保留草稿，不发送')
+  const popup = page.waitForEvent('popup')
+  await click(page, '在新窗口打开')
+  const otherTab = await popup
+  await otherTab.locator('.top').getByText('第一棵会话树').waitFor({ timeout: 5000 })
+  assert.ok(otherTab.url() === new URL('/', page.url()).href)
+  await otherTab.close()
+  await upgrade()
+  await click(page, '重新打开 我的项目')
+  await button(page, '已信任').waitFor()
+  assert.equal(await button(page, '信任并打开').count(), 0)
+  await editor.waitFor()
+  assert.equal(await editor.inputValue(), '只保留草稿，不发送')
+  assert.deepEqual(errors, [])
+})
+
+test('正式命令行复用配对网页，项目指令、工具与草稿相互独立，能使用后台启动后安装的用户工具', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-background home-'))
   const first = join(home, '项目 A'),
     second = join(home, '项目 B')
   for (const path of [first, second]) mkdirSync(path)
@@ -19,7 +274,8 @@ test('正式命令行复用配对网页，项目指令、工具与草稿沿各�
   const packets: Packet[] = [],
     errors: string[] = []
   const token = 'isolated-test-credential'
-  const checkEnvironment = 'printf done > approved.txt && printf "%s" "$PATH:$TMPDIR" > search.txt'
+  const checkEnvironment =
+    'printf "%s" "$PATH:$TMPDIR" > search.txt && (trees-local && trees-cargo && trees-go) | cat > approved.txt'
   const local = createServer(async (req, res) => {
     if (req.headers.authorization !== 'Bearer ' + token || req.url !== '/v1/chat/completions') {
       errors.push('unknown target or credentials')
@@ -98,7 +354,7 @@ test('正式命令行复用配对网页，项目指令、工具与草稿沿各�
   assert.equal(readFileSync(join(first, 'proof.txt'), 'utf8'), 'alpha')
   const editor = page.getByRole('textbox', { name: '消息', exact: true })
   await editor.fill('保留在 A 的内容')
-  const output = await command(second)
+  const output = await command(second, ['.'])
   assert.match(output, /现有工作台/)
   assert.doesNotMatch(output, /pair=/)
   await page.locator('.welcome-project').getByText('项目 B').waitFor()
@@ -116,25 +372,38 @@ test('正式命令行复用配对网页，项目指令、工具与草稿沿各�
   assert.ok(!existsSync(join(second, 'proof.txt')))
   assert.match(await command(second, ['--allow-shell']), /现有工作台/)
   await button(page, '已启用本机命令').waitFor()
+  // Install after both the service and this project's command tools are running.
+  for (const [directory, name] of [
+    ['.local/bin', 'local'],
+    ['.cargo/bin', 'cargo'],
+    ['go/bin', 'go'],
+  ]) {
+    const bin = join(home, directory)
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'trees-' + name), '#!/bin/sh\necho ' + name + '\n', { mode: 0o700 })
+  }
+  writeFileSync(join(home, '.local/bin/cat'), '#!/bin/sh\necho shadow\n', { mode: 0o700 })
   await editor.fill('验证命令')
   await editor.press('Enter')
   await click(page, '检查待确认命令')
   await page.getByRole('dialog').getByText(checkEnvironment, { exact: true }).waitFor()
   assert.ok(!existsSync(join(second, 'approved.txt')))
+  assert.ok(!existsSync(join(second, 'search.txt')))
   await click(page, '仅允许这一次')
   await page.getByText('写入核对完成', { exact: true }).waitFor()
-  assert.equal(readFileSync(join(second, 'approved.txt'), 'utf8'), 'done')
+  assert.equal(readFileSync(join(second, 'approved.txt'), 'utf8'), 'local\ncargo\ngo\n')
   const search = readFileSync(join(second, 'search.txt'), 'utf8')
   assert.ok(!search.includes(first), '命令环境不能继承首个项目的私有工具路径或临时文件目录')
+  assert.ok(!search.includes(second), '不把命令所在的项目加入工具搜索路径')
   assert.ok(search.includes('/usr/bin'))
   assert.ok(!existsSync(join(first, 'approved.txt')))
-  assert.match(await command(first), /现有工作台/)
+  assert.match(await command(first, ['.']), /现有工作台/)
   await button(page, '项目可读写').waitFor()
   assert.equal(await editor.inputValue(), '保留在 A 的内容')
   assert.equal(page.context().pages().length, 1)
   await shot(page, 'installed-projects')
   const another = await page.context().newPage()
-  await another.goto(url(await command(second, ['--new-window'])))
+  await another.goto(url(await command(second, ['.', '--new-window'])))
   await button(another, '已启用本机命令').waitFor()
   await button(page, '项目可读写').waitFor()
   assert.ok(!JSON.stringify(packets).includes(token))

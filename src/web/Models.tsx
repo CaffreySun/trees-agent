@@ -5,18 +5,21 @@ import {
   KeyRound,
   LockKeyhole,
   Plus,
+  RefreshCw,
   Search,
   Server,
-  SlidersHorizontal,
 } from 'lucide-react'
 import { useState } from 'react'
-import { localServices, loopback } from '../policy/local-models.ts'
+import { customBaseUrl, localServices, loopback } from '../policy/local-models.ts'
+import { defaultRetry, maxInterval, maxRetries } from '../policy/retry.ts'
 import { LocalModels, Probe } from './ConnectionChecks.tsx'
 import { describe, Fault, request } from './client.ts'
+import { GatewayModels, useGatewayModels } from './GatewayModels.tsx'
 import { useLoad } from './live.ts'
+import { draftModel, ModelOptions, profile } from './ModelOptions.tsx'
 import { levelList, levelText, windowText } from './thinking.ts'
 import type { Connection, Provider, Space } from './types.ts'
-import { Load, Modal, useDialogs, useSite } from './ui.tsx'
+import { Load, Modal, useDialogs, useSettings } from './ui.tsx'
 
 const marks: Record<string, string> = {
   deepseek: 'D',
@@ -78,14 +81,14 @@ function Privacy({
     </div>
   )
 }
-function groupNames(space: Space, target: Connection) {
+function groupNames(space: Pick<Space, 'connections'>, target: Connection) {
   return space.connections
     .filter((m) => m.group === target.group)
     .map((m) => m.model)
     .join('、')
 }
 function Credentials({ target, forget = false }: { target: Connection; forget?: boolean }) {
-  const { space, online, refresh } = useSite()
+  const { space, online, refresh } = useSettings()
   const [apiKey, set] = useState('')
   const [version] = useState(space.version)
   return (
@@ -130,7 +133,7 @@ function Credentials({ target, forget = false }: { target: Connection; forget?: 
   )
 }
 function PresetForm({ provider, done }: { provider: Provider; done: () => void }) {
-  const { space, online, refresh } = useSite()
+  const { space, online, refresh } = useSettings()
   const [version] = useState(space.version)
   const existing = space.connections.find((m) => m.preset === provider.id && m.available)
   const [chosen, choose] = useState<string[]>([]),
@@ -246,17 +249,21 @@ function PresetForm({ provider, done }: { provider: Provider; done: () => void }
   )
 }
 
-function Directory({ done }: { done: () => void }) {
-  const { space, online } = useSite()
-  const { open } = useDialogs()
-  const { value, error } = useLoad<Provider[]>('providers', (signal) =>
+function usePresets(enabled = true) {
+  const { space } = useSettings()
+  return useLoad<Provider[]>(enabled ? 'providers' : undefined, (signal) =>
     request(space, '/presets', undefined, signal),
   )
+}
+function Directory({ done }: { done: () => void }) {
+  const { online } = useSettings()
+  const { open } = useDialogs()
+  const { value, error } = usePresets()
   return (
     <>
       <div className="provider-intro">
         <h3>选择服务商</h3>
-        <p className="muted">选择云服务后，地址、窗口和思考选项会自动匹配。</p>
+        <p className="muted">选择服务商后可添加多个模型。每个模型有自己的窗口和思考选项。</p>
       </div>
       <div className="local-services row wrap">
         <Server />
@@ -266,7 +273,7 @@ function Directory({ done }: { done: () => void }) {
             type="button"
             key={service.id}
             disabled={!online}
-            onClick={() => open(<CustomForm service={service} done={done} />)}
+            onClick={() => open(<CustomForm service={service} presets={value} done={done} />)}
           >
             {service.name}
           </button>
@@ -294,7 +301,7 @@ function Directory({ done }: { done: () => void }) {
             type="button"
             aria-label="自定义兼容服务"
             disabled={!online}
-            onClick={() => open(<CustomForm done={done} />)}
+            onClick={() => open(<CustomForm presets={value} done={done} />)}
           >
             <Mark />
             <span className="grow">
@@ -318,58 +325,76 @@ function CustomForm({
   done,
   service,
   template,
+  presets,
 }: {
   done: () => void
   service?: (typeof localServices)[number]
   template?: Connection
+  presets?: Provider[]
 }) {
-  const { space, online, refresh } = useSite()
+  const { space, online, refresh } = useSettings()
   const [apiKey, key] = useState(''),
     [base, url] = useState<string>(template?.baseUrl ?? service?.baseUrl ?? ''),
-    [model, setModel] = useState(template?.model ?? ''),
-    [id, name] = useState('')
+    [manual, edit] = useState(() => draftModel(template?.model ?? '', template))
+  const { model } = manual
   const [keyless, skip] = useState(!!service || !!template?.keyless)
   const address = URL.parse(base.trim())
   const local = address && loopback(address)
   const named = localServices.find((s) => s.baseUrl === base.trim())
-  const [provider, label] = useState<string>(template?.provider ?? service?.name ?? 'OpenAI 兼容'),
-    [tokens, reserve] = useState(String(template?.maxTokens ?? 4096)),
-    [context, limit] = useState(String(template?.contextWindow ?? '')),
-    [bytes, cap] = useState(String(template?.maxBatchBytes ?? ''))
-  const [remember, save] = useState(!template?.temporary),
-    [reasoning, protocol] = useState<string>(template?.reasoning ?? '')
+  const [provider, label] = useState<string>(template?.provider ?? service?.name ?? 'OpenAI 兼容')
+  const [remember, save] = useState(!template?.temporary)
   function set(value: string) {
-    if (value.trim() !== model.trim()) protocol('')
-    setModel(value)
+    edit({ ...manual, model: value, reasoning: value.trim() === model.trim() ? manual.reasoning : '' })
   }
-  const family = /(?:^|\/)deepseek-(?:v4(?:\.\d+)?-)?(flash|pro)$/i.exec(model.trim())?.[1].toLowerCase()
-  const connectionId = id.trim() || (named ? named.id + '/' + model.trim() : model.trim())
+  const fallback = usePresets(!presets)
+  const catalog = presets ?? fallback.value
+  const gateway = useGatewayModels()
+  const [version, review] = useState(space.version)
+  const changed = gateway.models && version !== space.version
+  const baseUrl = customBaseUrl(base.trim())
+  const localDiscovery = service && named && keyless
+  const connectionId = manual.id.trim() || (named ? named.id + '/' + model.trim() : model.trim())
   const duplicate = space.connections.some((c) => c.id === connectionId)
   const valid =
-    !duplicate && base.trim() && (keyless ? local : apiKey.trim()) && model.trim() && provider.trim()
+    baseUrl &&
+    (keyless ? local : apiKey.trim()) &&
+    provider.trim() &&
+    (gateway.models ? gateway.chosen.length && !gateway.conflict : !duplicate && model.trim())
   return (
     <Modal
+      medium
       title={service?.name ?? '自定义兼容服务'}
-      submit="确认连接"
-      disabled={!online || !valid}
+      submit={
+        gateway.models
+          ? gateway.chosen.length
+            ? '添加 ' + gateway.chosen.length + ' 个模型'
+            : '添加模型'
+          : '确认连接'
+      }
+      disabled={!online || !valid || gateway.busy || changed}
       onSubmit={async () => {
-        const target = URL.parse(base.trim())
-        if (!target || /[?#\\\s]/.test(base.trim())) throw new Fault('invalid_endpoint', 422)
-        if (target.pathname === '/') target.pathname = '/v1'
-        await request(space, '/connections', {
+        if (!baseUrl) throw new Fault('invalid_endpoint', 422)
+        const common = {
           provider: provider.trim(),
-          id: connectionId,
-          model: model.trim(),
-          baseUrl: target.href,
-          reasoning: reasoning || undefined,
+          baseUrl,
           apiKey: keyless ? undefined : apiKey.trim(),
           keyless: keyless || undefined,
           remember,
           confirmed: true,
-          maxTokens: Number(tokens),
-          contextWindow: context ? Number(context) : undefined,
-          maxBatchBytes: bytes ? Number(bytes) : undefined,
-        })
+        }
+        if (gateway.models) {
+          await request(space, '/connections/batch', {
+            ...common,
+            version,
+            models: gateway.chosen.map((item) => profile(item, catalog)),
+          })
+        } else {
+          await request(space, '/connections', {
+            ...common,
+            ...profile(manual, catalog),
+            id: connectionId,
+          })
+        }
         key('')
         refresh()
         done()
@@ -378,56 +403,34 @@ function CustomForm({
       <p className="muted">
         使用 Chat Completions 接口。填写 HTTPS 或本机回环地址，根地址会自动补上 /v1。
       </p>
-      <label className="field">
-        服务地址
-        <input
-          data-focus
-          type="url"
-          required
-          autoComplete="off"
-          value={base}
-          placeholder="https://example.com/v1"
-          onChange={(e) => {
-            url(e.target.value)
-            protocol('')
-            key('')
-            skip(false)
-          }}
-        />
-      </label>
-      {named && <LocalModels key={named.id} service={named.id} value={model} select={set} />}
-      <div className="row field-row">
-        <label className="field grow">
+      <div className="custom-endpoint">
+        <label className="field">
+          服务地址
+          <input
+            data-focus
+            type="url"
+            required
+            autoComplete="off"
+            value={base}
+            placeholder="https://example.com/v1"
+            onChange={(e) => {
+              gateway.reset()
+              url(e.target.value)
+              edit({ ...manual, reasoning: '' })
+              key('')
+              skip(false)
+            }}
+          />
+        </label>
+        <label className="field">
           服务商
           <input required value={provider} onChange={(e) => label(e.target.value)} />
         </label>
-        <label className="field grow">
-          模型标识
-          <input required value={model} onChange={(e) => set(e.target.value)} placeholder="模型 ID" />
-        </label>
       </div>
-      <label className="field">
-        思考协议
-        <select aria-label="思考协议" value={reasoning} onChange={(e) => protocol(e.target.value)}>
-          <option value="">服务默认 · 不发送思考参数</option>
-          <option value="effort">reasoning_effort · 低 / 中 / 高</option>
-          <option value="deepseek">DeepSeek Flash · 关闭 / 低 / 高 / 最高</option>
-          <option value="deepseek-pro">DeepSeek Pro · 关闭 / 高 / 最高</option>
-          <option value="toggle">thinking.type · 开关</option>
-          <option value="qwen">enable_thinking · 开关</option>
-        </select>
-      </label>
-      {!reasoning && family && (
-        <div className="row wrap">
-          <small className="grow muted">网关支持原厂思考参数时可用。</small>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => protocol(family === 'flash' ? 'deepseek' : 'deepseek-pro')}
-          >
-            使用 DeepSeek {family === 'flash' ? 'Flash' : 'Pro'} 选项
-          </button>
-        </div>
+      {base.trim() && !baseUrl && (
+        <small role="alert" className="negative">
+          请用 HTTPS 或本机回环地址，不要包含账号、查询参数或片段。
+        </small>
       )}
       {local && (
         <label className="tick">
@@ -435,6 +438,7 @@ function CustomForm({
             type="checkbox"
             checked={keyless}
             onChange={(e) => {
+              if (!gateway.public || service) gateway.reset()
               skip(e.target.checked)
               key('')
             }}
@@ -442,65 +446,241 @@ function CustomForm({
           本机服务不需要密钥
         </label>
       )}
-      {!keyless && <KeyField value={apiKey} set={key} />}
-      {duplicate && (
-        <p className="notice">
-          连接名已使用。更换模型标识，或展开下方设置指定新名称。原连接和历史将保留。
-        </p>
+      {!keyless && (
+        <KeyField
+          value={apiKey}
+          set={(value) => {
+            if (!gateway.public) gateway.reset()
+            key(value)
+          }}
+        />
       )}
-      <details className="advanced">
-        <summary>
-          <SlidersHorizontal />
-          连接名称和容量
-        </summary>
-        <label className="field">
-          连接名称
-          <input
-            value={id}
-            onChange={(e) => name(e.target.value)}
-            placeholder={model || '默认使用模型标识'}
-          />
-        </label>
-        <div className="row field-row">
-          <label className="field grow">
-            上下文窗口
-            <input
-              type="number"
-              min="1"
-              value={context}
-              placeholder="未知"
-              onChange={(e) => limit(e.target.value)}
-            />
-          </label>
-          <label className="field grow">
-            输出预留
-            <input
-              required
-              type="number"
-              min="1"
-              value={tokens}
-              onChange={(e) => reserve(e.target.value)}
-            />
-          </label>
+      {localDiscovery ? (
+        <LocalModels key={named.id} service={named.id} value={model} select={set} />
+      ) : (
+        !gateway.models && (
+          <div className="row wrap">
+            <button
+              type="button"
+              className="secondary"
+              disabled={!baseUrl || !online || gateway.busy}
+              onClick={() => baseUrl && gateway.load(baseUrl, apiKey.trim() || undefined)}
+            >
+              {gateway.busy ? '正在读取…' : '获取模型'}
+            </button>
+            <small className="muted">
+              {apiKey.trim() ? '仅向上方地址发送当前密钥，读取模型列表。' : '读取公开列表，不附带密钥。'}
+            </small>
+          </div>
+        )
+      )}
+      {gateway.error && (
+        <small role="alert" className="negative">
+          {gateway.error}
+        </small>
+      )}
+      {gateway.public && !keyless && !apiKey.trim() && (
+        <small className="muted">
+          已读取公开列表。添加模型前请填写 API 密钥{local && '，或确认本机服务无需密钥'}。
+        </small>
+      )}
+      {gateway.public && apiKey.trim() && !gateway.chosen.length && (
+        <div className="row wrap">
+          <small className="muted grow">当前为公开列表。</small>
+          <button
+            type="button"
+            className="secondary"
+            disabled={!online || !baseUrl}
+            onClick={() => baseUrl && gateway.load(baseUrl, apiKey.trim())}
+          >
+            用密钥重新获取
+          </button>
         </div>
-        <label className="field">
-          单批消息正文上限（UTF-8 字节）
-          <input
-            type="number"
-            min="1"
-            value={bytes}
-            placeholder="不另设限制"
-            onChange={(e) => cap(e.target.value)}
-          />
-        </label>
-      </details>
+      )}
+      {gateway.models ? (
+        <GatewayModels catalog={gateway} presets={catalog} />
+      ) : (
+        <>
+          <label className="field">
+            模型标识
+            <input required value={model} onChange={(e) => set(e.target.value)} placeholder="模型 ID" />
+          </label>
+          <ModelOptions value={manual} set={edit} presets={catalog} duplicate={duplicate} />
+        </>
+      )}
+      {changed && (
+        <div className="row wrap notice" role="alert">
+          <small className="grow">连接设置已更新。请核对所选模型和连接名称。</small>
+          <button type="button" className="secondary" onClick={() => review(space.version)}>
+            已核对
+          </button>
+        </div>
+      )}
+      {!keyless && gateway.chosen.length > 1 && (
+        <small className="muted">
+          这 {gateway.chosen.length} 个模型共用密钥，后续更新或清除将同时生效。
+        </small>
+      )}
       <Privacy remember={remember} set={save} keyless={keyless} />
     </Modal>
   )
 }
-export function Models() {
-  const { space, online, refresh } = useSite()
+export function EditModel({
+  target,
+  version,
+  focusCapacity,
+}: {
+  target: Connection
+  version: string
+  focusCapacity?: boolean
+}) {
+  const { space, online, refresh } = useSettings()
+  const [value, set] = useState(() => draftModel(target.model, target))
+  const catalog = usePresets()
+  const data = profile(value, catalog.value)
+  const invalid = data.contextWindow !== undefined && data.contextWindow <= data.maxTokens
+  const stale = space.version !== version
+  return (
+    <Modal
+      title="编辑模型"
+      submit="保存设置"
+      disabled={!online || invalid || stale}
+      onSubmit={async () => {
+        await request(
+          space,
+          '/connections/model',
+          {
+            id: target.id,
+            version,
+            confirmed: true,
+            reasoning: data.reasoning,
+            maxTokens: data.maxTokens,
+            contextWindow: data.contextWindow,
+            maxBatchBytes: data.maxBatchBytes,
+          },
+          undefined,
+          'PUT',
+        )
+        refresh()
+      }}
+    >
+      <strong className="path">
+        {target.provider} / {target.model}
+      </strong>
+      <ModelOptions
+        value={value}
+        set={set}
+        presets={catalog.value}
+        duplicate={false}
+        editing
+        focusCapacity={focusCapacity}
+      />
+      {invalid && <p className="negative">输出预留须小于上下文窗口。</p>}
+      {stale && <p className="notice">设置已在其他窗口更新，请重新打开编辑。</p>}
+      <small className="muted">
+        仅修改这个模型，保留原密钥和会话。更改思考方式后，使用此连接的旧分支会提示核对模型服务。
+      </small>
+    </Modal>
+  )
+}
+
+function RetryDialog() {
+  const { space, online, refresh } = useSettings()
+  const [version] = useState(space.version)
+  const [count, setCount] = useState(String(space.retry.count))
+  const [interval, setInterval] = useState(String(space.retry.interval))
+  const stale = version !== space.version
+  return (
+    <Modal
+      title="模型自动重试"
+      submit="保存设置"
+      disabled={!online || stale}
+      onSubmit={async () => {
+        await request(
+          space,
+          '/retry',
+          { count: Number(count), interval: Number(interval), version },
+          undefined,
+          'PUT',
+        )
+        refresh()
+      }}
+    >
+      <p>遇到网络中断、服务繁忙或限流时，自动重试尚未输出正文或调用工具的模型请求。</p>
+      <div className="row field-row">
+        <label className="field grow">
+          最多重试次数
+          <input
+            type="number"
+            data-focus
+            required
+            min={0}
+            max={maxRetries}
+            step={1}
+            value={count}
+            onChange={(e) => setCount(e.target.value)}
+          />
+          <small>0 至 {maxRetries} 次，0 表示关闭</small>
+        </label>
+        <label className="field grow">
+          重试间隔（秒）
+          <input
+            type="number"
+            required
+            min={1}
+            max={maxInterval}
+            step={1}
+            value={interval}
+            onChange={(e) => setInterval(e.target.value)}
+          />
+          <small>1 至 {maxInterval} 秒</small>
+        </label>
+      </div>
+      <p className="muted">
+        适用于所有项目的后续请求。服务要求等待更久时会延长间隔，超过 {maxInterval}{' '}
+        秒会暂停。重试可能产生额外费用。
+      </p>
+      <div className="row">
+        <button
+          type="button"
+          onClick={() => {
+            setCount(String(defaultRetry.count))
+            setInterval(String(defaultRetry.interval))
+          }}
+        >
+          恢复默认
+        </button>
+      </div>
+      {stale && <p className="notice">设置已更新，请重新打开核对。</p>}
+    </Modal>
+  )
+}
+function RetryButton() {
+  const { space, online } = useSettings()
   const { open } = useDialogs()
+  return (
+    <button
+      type="button"
+      className="retry-option row"
+      aria-label="自动重试"
+      disabled={!online}
+      onClick={() => open(<RetryDialog />)}
+    >
+      <RefreshCw />
+      <span className="grow">自动重试</span>
+      <small>
+        {space.retry.count
+          ? '最多 ' + space.retry.count + ' 次 · 间隔 ' + space.retry.interval + ' 秒'
+          : '已关闭'}
+      </small>
+      <ChevronRight />
+    </button>
+  )
+}
+export function Models() {
+  const { space, online, refresh } = useSettings()
+  const { open } = useDialogs()
+  const project = 'id' in space
   const [adding, add] = useState(false),
     [problem, fail] = useState(''),
     [busy, pending] = useState(false)
@@ -516,13 +696,7 @@ export function Models() {
     fail('')
     pending(true)
     try {
-      await request<Space>(
-        space,
-        '/default',
-        { model, source, version: space.version },
-        undefined,
-        'PUT',
-      )
+      await request(space, '/default', { model, source, version: space.version }, undefined, 'PUT')
       refresh()
     } catch (e) {
       fail(describe(e))
@@ -541,6 +715,7 @@ export function Models() {
             </button>
           </div>
         )}
+        {!adding && <RetryButton />}
         <Directory done={() => add(false)} />
       </>
     )
@@ -549,7 +724,9 @@ export function Models() {
       <header className="model-head">
         <div className="grow">
           <h3>模型连接</h3>
-          <p className="muted">项目默认优先，已有分支保留原选择。</p>
+          <p className="muted">
+            {project ? '项目默认优先，已有分支保留原选择。' : '这些连接供本机工作台的所有项目使用。'}
+          </p>
         </div>
         <button
           className="primary"
@@ -564,6 +741,7 @@ export function Models() {
           添加模型
         </button>
       </header>
+      <RetryButton />
       {problem && (
         <p className="negative" role="alert">
           {problem}
@@ -575,9 +753,13 @@ export function Models() {
       {(space.source === 'project' || space.explicitGlobal) && (
         <div className="row wrap default-row">
           <small className="grow">
-            {space.source === 'project' ? '本项目单独指定了默认模型。' : '本项目使用全局默认模型。'}
+            {!project
+              ? '已设置全局默认模型。'
+              : space.source === 'project'
+                ? '本项目单独指定了默认模型。'
+                : '本项目使用全局默认模型。'}
           </small>
-          {space.source === 'project' && (
+          {project && space.source === 'project' && (
             <button
               type="button"
               disabled={busy || !online || space.readOnly}
@@ -656,9 +838,21 @@ export function Models() {
                     窗口 {m.contextWindow?.toLocaleString() ?? '未知'} · 输出预留{' '}
                     {m.maxTokens.toLocaleString()}
                     {m.maxBatchBytes ? ' · 正文上限 ' + m.maxBatchBytes + ' 字节' : ''} · 思考{' '}
-                    {levelList(m.levels)}
+                    {m.preset || m.protocol
+                      ? (!m.preset && !m.reasoning ? '自动 · ' : '') + levelList(m.levels)
+                      : '服务默认'}
                   </p>
                   <div className="row wrap model-actions">
+                    {m.editable && (
+                      <button
+                        type="button"
+                        className="accent"
+                        disabled={!online || busy}
+                        onClick={() => open(<EditModel target={m} version={space.version} />)}
+                      >
+                        编辑模型
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={!m.available || busy || !online}
@@ -687,14 +881,16 @@ export function Models() {
                         >
                           设为全局默认
                         </button>
-                        <button
-                          type="button"
-                          disabled={busy || !online || !m.available || space.readOnly}
-                          title={space.readOnly ? '无法向只读项目写入设置' : undefined}
-                          onClick={() => choose(m.id, 'project')}
-                        >
-                          设为项目默认
-                        </button>
+                        {project && (
+                          <button
+                            type="button"
+                            disabled={busy || !online || !m.available || space.readOnly}
+                            title={space.readOnly ? '无法向只读项目写入设置' : undefined}
+                            onClick={() => choose(m.id, 'project')}
+                          >
+                            设为项目默认
+                          </button>
+                        )}
                       </>
                     )}
                   </div>

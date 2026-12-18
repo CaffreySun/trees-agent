@@ -1,4 +1,4 @@
-import type { Change, Control, Message, Operation, Receipt } from '../core/index.ts'
+import type { Change, Control, Line, Message, Operation, Receipt } from '../core/index.ts'
 import type { Session } from '../sdk/index.ts'
 
 type Body<T> = T extends unknown ? Omit<T, 'operationId'> : never
@@ -14,6 +14,14 @@ export interface Route {
 export type Command = Route & { body: CommandBody; operationId: string; modelGuard?: string }
 export type Accepted = Route & Receipt & { current?: Omit<Operation, 'digest'> }
 export type Snapshot = Awaited<ReturnType<Session['snapshot']>>
+export type Segment = Pick<Line, 'kind' | 'from' | 'automatic'> & {
+  id: string
+  first: string
+  last: string
+  preview: string
+  count: number
+  running: boolean
+}
 export type Cursor = Route & { version: number }
 export type Frame = Route &
   (

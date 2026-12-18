@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import type { App } from '../sdk/index.ts'
 import { readRegular } from '../sdk/regular-file.ts'
+import type { BrowserLogins } from './browser-logins.ts'
+import { type ChooseDirectory, folderPicker } from './folder-picker.ts'
 import type { ProjectHost } from './projects.ts'
 import { windows } from './windows.ts'
 import { manage, type OpenWorkspace } from './workspaces.ts'
@@ -80,25 +82,51 @@ function webAssets(root?: string) {
     res.end(file.data)
   }
 }
-export async function serve(
-  app: App,
+export async function serve<Primary extends App | undefined>(
+  app: Primary,
   options: {
     port?: number
+    serviceVersion?: string
+    logins?: BrowserLogins
     webRoot?: string
     openWorkspace?: OpenWorkspace
     projects?: ProjectHost
+    chooseDirectory?: ChooseDirectory
   } = {},
 ) {
   const asset = webAssets(options.webRoot)
+  const { logins } = options
   const spaces = await manage(app, options.openWorkspace, options.projects)
+  const choose = options.projects && !options.projects.single ? options.chooseDirectory : undefined
+  const pick = folderPicker(choose)
+  async function desktop() {
+    return {
+      ...(await spaces.desktop()),
+      canChooseDirectory: !!choose,
+      serviceVersion: options.serviceVersion,
+    }
+  }
   const tabs = windows(active)
   let origin = '',
-    closed = false
+    closed = false,
+    upgrading = false,
+    writes = 0
+  // Count terminal changes and authenticated requests from before the first await,
+  // including writes to global settings while no project is open.
+  async function write<T>(action: () => Promise<T>) {
+    requireThat(!upgrading, 'workspace_busy')
+    writes++
+    try {
+      return await action()
+    } finally {
+      writes--
+    }
+  }
   const clients = new Map<string, number>(),
     tickets = new Map<string, number>()
   const streams = new Map<ServerResponse, string>()
   function active(key: string) {
-    return !closed && (clients.get(key) ?? 0) > Date.now()
+    return !closed && ((clients.get(key) ?? 0) > Date.now() || !!logins?.active(key))
   }
   function prune() {
     const now = Date.now()
@@ -190,6 +218,8 @@ export async function serve(
       return asset(res, url.pathname)
     }
     const mutating = ['POST', 'PUT'].includes(method)
+    const site = req.headers['sec-fetch-site']
+    requireThat(!site || site === 'same-origin', 'access_denied')
     requireThat(mutating ? req.headers.origin === origin : method === 'GET', 'access_denied')
     prune()
     if (method === 'POST' && url.pathname === '/v1/pair') {
@@ -201,34 +231,61 @@ export async function serve(
           tickets.delete(ticket),
         'access_denied',
       )
+      if (logins && req.headers['x-trees-browser'] !== undefined) {
+        const login = logins.issue(req.headers)
+        res.setHeader('Set-Cookie', login.cookie)
+        return reply(res, 200, { expires: login.expires })
+      }
       const secret = token(),
         expires = Date.now() + 12 * 60 * 60_000
       clients.set(secret, expires)
       return reply(res, 200, { token: secret, expires })
     }
     const auth = req.headers.authorization
-    const client = auth?.startsWith('Bearer ') ? auth.slice(7) : ''
-    requireThat(active(client), 'access_denied')
-    const body = mutating ? await input(req) : undefined
+    // Never accept a browser login identifier as a stand-alone Bearer token.
+    const client = auth === undefined ? logins?.authenticate(req.headers) : auth.slice(7)
+    requireThat(
+      client &&
+        (auth === undefined || (auth.startsWith('Bearer ') && clients.has(client))) &&
+        active(client),
+      'access_denied',
+    )
+    const run = () => dispatch(req, res, url, method, client)
+    return mutating ? write(run) : run()
+  }
+  async function dispatch(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    method: string,
+    client: string,
+  ) {
+    const body = method === 'GET' ? undefined : await input(req)
     // The window can expire or be disconnected while a request body is arriving.
     requireThat(active(client), 'access_denied')
     if (method === 'POST' && url.pathname === '/v1/logout') {
       requireThat(body?.confirmed === true, 'invalid_request')
-      clients.delete(client)
+      if (!clients.delete(client) && logins) res.setHeader('Set-Cookie', logins.revoke(client))
       for (const [stream, id] of streams) if (id === client) stream.end()
       return reply(res, 200, { ok: true })
     }
     const selected = req.headers['x-trees-workspace']
     requireThat(!Array.isArray(selected), 'invalid_workspace')
     const grant = req.headers['x-trees-grant']
-    if (method === 'GET' && url.pathname === '/v1/desktop')
-      return reply(res, 200, await spaces.desktop())
+    if (method === 'GET' && url.pathname === '/v1/desktop') return reply(res, 200, await desktop())
     if (method === 'POST') {
       switch (url.pathname) {
         case '/v1/windows/focus':
           return reply(res, 200, tabs.focus(client, body))
         case '/v1/windows/ack':
           return reply(res, 200, tabs.ack(client, body))
+        case '/v1/workspaces/choose': {
+          const controller = new AbortController()
+          res.once('close', () => controller.abort())
+          const directory = await pick(body, controller.signal)
+          requireThat(active(client) && !controller.signal.aborted, 'access_denied')
+          return reply(res, 200, { target: directory ? spaces.inspect({ directory }) : null })
+        }
         case '/v1/workspaces/inspect':
           return reply(res, 200, spaces.inspect(body))
         case '/v1/workspaces/access':
@@ -236,14 +293,17 @@ export async function serve(
         case '/v1/workspaces/close':
           return reply(res, 200, await spaces.remove(selected, grant, body))
         case '/v1/workspaces/forget':
-          return reply(res, 200, spaces.forget(body))
+          return reply(res, 200, await spaces.forget(body))
       }
     }
     if (url.pathname === '/v1/workspaces') {
       if (method === 'GET') return reply(res, 200, await spaces.list())
-      if (method === 'POST') return reply(res, 200, await spaces.add(body))
+      if (method === 'POST') return reply(res, 200, await spaces.add(body, selected, grant))
     }
-    if (method === 'POST' && url.pathname === '/v1/tickets') return reply(res, 200, { url: issue() })
+    if (method === 'POST' && url.pathname === '/v1/tickets') {
+      requireThat(clients.has(client), 'access_denied')
+      return reply(res, 200, { url: issue() })
+    }
     if (
       method === 'GET' &&
       (url.pathname === '/v1/events' || /^\/v1\/sessions\/[^/]+\/events$/.test(url.pathname))
@@ -260,24 +320,55 @@ export async function serve(
   const server = createServer((req, res) => {
     handle(req, res).catch((error) => fault(res, error))
   })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(options.port ?? 0, '127.0.0.1', resolve)
-  }).catch(async (error) => {
+  const listen = (port: number) =>
+    new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(port, '127.0.0.1', () => {
+        server.off('error', reject)
+        resolve()
+      })
+    })
+  try {
+    const preferred = options.port ?? logins?.port ?? 0
+    try {
+      await listen(preferred)
+    } catch (error) {
+      if (
+        options.port !== undefined ||
+        !preferred ||
+        (error as NodeJS.ErrnoException).code !== 'EADDRINUSE'
+      )
+        throw error
+      await listen(0)
+    }
+    const address = server.address()
+    requireThat(address && typeof address !== 'string', 'bind_failed')
+    origin = 'http://127.0.0.1:' + address.port
+    logins?.bind(address.port)
+  } catch (error) {
+    if (server.listening) server.close()
     await spaces.close()
     throw error
-  })
-  const address = server.address()
-  requireThat(address && typeof address !== 'string', 'bind_failed')
-  origin = 'http://127.0.0.1:' + address.port
+  }
   return {
     origin,
     openUrl: issue(),
     issue,
     activate: tabs.activate,
-    terminal: spaces.terminal,
-    desktop: spaces.desktop,
+    terminal: (...args: Parameters<typeof spaces.terminal>) => write(() => spaces.terminal(...args)),
+    desktop,
     app,
+    async prepareUpgrade() {
+      requireThat(!closed && !upgrading && !writes, 'workspace_busy')
+      upgrading = true
+      try {
+        await spaces.checkIdle()
+        requireThat(!closed, 'workspace_busy')
+      } catch {
+        upgrading = false
+        throw new TreesError('workspace_busy')
+      }
+    },
     async close() {
       if (closed) return
       closed = true

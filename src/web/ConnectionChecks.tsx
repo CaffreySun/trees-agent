@@ -1,9 +1,9 @@
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 import { describe, request } from './client.ts'
-import { Effort } from './ModelChoice.tsx'
+import { levelText } from './thinking.ts'
 import type { Connection } from './types.ts'
-import { Modal, useSite } from './ui.tsx'
+import { Modal, useSettings } from './ui.tsx'
 
 export function LocalModels({
   service,
@@ -14,7 +14,7 @@ export function LocalModels({
   value: string
   select: (id: string) => void
 }) {
-  const { space, online } = useSite()
+  const { space, online } = useSettings()
   const [models, set] = useState<string[]>()
   const [busy, reading] = useState(false)
   const [error, fail] = useState('')
@@ -70,7 +70,7 @@ export function LocalModels({
 }
 
 export function Probe({ target }: { target: Connection }) {
-  const { space, online } = useSite()
+  const { space, online } = useSettings()
   const [version] = useState(space.version)
   const [thinking, set] = useState(target.recommended)
   const [ok, passed] = useState(false)
@@ -105,15 +105,26 @@ export function Probe({ target }: { target: Connection }) {
         </strong>
         <p dir="ltr">{target.baseUrl}</p>
       </section>
-      <Effort
-        model={target}
-        value={thinking}
-        disabled={busy || stale}
-        change={(v) => {
-          set(v)
-          passed(false)
-        }}
-      />
+      {thinking && target.levels.length > 0 && (
+        <label className="field">
+          思考等级
+          <select
+            value={thinking}
+            disabled={busy || stale || target.levels.length === 1}
+            onChange={(e) => {
+              set(target.levels[e.target.selectedIndex])
+              passed(false)
+            }}
+          >
+            {target.levels.map((level) => (
+              <option value={level} key={level}>
+                {levelText[level]}
+                {target.levels.length === 1 ? ' · 固定' : level === target.recommended ? ' · 推荐' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <p className="muted">
         仅发送一次“只回复 OK。”，不带项目材料、历史或工具。服务商可能计费。所选等级仅用于这次测试。
       </p>

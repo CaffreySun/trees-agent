@@ -1,6 +1,6 @@
 {
   "name": "trees-agent",
-  "version": "0.2.1",
+  "version": "0.4.12",
   "private": true,
   "description": "本机运行的 Agent 工作台，在一棵会话树中并行处理任务、分叉对话和追溯历史。",
   "license": "UNLICENSED",
@@ -13,6 +13,7 @@
     "trees-agent": "dist/bin/trees-agent.js"
   },
   "files": [
+    "scripts/postinstall.mjs",
     "dist/bin/trees-agent.js",
     "dist/public/index.html",
     "dist/public/icon.svg",
@@ -21,6 +22,7 @@
     "dist/THIRD-PARTY-NOTICES.txt"
   ],
   "scripts": {
+    "postinstall": "node scripts/postinstall.mjs",
     "start": "npm run build && node dist/bin/trees-agent.js",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json && node scripts/build.mjs",

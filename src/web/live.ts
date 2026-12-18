@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { type Frame, receive, type Snapshot } from '../protocol/index.ts'
 import { describe, events, expired, Fault, request, sessionPath } from './client.ts'
 import { projectLabels } from './state/projects.ts'
-import type { Appearance, Listing, LocalFolder, Space } from './types.ts'
+import type { Appearance, GlobalSettings, Listing, LocalFolder, Space } from './types.ts'
 
 export function useLoad<T>(
   key: string | undefined,
@@ -57,9 +57,13 @@ export function useLoad<T>(
   return key === state.key ? state : {}
 }
 export interface Directory {
+  serviceVersion?: string
   folders: LocalFolder[]
+  firstRun: boolean
+  global?: GlobalSettings
   appearance: Appearance
   managed: boolean
+  canChooseDirectory: boolean
   single: boolean
   recent: string[]
   recentUnavailable: boolean
@@ -71,10 +75,10 @@ async function directory(signal: AbortSignal): Promise<Directory> {
   >('', '/desktop', undefined, signal)
   const appearance: Appearance = spaces.length
     ? await request<Appearance>(spaces[0], '/appearance', undefined, signal)
-    : {
+    : (desktop.global?.appearance ?? {
         revision: 0,
         value: { theme: 'auto', text: { font: 'system', px: 15 }, code: { font: 'monospace', px: 14 } },
-      }
+      })
   async function list(id: string, archived = false) {
     const rows: Listing['items'] = []
     let cursor = ''
@@ -238,7 +242,7 @@ function useFeed<T>(
 type WindowEvent =
   | { type: 'connected'; window: string }
   | { type: 'catalog' }
-  | { type: 'activate'; workspace: string; request: string }
+  | { type: 'activate'; workspace?: string; request: string }
 export function useDirectory(auth: number, activate: (workspace: string) => void) {
   const select = useRef(activate)
   select.current = activate
@@ -254,11 +258,11 @@ export function useDirectory(auth: number, activate: (workspace: string) => void
         if (document.hasFocus()) focus()
         ready()
       } else if (frame.type === 'activate') {
-        const accept = !document.querySelector('dialog[open]')
+        const accept = !frame.workspace || !document.querySelector('dialog[open]')
         request('', '/windows/ack', { window: handle, request: frame.request, accept }, signal)
           .then(() => {
             if (!signal.aborted && accept) {
-              select.current(frame.workspace)
+              if (frame.workspace) select.current(frame.workspace)
               update()
               window.focus()
             }

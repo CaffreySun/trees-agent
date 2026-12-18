@@ -1,28 +1,42 @@
 import {
   ArrowLeft,
   ArrowUp,
-  AtSign,
-  Box,
-  ChevronDown,
   ChevronRight,
   FileText,
   Folder,
   GitBranch,
-  Slash,
+  Plus,
+  Search,
   Square,
   X,
 } from 'lucide-react'
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import type { Input } from '../core/index.ts'
+import { ContextUsage } from './ContextUsage.tsx'
 import { ControlDialog } from './Controls.tsx'
 import { describe, request, uncertain } from './client.ts'
 import { useLoad } from './live.ts'
-import { Effort } from './ModelChoice.tsx'
+import { ModelChoice } from './ModelChoice.tsx'
 import { Queue } from './Queue.tsx'
 import { edit, replaceToken, type Token, trigger } from './state/input.ts'
 import { candidates, type Option } from './state/menu.ts'
 import type { EditTarget, Folder as Entries } from './types.ts'
-import { action, Icon, lookup, modelTitle, useDialogs, useSite, useTree } from './ui.tsx'
+import { action, Icon, lookup, useDialogs, useSite, useTree } from './ui.tsx'
+
+const filters = [
+  ['+', '全部', '搜索文件、分支、命令或技能'],
+  ['@', '文件与分支', '搜索当前目录或分支'],
+  ['/', '命令与技能', '搜索命令或技能'],
+] as const
+
 export function Composer() {
   const { branch: b, space, snapshot: s, edit: launch, command, writable, control } = useTree()
   const { dispatch, local, notify } = useSite()
@@ -35,40 +49,44 @@ export function Composer() {
     [index, highlight] = useState(0),
     [closed, hide] = useState(true)
   const [shortcut, choose] = useState<Token>()
+  const menuId = useId()
   const query = useRef<HTMLInputElement>(null)
   const composing = useRef(false)
   const selection = useRef<number | undefined>(undefined)
   const token = shortcut ?? (closed ? undefined : trigger(draft, pos))
-  const path = token?.symbol === '@' ? '/browse?parent=' + encodeURIComponent(parent) : undefined
+  const path = token && token.symbol !== '/' ? '/browse?parent=' + encodeURIComponent(parent) : undefined
   const entries = useLoad<Entries>(path, (signal) => request(space.id, path ?? '', undefined, signal))
   const options = candidates(token, space, s, entries.value)
   const model = space.connections.find((m) => m.id === b.model)
   const reviewTarget = model && model.modelTarget !== b.modelTarget
   const hasModel = model?.available && !reviewTarget
-  const [switching, switchingNow] = useState(false)
+  // The command receipt can arrive before the feed shows the new model and guard.
+  const [modelVersion, expectModel] = useState<number | 'pending'>(0)
+  const switching = modelVersion === 'pending' || s.version < modelVersion
   const next =
     b.executionModel &&
     (b.executionModel !== b.model || b.executionThinking !== (b.thinking ?? model?.recommended))
   const selected = Math.min(index, options.length - 1)
   const sending = useRef<string | undefined>(undefined)
   const set = (draft: Input) => dispatch({ type: 'edit', branch: b.id, draft })
-  function close() {
+  const close = useCallback(() => {
     choose(undefined)
     hide(true)
     highlight(0)
     folder('.')
-  }
-  function show(symbol: Token['symbol']) {
+  }, [])
+  function toggleMenu() {
     close()
-    if (shortcut?.symbol === symbol) {
+    if (shortcut) {
       ref.current?.focus()
       return
     }
     let at = ref.current?.selectionStart ?? draft.text.length
     for (const m of draft.mentions ?? []) if (m.span && m.span[0] < at && at < m.span[1]) at = m.span[1]
-    choose({ symbol, start: at, end: at, query: '' })
+    choose({ symbol: '+', start: at, end: at, query: '' })
   }
   const visible = !!token
+  const fromButton = !!shortcut
   useEffect(() => {
     if (!visible) return
     function outside(e: Event) {
@@ -76,27 +94,39 @@ export function Composer() {
       if (
         !(target instanceof Element) ||
         list.current?.contains(target) ||
-        target.closest('.compose-shortcuts')
+        target.closest('.compose-add')
       )
         return
-      if (target === ref.current && !shortcut) return
-      choose(undefined)
-      hide(true)
-      highlight(0)
-      folder('.')
+      if (target === ref.current && !fromButton) return
+      close()
     }
+    function onEscape(e: globalThis.KeyboardEvent) {
+      if (
+        e.key !== 'Escape' ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        composing.current ||
+        e.keyCode === 229
+      )
+        return
+      e.preventDefault()
+      close()
+      ref.current?.focus()
+    }
+    document.addEventListener('keydown', onEscape)
     document.addEventListener('pointerdown', outside)
     document.addEventListener('focusin', outside)
     return () => {
+      document.removeEventListener('keydown', onEscape)
       document.removeEventListener('pointerdown', outside)
       document.removeEventListener('focusin', outside)
     }
-  }, [visible, shortcut])
+  }, [visible, fromButton, close])
   function go(dir: string) {
     folder(dir)
     highlight(0)
     if (shortcut) {
-      choose({ ...shortcut, query: '' })
+      choose({ ...shortcut, symbol: '@', query: '' })
       query.current?.focus()
     } else ref.current?.focus()
   }
@@ -105,7 +135,7 @@ export function Composer() {
     if (item.kind === 'command') {
       if (!writable) return
       if ((item.id === 'fork' || item.id === 'replace') && !b.tip.record) {
-        notify('当前分支没有可选段，请先发送消息。')
+        notify('当前分支还没有可选内容，请先发送消息。')
         return
       }
       if (item.id === 'direct' && s.branches.length < 2) {
@@ -117,12 +147,9 @@ export function Composer() {
     const caret = token.end + next.text.length - draft.text.length
     close()
     set(next)
-    if (item.kind === 'command') {
-      launch(item.id as EditTarget)
-      return
-    }
     selection.current = caret
     move(caret)
+    if (item.kind === 'command') launch(item.id as EditTarget)
   }
   useLayoutEffect(() => {
     const el = ref.current
@@ -168,12 +195,6 @@ export function Composer() {
   function press(e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) {
     if (e.nativeEvent.isComposing || composing.current || e.keyCode === 229) return
     if (token) {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        close()
-        ref.current?.focus()
-        return
-      }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         if (options.length)
@@ -206,79 +227,104 @@ export function Composer() {
         <Queue />
         <div className="compose">
           {token && (
-            <div className="suggestions" ref={list}>
+            <div className="suggestions" ref={list} id={menuId}>
               {shortcut && (
-                <div className="row filter-options">
-                  <input
-                    ref={query}
-                    className="grow"
-                    aria-label="筛选候选项"
-                    placeholder={shortcut.symbol === '@' ? '搜索当前目录或分支' : '搜索命令或技能'}
-                    value={shortcut.query}
-                    onChange={(e) => {
-                      choose({ ...shortcut, query: e.target.value })
-                      highlight(0)
-                    }}
-                    onKeyDown={press}
-                  />
-                  <Icon
-                    label="关闭候选项"
-                    onClick={() => {
-                      close()
-                      ref.current?.focus()
-                    }}
-                  >
-                    <X />
-                  </Icon>
-                </div>
-              )}
-              {token.symbol === '@' && parent !== '.' && (
-                <button
-                  type="button"
-                  onClick={() => go(parent.split('/').slice(0, -1).join('/') || '.')}
-                >
-                  <ArrowLeft />
-                  {parent}
-                </button>
-              )}
-              {options.map((x, i) => (
-                <div key={x.kind + '/' + x.id}>
-                  {x.group !== options[i - 1]?.group && <small>{x.group}</small>}
-                  <div className="option row" data-active={selected === i}>
-                    <button
-                      type="button"
+                <div className="filter-options">
+                  <div className="row filter-search">
+                    <Search />
+                    <input
+                      ref={query}
                       className="grow"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => pick(x)}
+                      aria-label="筛选候选项"
+                      placeholder={filters.find(([symbol]) => symbol === shortcut.symbol)?.[2]}
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={shortcut.query}
+                      onChange={(e) => {
+                        choose({ ...shortcut, query: e.target.value })
+                        highlight(0)
+                      }}
+                      onKeyDown={press}
+                    />
+                    <Icon
+                      label="关闭候选项"
+                      onClick={() => {
+                        close()
+                        ref.current?.focus()
+                      }}
                     >
-                      {x.kind === 'branch' ? (
-                        <GitBranch />
-                      ) : x.kind === 'path' ? (
-                        x.folder ? (
-                          <Folder />
-                        ) : (
-                          <FileText />
-                        )
-                      ) : (
-                        <span>/</span>
-                      )}
-                      <span className="cut">{x.label}</span>
-                      <span className="muted cut">{x.hint}</span>
-                    </button>
-                    {x.folder && (
-                      <Icon label={'进入目录 ' + x.label} onClick={() => go(x.id)}>
-                        <ChevronRight />
-                      </Icon>
-                    )}
+                      <X />
+                    </Icon>
                   </div>
+                  <fieldset className="row filter-categories" aria-label="筛选范围">
+                    {filters.map(([symbol, label]) => (
+                      <button
+                        type="button"
+                        key={symbol}
+                        aria-pressed={shortcut.symbol === symbol}
+                        onClick={() => {
+                          folder('.')
+                          highlight(0)
+                          choose({ ...shortcut, symbol })
+                          query.current?.focus()
+                        }}
+                      >
+                        {symbol !== '+' && <span aria-hidden="true">{symbol}</span>}
+                        {label}
+                      </button>
+                    ))}
+                  </fieldset>
                 </div>
-              ))}
-              {!options.length && (
-                <small>
-                  {entries.error ??
-                    (path && !entries.value ? '正在读取目录…' : '无匹配项，按 Esc 继续输入')}
-                </small>
               )}
+              <div className="suggestion-list" key={token.symbol + parent + token.query}>
+                {token.symbol === '@' && parent !== '.' && (
+                  <button
+                    type="button"
+                    onClick={() => go(parent.split('/').slice(0, -1).join('/') || '.')}
+                  >
+                    <ArrowLeft />
+                    {parent}
+                  </button>
+                )}
+                {options.map((x, i) => (
+                  <div key={x.kind + '/' + x.id}>
+                    {x.group !== options[i - 1]?.group && <small>{x.group}</small>}
+                    <div className="option row" data-active={selected === i}>
+                      <button
+                        type="button"
+                        className="grow"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => pick(x)}
+                      >
+                        {x.kind === 'branch' ? (
+                          <GitBranch />
+                        ) : x.kind === 'path' ? (
+                          x.folder ? (
+                            <Folder />
+                          ) : (
+                            <FileText />
+                          )
+                        ) : (
+                          <span>/</span>
+                        )}
+                        <span className="cut">{x.label}</span>
+                        <span className="muted cut">{x.hint}</span>
+                      </button>
+                      {x.folder && (
+                        <Icon label={'进入目录 ' + x.label} onClick={() => go(x.id)}>
+                          <ChevronRight />
+                        </Icon>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {!options.length && (
+                  <small>
+                    {entries.error ??
+                      (path && !entries.value ? '正在读取目录…' : '无匹配项，按 Esc 继续输入')}
+                  </small>
+                )}
+              </div>
             </div>
           )}
           {(!!draft.skills?.length || !!draft.mentions?.length) && (
@@ -323,58 +369,51 @@ export function Composer() {
             onSelect={(e) => move(e.currentTarget.selectionStart)}
             onKeyDown={press}
           />
-          <div className="compose-shortcuts">
-            <Icon label="引用文件或分支" active={shortcut?.symbol === '@'} onClick={() => show('@')}>
-              <AtSign />
-            </Icon>
-            <Icon label="命令与技能" active={shortcut?.symbol === '/'} onClick={() => show('/')}>
-              <Slash />
-            </Icon>
-          </div>
+          <button
+            type="button"
+            className="icon compose-add"
+            aria-label="添加引用、命令或技能"
+            title="添加引用、命令或技能"
+            aria-expanded={!!shortcut}
+            aria-controls={shortcut ? menuId : undefined}
+            onClick={toggleMenu}
+          >
+            <Plus />
+          </button>
           <div className="row compose-actions">
-            <button
-              className="model-btn"
-              type="button"
-              aria-label="切换模型"
-              disabled={!writable || switching}
-              title={modelTitle(space, b.model) + (model ? ' · ' + model.baseUrl : '')}
-              onClick={() => open(<ControlDialog target={b} kind="model" />)}
-            >
-              <Box />
-              <span className="cut">
-                {next ? '下轮 · ' : ''}
-                {reviewTarget ? (
-                  '核对模型服务'
-                ) : hasModel ? (
-                  <>
-                    <span className="provider-name">{model.provider} / </span>
-                    {model.model}
-                  </>
-                ) : (
-                  modelTitle(space, b.model)
-                )}
-              </span>
-              <ChevronDown />
-            </button>
-            <Effort
-              compact
-              model={reviewTarget ? undefined : model}
-              value={b.thinking}
-              disabled={!writable || switching || !hasModel}
-              change={async (thinking) => {
-                switchingNow(true)
-                try {
-                  await control({ kind: 'model', model: b.model, thinking }, b)
-                  ref.current?.focus()
-                } catch (e) {
-                  notify(describe(e))
-                } finally {
-                  switchingNow(false)
-                }
-              }}
-            />
-
+            {reviewTarget || !space.connections.some((c) => c.available) ? (
+              <button
+                type="button"
+                className="model-btn"
+                aria-label="切换模型"
+                disabled={!writable || switching}
+                onClick={() => open(<ControlDialog target={b} kind="model" />)}
+              >
+                {reviewTarget ? '核对模型服务' : '配置模型'}
+              </button>
+            ) : (
+              <ModelChoice
+                key={b.id + '/' + b.model}
+                space={space}
+                value={b.model}
+                thinking={b.thinking}
+                next={!!next}
+                disabled={!writable || switching}
+                change={async (model, thinking) => {
+                  expectModel('pending')
+                  try {
+                    const receipt = await control({ kind: 'model', model, thinking }, b)
+                    expectModel(receipt.version)
+                    ref.current?.focus()
+                  } catch (e) {
+                    expectModel(0)
+                    notify(describe(e))
+                  }
+                }}
+              />
+            )}
             <span className="grow" />
+            {model && !reviewTarget && <ContextUsage model={model} />}
             {stop && (
               <Icon
                 label="停止分支"

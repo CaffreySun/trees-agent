@@ -1,10 +1,10 @@
 import { BookOpen, Palette, Settings2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { describe, disconnect, request } from './client.ts'
+import { browserLogin, describe, disconnect, request } from './client.ts'
 import { Models } from './Models.tsx'
 import { ProjectAccess } from './Projects.tsx'
 import type { Appearance } from './types.ts'
-import { Modal, useDialogs, useSite } from './ui.tsx'
+import { Modal, useDialogs, useSettings } from './ui.tsx'
 
 type Style = Appearance['value']
 const fonts = [
@@ -35,7 +35,7 @@ function available(font: string) {
   )
 }
 function AppearanceTab() {
-  const { directory, space, refresh, preview, online } = useSite()
+  const { directory, space, refresh, preview, applied, online } = useSettings()
   const base = directory.appearance
   const [local, set] = useState<Style>(),
     [error, fail] = useState(''),
@@ -76,9 +76,10 @@ function AppearanceTab() {
           'PUT',
         )
         version.current = saved.revision
+        applied(saved)
         if (!next.current) {
-          set(saved.value)
-          preview(saved.value)
+          set(undefined)
+          preview()
         }
       }
     } catch (e) {
@@ -195,6 +196,13 @@ function AppearanceTab() {
 }
 const sections = { appearance: '外观', models: '模型', project: '项目与技能' }
 function Disconnect() {
+  if (browserLogin())
+    return (
+      <Modal title="退出此浏览器" danger submit="确认退出" onSubmit={disconnect}>
+        <p>此浏览器中连接这个工作台的所有标签页都会退出，未发送的草稿将丢失。</p>
+        <p className="muted">其他浏览器和后台任务不受影响。下次运行 treesa --new-window 可重新登录。</p>
+      </Modal>
+    )
   return (
     <Modal title="断开本窗口" danger submit="确认断开" onSubmit={disconnect}>
       <p>本窗口的访问权限和未发送草稿将被清除。重新进入时，需要从终端获取新的打开链接。</p>
@@ -203,13 +211,15 @@ function Disconnect() {
   )
 }
 export function Settings({ initial = 'appearance' }: { initial?: keyof typeof sections }) {
-  const { space, online } = useSite()
+  const { space, online } = useSettings()
   const { open } = useDialogs()
+  const project = 'id' in space
+  const tabs = (['appearance', 'models', 'project'] as const).filter((k) => project || k !== 'project')
   const [tab, select] = useState(initial)
   return (
     <Modal title="设置" medium={tab === 'models'}>
       <div className="switches">
-        {(['appearance', 'models', 'project'] as const).map((k) => (
+        {tabs.map((k) => (
           <button key={k} type="button" aria-pressed={tab === k} onClick={() => select(k)}>
             {k === 'appearance' ? <Palette /> : k === 'models' ? <Settings2 /> : <BookOpen />}
             {sections[k]}
@@ -221,60 +231,66 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
       ) : tab === 'models' ? (
         <Models />
       ) : (
-        <>
-          <h3>工作目录</h3>
-          <p className="path">{space.root}</p>
-          {space.grant ? (
-            <ProjectAccess />
-          ) : (
-            <section className="setting">
-              <strong>本次启动的权限</strong>
-              <p>
-                {space.readOnly
-                  ? '项目只读。会话与全局设置仍会保存到本机。'
-                  : 'Agent 可以读取和改写项目文件。'}
-                {space.canOpen ? '配对的窗口还可以打开其他本机项目。' : '仅限当前工作区。'}
-              </p>
-              {space.allowShell ? (
-                <p className="negative">
-                  本机命令已开启，没有沙箱。命令拥有当前系统用户的权限，能访问目录外的文件和网络。
+        project && (
+          <>
+            <h3>工作目录</h3>
+            <p className="path">{space.root}</p>
+            {space.grant ? (
+              <ProjectAccess />
+            ) : (
+              <section className="setting">
+                <strong>本次启动的权限</strong>
+                <p>
+                  {space.readOnly
+                    ? '项目只读。会话与全局设置仍会保存到本机。'
+                    : 'Agent 可以读取和改写项目文件。'}
+                  {space.canOpen ? '配对的窗口还可以打开其他本机项目。' : '仅限当前工作区。'}
                 </p>
-              ) : (
-                <p>系统命令已关闭。要调整文件或命令权限，请重新启动服务。</p>
-              )}
-              <p>
-                发送任务时，项目指令、所选技能和工具读取的内容可能会发给当前分支的模型。请只打开可信的项目和服务。
+                {space.allowShell ? (
+                  <p className="negative">
+                    本机命令已开启，没有沙箱。命令拥有当前系统用户的权限，能访问目录外的文件和网络。
+                  </p>
+                ) : (
+                  <p>系统命令已关闭。要调整文件或命令权限，请重新启动服务。</p>
+                )}
+                <p>
+                  发送任务时，项目指令、所选技能和工具读取的内容可能会发给当前分支的模型。请只打开可信的项目和服务。
+                </p>
+                <p className="muted">关闭窗口不会停止服务。可在启动终端按 Ctrl+C 退出。</p>
+              </section>
+            )}
+            <h3>项目指令</h3>
+            {space.instructions.length === 0 && <p className="muted">没有发现 AGENTS.md</p>}
+            {space.instructions.map((x) => (
+              <p key={x.path}>
+                {x.source === 'project' ? '项目' : '全局'} · {x.path}
               </p>
-              <p className="muted">关闭窗口不会停止服务。可在启动终端按 Ctrl+C 退出。</p>
-            </section>
-          )}
-          <div className="row wrap">
-            <small className="muted grow">窗口凭据自配对起 12 小时有效</small>
-            <button
-              type="button"
-              className="secondary"
-              disabled={!online}
-              onClick={() => open(<Disconnect />)}
-            >
-              断开本窗口
-            </button>
-          </div>
-          <h3>项目指令</h3>
-          {space.instructions.length === 0 && <p className="muted">没有发现 AGENTS.md</p>}
-          {space.instructions.map((x) => (
-            <p key={x.path}>
-              {x.source === 'project' ? '项目' : '全局'} · {x.path}
-            </p>
-          ))}
-          <h3>技能</h3>
-          {space.skills.length === 0 && <p className="muted">没有发现可用技能</p>}
-          {space.skills.map((x) => (
-            <section className="setting" key={x.id}>
-              <strong>{x.name}</strong> · {x.source === 'global' ? '全局' : '项目'}
-              <p>{x.description}</p>
-            </section>
-          ))}
-        </>
+            ))}
+            <h3>技能</h3>
+            {space.skills.length === 0 && <p className="muted">没有发现可用技能</p>}
+            {space.skills.map((x) => (
+              <section className="setting" key={x.id}>
+                <strong>{x.name}</strong> · {x.source === 'global' ? '全局' : '项目'}
+                <p>{x.description}</p>
+              </section>
+            ))}
+          </>
+        )
+      )}
+      {(tab === 'project' || (!project && tab === 'appearance')) && (
+        <div className="row wrap">
+          <small className="muted grow">
+            {browserLogin() ? '此浏览器记住登录 30 天，重启后自动连接' : '窗口凭据自配对起 12 小时有效'}
+          </small>
+          <button
+            type="button"
+            className="secondary"
+            disabled={!online}
+            onClick={() => open(<Disconnect />)}
+          >
+            {browserLogin() ? '退出此浏览器' : '断开本窗口'}
+          </button>
+        </div>
       )}
     </Modal>
   )

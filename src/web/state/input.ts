@@ -61,7 +61,7 @@ export function input(prev: Local, event: Event): Local {
 }
 
 export interface Token {
-  symbol: '@' | '/'
+  symbol: '@' | '/' | '+'
   query: string
   start: number
   end: number

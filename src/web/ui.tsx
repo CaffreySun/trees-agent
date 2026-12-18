@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -14,7 +15,16 @@ import type { Accepted, CommandBody, Snapshot } from '../protocol/index.ts'
 import { describe, Fault } from './client.ts'
 import type { Directory } from './live.ts'
 import type { initial, input } from './state/input.ts'
-import type { Appearance, Branch, EditTarget, PickRange, Space } from './types.ts'
+import type {
+  Appearance,
+  Branch,
+  Connection,
+  EditTarget,
+  GlobalSettings,
+  PickRange,
+  Segment,
+  Space,
+} from './types.ts'
 
 export interface Site {
   directory: Directory
@@ -29,11 +39,23 @@ export interface Site {
   refresh: () => void
   notify: (message: string) => void
   preview: (value?: Appearance['value']) => void
+  applied: (appearance: Appearance) => void
   local: typeof initial
   dispatch: Dispatch<Parameters<typeof input>[1]>
   recent: Record<string, string[]>
 }
 export const SiteContext = createContext<Site | null>(null)
+type GlobalSite = Pick<Site, 'directory' | 'online' | 'refresh' | 'preview' | 'applied'> & {
+  space: GlobalSettings
+}
+export const GlobalSettingsContext = createContext<GlobalSite | null>(null)
+export function useSettings() {
+  const project = useContext(SiteContext)
+  const global = useContext(GlobalSettingsContext)
+  const settings = project ?? global
+  if (!settings) throw Error('no settings')
+  return settings
+}
 export function useSite() {
   const s = useContext(SiteContext)
   if (!s) throw Error('no workspace')
@@ -55,7 +77,14 @@ export interface TreeContextValue {
   refresh: () => void
 }
 export type Inspect =
-  | { kind: 'source'; branch: string; source: string; record?: string | null; title?: string }
+  | {
+      kind: 'source'
+      branch: string
+      source: string
+      record?: string | null
+      title?: string
+      segment?: string
+    }
   | { kind: 'locations' | 'original'; record: string }
   | { kind: 'turn'; record: string }
   | { kind: 'delivery'; messageId: string }
@@ -85,13 +114,55 @@ export function lookup(s: Snapshot, key?: string) {
   )
 }
 export const short = (s?: string | null) => s?.slice(0, 8) ?? '会话起点'
+export function recordCount(rows: Segment[]) {
+  return rows.reduce((count, row) => count + row.count, 0) + ' 条记录'
+}
+export function contextLabels(s: Snapshot, rows: Segment[]) {
+  const totals = new Map<string, number>()
+  const labels = rows.map((row) => {
+    const tag =
+      row.kind === 'summary'
+        ? row.automatic
+          ? '自动压缩摘要'
+          : '压缩摘要'
+        : row.kind === 'response'
+          ? 'Agent 回复'
+          : row.from
+            ? '来自「' + lookup(s, row.from) + '」'
+            : ''
+    const text = row.preview.replace(/\s+/gu, ' ')
+    const title = tag ? tag + ' · ' + text : text
+    const chars = Array.from(title)
+    const choice = chars.length > 36 ? chars.slice(0, 35).join('') + '…' : title
+    totals.set(choice, (totals.get(choice) ?? 0) + 1)
+    return { tag, text, choice }
+  })
+  // Repeated prompts and truncated options still need distinct names in a range picker.
+  const seen = new Map<string, number>()
+  return labels.map(({ tag, text, choice }) => {
+    const count = totals.get(choice) ?? 1
+    const index = (seen.get(choice) ?? 0) + 1
+    seen.set(choice, index)
+    const occurrence = count > 1 ? index + '/' + count : ''
+    return { tag, text, choice: occurrence ? occurrence + ' · ' + choice : choice }
+  })
+}
 export const lastName = (path: string) => path.split(/[\\/]/).at(-1) || path
+export function modelName(space: Space, m: Connection, showAlias = false) {
+  const shared = space.connections.some(
+    (x) => x.id !== m.id && x.provider === m.provider && x.model === m.model,
+  )
+  if (shared) {
+    if (m.preset) return '预设 · ' + m.model
+    return '自定义 · ' + m.id + (m.id === m.model ? '' : ' / ' + m.model)
+  }
+  return m.model + (showAlias && !m.preset && m.id !== m.model ? ' · ' + m.id : '')
+}
 export function modelTitle(space: Space, id?: string) {
   if (!id || id === 'unconfigured') return '选择模型'
   const m = space.connections.find((x) => x.id === id)
   if (!m) return id + ' · 未配置'
-  const label = m.preset || m.id === m.model ? '' : ' · ' + m.id
-  return m.provider + ' / ' + m.model + label + (m.available ? '' : ' · 缺少密钥')
+  return m.provider + ' / ' + modelName(space, m, true) + (m.available ? '' : ' · 缺少密钥')
 }
 export function receiptText(m: Pick<Delivery, 'state' | 'receivedAs'>) {
   return m.state === 'queued'
@@ -240,7 +311,8 @@ export function Modal({
   const label = useId()
   const [busy, set] = useState(false),
     [error, fail] = useState('')
-  useEffect(() => {
+  // Close before React detaches the dialog so the browser can restore focus.
+  useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     el.showModal()
@@ -323,10 +395,12 @@ export function Menu({
   label,
   children,
   icon,
+  hint,
 }: {
   label: string
   children: ReactNode
   icon?: ReactNode
+  hint?: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [visible, set] = useState(false)
@@ -365,7 +439,7 @@ export function Menu({
         aria-expanded={visible}
         onClick={() => set((v) => !v)}
         aria-label={label}
-        title={label}
+        title={hint ? undefined : label}
       >
         {icon ?? (
           <>
@@ -375,7 +449,7 @@ export function Menu({
           </>
         )}
       </button>
-      {visible && <div className="menu-body">{children}</div>}
+      {visible ? <div className="menu-body">{children}</div> : hint}
     </div>
   )
 }

@@ -4,14 +4,17 @@ import type { Thinking } from '../core/index.ts'
 import { type Material, type Projection, TreesError, type Turn, treeTools } from '../core/index.ts'
 import type { Connection } from '../policy/connections.ts'
 import { loopback } from '../policy/local-models.ts'
+import type { RetrySettings } from '../policy/retry.ts'
 import { continuation } from './continuation.ts'
 import { limiter } from './limits.ts'
 import { requestURL, resolveModel, stream } from './providers.ts'
 import { type ResponseLimits, responseGuard } from './response.ts'
+import { attempts } from './retry.ts'
 import { materialMessages, transcript } from './transcript.ts'
 
 export type { Connection } from '../policy/connections.ts'
 export interface PiOptions {
+  retry?: () => RetrySettings
   parallelism?: number
   responseLimits?: ResponseLimits
   connection(model: string): Connection
@@ -26,7 +29,9 @@ function connect(options: PiOptions, id: string, thinking?: Thinking, estimate =
     throw new TreesError('invalid_keyless')
   if (!estimate && !c.apiKey && !c.keyless) throw new TreesError('no_credentials')
   const { model, reasoning, recommended } = resolveModel(c, thinking)
-  const transport = responseGuard(options.fetch ?? fetch, options.responseLimits)
+  const retries = attempts(estimate ? undefined : options.retry?.())
+  let transport = responseGuard(options.fetch ?? fetch, options.responseLimits)
+  let changed = false
   let sent = false
   const request: typeof fetch = async (url, init) => {
     if (sent || init?.method !== 'POST' || String(url) !== requestURL(model))
@@ -38,9 +43,15 @@ function connect(options: PiOptions, id: string, thinking?: Thinking, estimate =
       live.keyless !== c.keyless ||
       live.baseUrl !== c.baseUrl ||
       live.model !== c.model ||
-      live.preset !== c.preset
-    )
+      live.preset !== c.preset ||
+      live.reasoning !== c.reasoning ||
+      live.maxTokens !== c.maxTokens ||
+      live.contextWindow !== c.contextWindow ||
+      live.maxBatchBytes !== c.maxBatchBytes
+    ) {
+      changed = true
       throw new TreesError('settings_changed')
+    }
     // Vendor clients can read ambient organization/project and machine metadata.
     // Forward only the negotiated protocol and this connection's credential.
     const source = new Headers(init.headers)
@@ -52,19 +63,40 @@ function connect(options: PiOptions, id: string, thinking?: Thinking, estimate =
     if (model.api === 'anthropic-messages') headers.set('x-api-key', c.apiKey)
     else if (model.api === 'google-generative-ai') headers.set('x-goog-api-key', c.apiKey)
     else if (!c.keyless) headers.set('authorization', 'Bearer ' + c.apiKey)
-    return transport.request(url, {
-      method: 'POST',
-      body: init.body,
-      signal: init.signal,
-      headers,
-      redirect: 'error',
-      credentials: 'omit',
-    })
+    const response = await transport
+      .request(url, {
+        method: 'POST',
+        body: init.body,
+        signal: init.signal,
+        headers,
+        redirect: 'error',
+        credentials: 'omit',
+      })
+      .catch((error) => {
+        retries.offline(error)
+        throw error
+      })
+    retries.response(response)
+    return response
   }
   return {
     model,
     level: thinking ?? recommended,
-    problem: transport.problem,
+    problem: () => (changed ? 'settings_changed' : transport.problem()),
+    published: retries.published,
+    run<T>(signal: AbortSignal, send: () => Promise<T>, progress?: Turn['retry']) {
+      return retries.run(
+        signal,
+        () => {
+          if (sent) {
+            transport = responseGuard(options.fetch ?? fetch, options.responseLimits)
+            sent = false
+          }
+          return send()
+        },
+        progress,
+      )
+    },
     settings: {
       // SDK clients require a non-empty value. The transport drops it for local keyless profiles.
       apiKey: c.keyless ? 'trees-local-no-auth' : c.apiKey,
@@ -80,12 +112,47 @@ function connect(options: PiOptions, id: string, thinking?: Thinking, estimate =
 function errorCode(reason: string, detail = '') {
   if (reason === 'length') return 'output_limit'
   if (reason === 'aborted') return 'aborted'
+  if (
+    /insufficient[ _-](quota|balance|funds|credits)|exceeded your current quota|billing[ _-]hard[ _-]limit|余额不足|额度已用尽/i.test(
+      detail,
+    )
+  )
+    return 'provider_quota'
   if (/context.length|context.window|maximum context|too many tokens|prompt is too long/i.test(detail))
     return 'provider_context_limit'
-  if (/401|403|unauthorized/i.test(detail)) return 'unauthorized'
-  if (/404|model.not.found/i.test(detail)) return 'model_unavailable'
-  if (/429|rate.limit/i.test(detail)) return 'rate_limited'
-  if (/without finish|terminat|stream ended/i.test(detail)) return 'incomplete_stream'
+  // Some gateways send an SSE error instead of a length finish_reason when
+  // the reasoning budget is exhausted before the first text delta.
+  if (
+    /length.{0,120}reasoning|reasoning.{0,120}length|finish.reason\W+length|推理.{0,16}长度/i.test(
+      detail,
+    )
+  )
+    return 'output_limit'
+  if (/\b(401|403)\b|unauthorized/i.test(detail)) return 'unauthorized'
+  if (/\b404\b|model.not.found/i.test(detail)) return 'model_unavailable'
+  // A gateway can send an error event after successful HTTP headers. Only
+  // recognize explicit transient failures, never an arbitrary failed stream.
+  if (/invalid[ _-](request|parameter)|bad request|access denied|参数错误/i.test(detail))
+    return 'provider_failed'
+  if (/\b429\b|rate.limit|too many requests|请求过于频繁/i.test(detail)) return 'rate_limited'
+  if (
+    /(?:upstream|request|connection|read|gateway)[ _-](?:timeout|timed out)|ETIMEDOUT|(?:请求|上游|网关|连接)超时/i.test(
+      detail,
+    )
+  )
+    return 'provider_timeout'
+  if (
+    /without finish|terminat|stream ended|network_error|ECONNRESET|socket hang up|premature close|unexpected EOF|connection (?:closed|lost|reset)|连接中断/i.test(
+      detail,
+    )
+  )
+    return 'incomplete_stream'
+  if (
+    /overloaded_error|service unavailable|temporarily unavailable|bad gateway|internal server error|server overloaded|(?:服务|系统|服务器)(?:繁忙|过载|暂时不可用)/i.test(
+      detail,
+    )
+  )
+    return 'provider_busy'
   return 'provider_failed'
 }
 export function createPi(options: PiOptions) {
@@ -153,23 +220,25 @@ export function createPi(options: PiOptions) {
       }
     },
     async generate(material: Material, signal: AbortSignal) {
-      const { model, settings, problem } = connect(options, material.model, material.thinking)
+      const { model, settings, problem, run } = connect(options, material.model, material.thinking)
       const context = normalizeContext({ messages: materialMessages(material) })
-      const answer = await (
-        await limited(signal, () => stream(model, context, { ...settings, signal }))
-      ).result()
-      const issue = problem()
-      if (issue) throw new TreesError(issue)
-      if (answer.stopReason !== 'stop')
-        throw new TreesError(errorCode(answer.stopReason, answer.errorMessage))
-      if (answer.content.some((c) => c.type === 'toolCall')) throw new TreesError('unexpected_tool')
-      return answer.content
-        .filter((c) => c.type === 'text')
-        .map((c) => c.text)
-        .join('')
+      return run(signal, async () => {
+        const answer = await (
+          await limited(signal, () => stream(model, context, { ...settings, signal }))
+        ).result()
+        const issue = problem()
+        if (issue) throw new TreesError(issue)
+        if (answer.stopReason !== 'stop')
+          throw new TreesError(errorCode(answer.stopReason, answer.errorMessage))
+        if (answer.content.some((c) => c.type === 'toolCall')) throw new TreesError('unexpected_tool')
+        return answer.content
+          .filter((c) => c.type === 'text')
+          .map((c) => c.text)
+          .join('')
+      })
     },
     async execute(io: Turn) {
-      const { model, settings, problem } = connect(options, io.model, io.thinking)
+      const { model, settings, problem, run, published } = connect(options, io.model, io.thinking)
       const round = replay.scopeFor(io, model, settings.apiKey)
       const messages = transcript(io, model, options.instructions?.(io) ?? '', round.previous)
       let textBeforeTools: string | undefined
@@ -199,72 +268,86 @@ export function createPi(options: PiOptions) {
           },
         }),
       )
-      await runAgentLoopContinue(
-        { messages, tools },
-        {
-          model,
-          convertToLlm: (xs) => xs as Message[],
-          toolExecution: 'parallel',
-          finishTurn: () => ({ action: 'end' }),
-        },
-        async (event) => {
-          if (io.signal.aborted) return
-          if (event.type === 'message_update' && event.assistantMessageEvent.type === 'toolcall_start') {
-            textBeforeTools ??= written
-            await io.respond('', [], '准备工具参数')
-          }
-          if (event.type === 'tool_execution_update' && started.has(event.toolCallId)) {
-            const text = event.partialResult?.content?.[0]?.text
-            if (typeof text === 'string') await io.progress(event.toolCallId, text)
-          }
-          if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
-            const delta = event.assistantMessageEvent.delta
-            if (delta) {
-              written += delta
-              await io.respond(delta)
-            }
-          }
-          if (event.type === 'message_end' && event.message.role === 'assistant') {
-            const { stopReason, content, errorMessage } = event.message
-            failure = problem()
-            if (!failure && !['stop', 'toolUse'].includes(stopReason))
-              failure = errorCode(stopReason, errorMessage)
-            const calls = content
-              .filter((x) => x.type === 'toolCall')
-              .map((c) => ({ id: c.id, name: c.name, args: c.arguments }))
-            const body = content
-              .filter((x) => x.type === 'text')
-              .map((x) => x.text)
-              .join('')
-            if (!body.startsWith(written)) throw new TreesError('inconsistent_stream')
-            if (calls.length || body.length > written.length)
-              await io.respond(body.slice(written.length), calls)
-            if (!failure && calls.length && model.reasoning) round.keep(io.executionId, content)
-            else replay.clear(io.branch)
-          }
-          if (event.type === 'tool_execution_end' && !failure) {
-            const id = event.toolCallId
-            if (completed.has(id)) return
-            if (!started.has(id)) await io.startCall(id)
-            const result = event.result as {
-              details?: { truncated?: boolean; truncation?: unknown }
-              content: { type: string; text?: string }[]
-            }
-            const text = result.content
-              .map((b) => (b.type === 'text' ? b.text : '[未保存的非文本内容]'))
-              .join('\n')
-            await io.finishCall(id, {
-              text,
-              truncated: result.details?.truncated || !!result.details?.truncation || undefined,
-              state: event.isError ? 'error' : 'done',
-            })
-          }
-        },
+      await run(
         io.signal,
-        (_, context) =>
-          limited(io.signal, () => stream(model, context, { ...settings, signal: io.signal })),
+        async () => {
+          failure = undefined
+          await runAgentLoopContinue(
+            { messages: [...messages], tools },
+            {
+              model,
+              convertToLlm: (xs) => xs as Message[],
+              toolExecution: 'parallel',
+              finishTurn: () => ({ action: 'end' }),
+            },
+            async (event) => {
+              if (io.signal.aborted) return
+              if (
+                event.type === 'message_update' &&
+                event.assistantMessageEvent.type === 'toolcall_start'
+              ) {
+                published()
+                textBeforeTools ??= written
+                await io.respond('', [], '准备工具参数')
+              }
+              if (event.type === 'tool_execution_update' && started.has(event.toolCallId)) {
+                const text = event.partialResult?.content?.[0]?.text
+                if (typeof text === 'string') await io.progress(event.toolCallId, text)
+              }
+              if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
+                const delta = event.assistantMessageEvent.delta
+                if (delta) {
+                  published()
+                  written += delta
+                  await io.respond(delta)
+                }
+              }
+              if (event.type === 'message_end' && event.message.role === 'assistant') {
+                const { stopReason, content, errorMessage } = event.message
+                failure = problem()
+                if (!failure && !['stop', 'toolUse'].includes(stopReason))
+                  failure = errorCode(stopReason, errorMessage)
+                const calls = content
+                  .filter((x) => x.type === 'toolCall')
+                  .map((c) => ({ id: c.id, name: c.name, args: c.arguments }))
+                const body = content
+                  .filter((x) => x.type === 'text')
+                  .map((x) => x.text)
+                  .join('')
+                if (!body.startsWith(written)) throw new TreesError('inconsistent_stream')
+                if (calls.length || body.length > written.length) {
+                  published()
+                  await io.respond(body.slice(written.length), calls)
+                }
+                if (!failure && calls.length && model.reasoning) round.keep(io.executionId, content)
+                else if (!failure) replay.clear(io.branch)
+              }
+              if (event.type === 'tool_execution_end' && !failure) {
+                const id = event.toolCallId
+                if (completed.has(id)) return
+                if (!started.has(id)) await io.startCall(id)
+                const result = event.result as {
+                  details?: { truncated?: boolean; truncation?: unknown }
+                  content: { type: string; text?: string }[]
+                }
+                const text = result.content
+                  .map((b) => (b.type === 'text' ? b.text : '[未保存的非文本内容]'))
+                  .join('\n')
+                await io.finishCall(id, {
+                  text,
+                  truncated: result.details?.truncated || !!result.details?.truncation || undefined,
+                  state: event.isError ? 'error' : 'done',
+                })
+              }
+            },
+            io.signal,
+            (_, context) =>
+              limited(io.signal, () => stream(model, context, { ...settings, signal: io.signal })),
+          )
+          if (failure) throw new TreesError(failure)
+        },
+        io.retry,
       )
-      if (failure) throw new TreesError(failure)
     },
   }
 }

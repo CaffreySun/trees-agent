@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -35,13 +36,207 @@ async function setup(t: TestContext, provider?: ReturnType<typeof capture>) {
     ...(provider ? { connections: [{ id: 'A', ...fixture }], fetch: provider.fetch } : {}),
   })
   const host = await managedProjects(open, projectPath(a), 'write', { recent })
+  assert.ok(host.initial)
   const spaces = await manage(host.initial.app, undefined, host)
+  let active = spaces
   t.after(async () => {
-    await spaces.close()
+    await active.close()
     rmSync(home, { recursive: true, force: true })
   })
-  return { home, a, b, c, data, alias, spaces, recent }
+  async function restart() {
+    await active.close()
+    const next = await managedProjects(
+      createWorkspaceOpener({ home, trusted: true }),
+      undefined,
+      'read',
+      {
+        recent: recentProjects(data, () => {}),
+      },
+    )
+    active = await manage(undefined, undefined, next)
+    return active
+  }
+  return { home, a, b, c, data, alias, spaces, recent, restart }
 }
+test('后台重启不自动打开项目，用户重开已信任的实际目录时沿用选择并签发新授权', async (t) => {
+  const { b, alias, spaces, restart } = await setup(t)
+  const first = await spaces.add({
+    ...spaces.inspect({ directory: alias }),
+    confirmed: true,
+    trust: 'remember',
+  })
+  assert.equal(first.access, 'trusted')
+  const next = await restart()
+  assert.deepEqual((await next.desktop()).spaces, [])
+  const preview = next.inspect({ directory: b })
+  assert.ok(preview.reuse)
+  const reopened = await next.add({ ...preview, confirmed: true })
+  assert.equal(reopened.id, first.id)
+  assert.notEqual(reopened.grant, first.grant)
+  assert.equal(reopened.access, 'trusted')
+  assert.equal(reopened.allowShell, true)
+  assert.equal(reopened.readOnly, false)
+  await assert.rejects(next.remove(first.id, first.grant, { confirmed: true }), /stale_grant/)
+})
+
+test('最近记录移除和重开按提交顺序处理，撤销后先前的预览失效', async (t) => {
+  const { spaces, b } = await setup(t)
+  const path = projectPath(b)
+  const first = await spaces.add({ ...path, confirmed: true, trust: 'remember' })
+  await spaces.remove(first.id, first.grant, { confirmed: true })
+  const saved = spaces.inspect({ directory: b })
+  assert.ok(saved.reuse)
+  const forget = () => spaces.forget({ directory: b, confirmed: true })
+  const reopen = () => spaces.add({ ...saved, confirmed: true })
+  const [next] = await Promise.all([reopen(), assert.rejects(forget(), /stale_project_preview/)])
+  await spaces.remove(next.id, next.grant, { confirmed: true })
+  const before = spaces.inspect({ directory: b })
+  assert.ok(before.reuse)
+  await forget()
+  assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
+  await assert.rejects(spaces.add({ ...before, confirmed: true }), /stale_project_preview/)
+  const fresh = await spaces.add({ ...path, confirmed: true, trust: 'remember' })
+  await spaces.remove(fresh.id, fresh.grant, { confirmed: true })
+  await assert.rejects(reopen(), /stale_project_preview/)
+})
+
+test('旧版路径和终端权限不授予长期信任，降权或更换目录后旧预览不可用', async (t) => {
+  const { a, b, data, spaces, restart } = await setup(t)
+  const preview = () => spaces.inspect({ directory: b })
+  writeFileSync(join(data, 'recent.json'), JSON.stringify([b]))
+  assert.equal(preview().reuse, undefined)
+  const once = await spaces.add({ ...preview(), confirmed: true, trust: true })
+  await spaces.remove(once.id, once.grant, { confirmed: true })
+  assert.equal(preview().reuse, undefined)
+  for (const access of ['write', 'read']) {
+    const added = await spaces.add({ ...preview(), confirmed: true, trust: 'remember' })
+    const changed = await spaces.change(added.id, added.grant, { confirmed: true, access })
+    await spaces.remove(changed.id, changed.grant, { confirmed: true })
+    assert.equal(preview().reuse, undefined)
+  }
+  const trusted = await spaces.add({ ...preview(), confirmed: true, trust: 'remember' })
+  await spaces.remove(trusted.id, trusted.grant, { confirmed: true })
+  const saved = preview()
+  assert.ok(saved.reuse)
+  await assert.rejects(
+    spaces.add({ ...saved, confirmed: true, trust: 'remember' }),
+    /stale_project_preview/,
+  )
+  renameSync(b, b + '-old')
+  mkdirSync(b)
+  assert.equal(preview().reuse, undefined)
+  await assert.rejects(spaces.add({ ...saved, confirmed: true }), /workspace_changed/)
+  await assert.rejects(
+    spaces.add({ ...preview(), confirmed: true, reuse: saved.reuse }),
+    /stale_project_preview/,
+  )
+  const next = await restart()
+  assert.equal(next.inspect({ directory: a }).reuse, undefined)
+  assert.equal(next.inspect({ directory: b }).reuse, undefined)
+})
+
+test('最近记录损坏或不再私有时不沿用信任，旧预览不能代替确认', async (t) => {
+  const { b, data, spaces } = await setup(t)
+  const added = await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
+  await spaces.remove(added.id, added.grant, { confirmed: true })
+  const saved = spaces.inspect({ directory: b })
+  assert.ok(saved.reuse)
+  const file = join(data, 'recent.json')
+  chmodSync(file, 0o644)
+  assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
+  assert.equal((await spaces.desktop()).recentUnavailable, true)
+  await assert.rejects(spaces.add({ ...saved, confirmed: true }), /invalid_recent/)
+  chmodSync(file, 0o600)
+  writeFileSync(file, '{')
+  assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
+  await assert.rejects(spaces.add({ ...saved, confirmed: true }), /invalid_recent/)
+})
+
+test('取消信任未能写入时停止项目并报告问题，不能再静默重开', async (t) => {
+  const { spaces, data, b } = await setup(t)
+  const opened = await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
+  const file = join(data, 'recent.json')
+  chmodSync(file, 0o644)
+  await assert.rejects(
+    spaces.change(opened.id, opened.grant, { confirmed: true, access: 'read' }),
+    /trust_not_revoked/,
+  )
+  assert.throws(() => spaces.get(opened.id), /missing_workspace/)
+  chmodSync(file, 0o600)
+  assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
+})
+
+test('终端按只读重开已关闭的项目，最近记录暂时不可写也不能恢复之前的信任', async (t) => {
+  const { spaces, data, b } = await setup(t)
+  const target = projectPath(b)
+  const opened = await spaces.add({ ...target, confirmed: true, trust: 'remember' })
+  await spaces.remove(opened.id, opened.grant, { confirmed: true })
+  const saved = spaces.inspect({ directory: b })
+  assert.ok(saved.reuse)
+  const file = join(data, 'recent.json')
+  chmodSync(file, 0o644)
+  const reader = await spaces.terminal(target)
+  assert.equal(reader.access, 'read')
+  assert.equal((await spaces.desktop()).recentUnavailable, true)
+  await spaces.remove(reader.id, reader.grant, { confirmed: true })
+  chmodSync(file, 0o600)
+  assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
+  await assert.rejects(spaces.add({ ...saved, confirmed: true }), /stale_project_preview/)
+})
+
+test('超出最近 20 个项目时，淘汰的目录不再沿用已保存的信任', async (t) => {
+  const { spaces, home, recent, b } = await setup(t)
+  const opened = await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
+  await spaces.remove(opened.id, opened.grant, { confirmed: true })
+  for (let i = 1; i < 20; i++) recent.update(join(home, String(i)), 'once')
+  const saved = spaces.inspect({ directory: b })
+  assert.ok(saved.reuse)
+  recent.update(join(home, '20'), 'once')
+  assert.equal(recent.list().length, 20)
+  assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
+  await assert.rejects(spaces.add({ ...saved, confirmed: true }), /stale_project_preview/)
+})
+
+test('从最近路径打开时若目录变成指向另一个已信任项目的链接，仍须核对目标', async (t) => {
+  const { spaces, home, b } = await setup(t)
+  const other = join(home, 'another')
+  mkdirSync(other)
+  for (const root of [b, other]) {
+    const opened = await spaces.add({ ...projectPath(root), confirmed: true, trust: 'remember' })
+    await spaces.remove(opened.id, opened.grant, { confirmed: true })
+  }
+  renameSync(b, b + '-old')
+  symlinkSync(other, b)
+  const changed = spaces.inspect({ directory: b })
+  assert.equal(changed.directory, other)
+  assert.equal(changed.reuse, undefined)
+  assert.ok(spaces.inspect({ directory: other }).reuse)
+})
+
+test('网页只在明确确认信任后添加项目，命令可直接执行，其他项目权限不变', async (t) => {
+  const provider = capture((_, i) =>
+    i ? frames('已完成') : frames('', [{ name: 'bash', args: { command: 'printf done > proof' } }]),
+  )
+  const { a, b, spaces, recent } = await setup(t, provider)
+  const preview = { ...projectPath(b), confirmed: true }
+  await assert.rejects(spaces.add(preview))
+  await assert.rejects(spaces.add({ ...preview, trust: false }))
+  assert.equal((await spaces.list()).length, 1)
+  assert.ok(!recent.list().includes(b))
+  const added = await spaces.add({ ...preview, trust: true })
+  assert.equal(added.readOnly, false)
+  assert.equal(added.allowShell, true)
+  const session = await spaces.get(added.id).app.sessions.create({ name: '验证项目权限' })
+  await session.send({ to: session.initialBranchId, text: '写入样例文件' })
+  await session.idle()
+  assert.equal(readFileSync(join(b, 'proof'), 'utf8'), 'done')
+  assert.ok(!existsSync(join(a, 'proof')))
+  assert.equal((await spaces.terminal(projectPath(a))).allowShell, false)
+  assert.deepEqual((await spaces.list()).find((s) => s.id === added.id)?.approvals, [])
+  const restricted = await spaces.change(added.id, added.grant, { confirmed: true, access: 'write' })
+  assert.equal(restricted.allowShell, false)
+  assert.notEqual(restricted.grant, added.grant)
+})
 test('运行中拒绝升级，降级立即撤销待批命令，重开不会自行继续队列', async (t) => {
   const response = Promise.withResolvers<void>()
   const started = Promise.withResolvers<void>()
@@ -141,18 +336,26 @@ test('项目按真实路径去重，独立授权，变更只使自己的旧请�
   await spaces.change(second.id, changed.grant, { access: 'read', confirmed: true })
   assert.equal((await spaces.terminal(projectPath(b))).allowShell, false)
 })
-test('关闭撤权，最近历史只保存路径，锁定不能被网页重新打开或打开子目录绕过', async (t) => {
+test('终端锁定的项目只记录路径，关闭后不能从网页重开或打开子目录绕过锁定', async (t) => {
   const { b, c, spaces, recent, data } = await setup(t)
   const second = await spaces.terminal(projectPath(b), 'locked')
+  assert.deepEqual(spaces.inspect({ directory: b }), projectPath(b))
   await spaces.remove(second.id, second.grant, { confirmed: true })
   assert.throws(() => spaces.get(second.id), /missing_workspace/)
   assert.equal(recent.list()[0], b)
   assert.deepEqual(JSON.parse(readFileSync(join(data, 'recent.json'), 'utf8')), recent.list())
-  const reopened = await spaces.add({ ...projectPath(b), confirmed: true })
+  for (const path of [b, c]) {
+    assert.throws(() => spaces.inspect({ directory: path }), /terminal_required/)
+    await assert.rejects(
+      spaces.add({ ...projectPath(path), confirmed: true, trust: true }),
+      /terminal_required/,
+    )
+  }
+  const reopened = await spaces.terminal(projectPath(b))
   assert.notEqual(reopened.grant, second.grant)
   assert.equal(reopened.access, 'locked')
   await spaces.remove(reopened.id, reopened.grant, { confirmed: true })
-  const child = await spaces.add({ ...projectPath(c), confirmed: true })
+  const child = await spaces.terminal(projectPath(c))
   assert.equal(child.access, 'locked')
   await assert.rejects(
     spaces.change(child.id, child.grant, { confirmed: true, access: 'write' }),
@@ -169,7 +372,7 @@ test('路径确认后被替换不能打开或沿用授权，一个项目异常�
   const preview = projectPath(b)
   renameSync(b, b + '-old')
   mkdirSync(b)
-  await assert.rejects(spaces.add({ ...preview, confirmed: true }), /workspace_changed/)
+  await assert.rejects(spaces.add({ ...preview, confirmed: true, trust: true }), /workspace_changed/)
   const second = await spaces.terminal(projectPath(b))
   renameSync(a, a + '-old')
   mkdirSync(a)

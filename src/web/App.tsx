@@ -1,20 +1,22 @@
-import { Folder, PanelLeft, Settings2, X } from 'lucide-react'
+import { Folder, MessageSquarePlus, PanelLeft, Settings2, X } from 'lucide-react'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { Accepted, CommandBody } from '../protocol/index.ts'
 import { ControlDialog, Direct, EditDialog } from './Controls.tsx'
 import { command, describe, Fault, pair, request, sessionPath, uncertain } from './client.ts'
 import { Inspector } from './Dialogs.tsx'
 import { Conversation } from './History.tsx'
+import { Home } from './Home.tsx'
 import { useDirectory, useSnapshot } from './live.ts'
 import { Navigation, Topbar } from './Navigation.tsx'
-import { Access, QuickStart } from './Opening.tsx'
-import { ApprovalNotice, EmptyProjects } from './Projects.tsx'
+import { Access, CreateSession, QuickStart } from './Opening.tsx'
+import { ApprovalNotice } from './Projects.tsx'
 import { Relations } from './Relations.tsx'
 import { Settings } from './Settings.tsx'
 import { initial, input } from './state/input.ts'
 import type { Appearance, Position } from './types.ts'
 import {
   Dialogs,
+  GlobalSettingsContext,
   guarded,
   Icon,
   Load,
@@ -28,19 +30,31 @@ import {
   useStack,
 } from './ui.tsx'
 
-function Gate({ error, connect }: { error: string; connect: (ticket?: string) => void }) {
+function Gate({
+  error,
+  reconnecting,
+  connect,
+}: {
+  error: string
+  reconnecting: boolean
+  connect: (ticket?: string) => void
+}) {
   const [value, set] = useState('')
   return (
     <main className="gate">
       <section>
         <Mark />
-        {error ? (
+        {reconnecting ? (
+          <p className="muted" role="status">
+            正在重新连接本机服务…
+          </p>
+        ) : error ? (
           <>
             <h1>连接本地工作台</h1>
             <p className="muted">{error}</p>
             <p>
-              在可信项目目录运行 <code>treesa --no-open</code>{' '}
-              获取新链接。独立前台服务请在原终端按回车。仅粘贴本机生成的链接。
+              在本机终端运行 <code>treesa --new-window</code> 打开工作台。也可用{' '}
+              <code>treesa --no-open</code> 获取一次性链接。独立前台服务请在原终端按回车。
             </p>
             <form
               className="row"
@@ -109,6 +123,7 @@ export function App() {
     [problem, fail] = useState('')
   const [local, dispatch] = useReducer(input, initial)
   const [preview, setPreview] = useState<Appearance['value']>()
+  const [saved, setSaved] = useState<{ auth: number; appearance: Appearance }>()
   const [pos, move] = useState(restore),
     [recent, remember] = useState<Record<string, string[]>>({})
   const [left, setLeft] = useState(() => window.innerWidth >= 900)
@@ -132,6 +147,11 @@ export function App() {
       initialized.current = true
       connect()
     }
+    function followLink() {
+      if (location.hash.startsWith('#pair=')) connect()
+    }
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
   }, [connect])
   useEffect(() => {
     if (!toast) return
@@ -144,8 +164,35 @@ export function App() {
       go(target, next?.active[0]?.id)
     }
   })
-  const dir = feed.value
+  // A saved theme can arrive before the directory refresh, even after the user closes Settings.
+  const dir =
+    feed.value && saved?.auth === auth && saved.appearance.revision > feed.value.appearance.revision
+      ? { ...feed.value, firstRun: false, appearance: saved.appearance }
+      : feed.value
+  function applied(appearance: Appearance) {
+    setSaved((old) =>
+      old && (old.auth > auth || (old.auth === auth && old.appearance.revision >= appearance.revision))
+        ? old
+        : { auth, appearance },
+    )
+  }
   const folder = dir?.folders.find((x) => x.space.id === pos.workspace) ?? dir?.folders[0]
+  const serviceVersion = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const next = dir?.serviceVersion
+    if (!next || next === serviceVersion.current) return
+    const previous = serviceVersion.current
+    serviceVersion.current = next
+    // Reconnecting must never erase a draft or an unconfirmed submission.
+    if (
+      previous &&
+      !Object.keys(local.outbox).length &&
+      !Object.values(local.openings).some((x) => x.name || x.task || x.operationId) &&
+      !Object.values(local.drafts).some((x) => x.text || x.skills?.length || x.mentions?.length) &&
+      !document.querySelector('dialog[open]')
+    )
+      location.reload()
+  }, [dir?.serviceVersion, local])
   const space = folder?.space
   const session =
     !pos.workspace || space?.id === pos.workspace ? (pos.session ?? folder?.active[0]?.id ?? '') : ''
@@ -191,16 +238,40 @@ export function App() {
     return (
       <Gate
         connect={connect}
+        reconnecting={!problem && !needsPair && feed.status === 'offline'}
         error={problem || (needsPair ? describe('access_denied') : (feed.error ?? ''))}
       />
     )
   if (!space)
     return (
-      <Dialogs>
-        <EmptyProjects directory={dir} online={online} go={go} refresh={feed.refresh} />
-      </Dialogs>
+      <GlobalSettingsContext.Provider
+        value={
+          dir.global
+            ? {
+                directory: dir,
+                space: dir.global,
+                refresh: feed.refresh,
+                online,
+                preview: setPreview,
+                applied,
+              }
+            : null
+        }
+      >
+        <Dialogs key={dir.global?.grant}>
+          <Home
+            directory={dir}
+            online={online}
+            go={go}
+            refresh={feed.refresh}
+            left={left}
+            setLeft={setLeft}
+          />
+        </Dialogs>
+      </GlobalSettingsContext.Provider>
     )
-  function go(workspace: string, next = '', b = '') {
+  // From the project-free workbench the session list arrives only after trust is confirmed.
+  function go(workspace: string, next = space ? '' : undefined, b = '') {
     const position = { workspace, session: next, branch: b }
     move(position)
     sessionStorage.setItem('trees.location', JSON.stringify(position))
@@ -219,6 +290,7 @@ export function App() {
     refresh: feed.refresh,
     notify: say,
     preview: setPreview,
+    applied,
     local,
     dispatch,
     recent,
@@ -227,17 +299,7 @@ export function App() {
     <SiteContext.Provider value={site}>
       <div className={'workbench' + (left ? ' show-nav' : '')}>
         <Dialogs key={space.id + '/' + session + '/' + (space.grant ?? '')}>
-          {left && (
-            <>
-              <button
-                aria-label="关闭导航"
-                type="button"
-                className="veil nav-veil"
-                onClick={() => setLeft(false)}
-              />
-              <Navigation />
-            </>
-          )}
+          {left && <Navigation />}
           {!online && (
             <div className="offline" role="alert">
               {feed.error ?? '正在同步目录…'}
@@ -306,15 +368,28 @@ function Welcome({ error }: { error?: string }) {
                   ? '为已保存的模型补充密钥，或选择其他可用模型。'
                   : '选一个服务商，填入密钥就可以开始。也可以连接在本机运行的模型。'}
             </p>
-            <button
-              className="primary"
-              type="button"
-              disabled={!online}
-              onClick={() => open(<Settings initial="models" />)}
-            >
-              <Settings2 />
-              配置模型
-            </button>
+            <div className="row wrap welcome-actions">
+              <button
+                className="primary"
+                type="button"
+                disabled={!online}
+                onClick={() => open(<Settings initial="models" />)}
+              >
+                <Settings2 />
+                配置模型
+              </button>
+              {!space.missingDefault && (
+                <button
+                  className="secondary"
+                  type="button"
+                  disabled={!online}
+                  onClick={() => open(<CreateSession space={space} />)}
+                >
+                  <MessageSquarePlus />
+                  新建空会话
+                </button>
+              )}
+            </div>
           </>
         )}
       </section>

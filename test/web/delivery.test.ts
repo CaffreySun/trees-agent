@@ -3,6 +3,26 @@ import { test } from 'node:test'
 import { bench, button, click, shot } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 
+test('连续相同错误只提示分支暂停，可以直接继续原工作', async (t) => {
+  const { app, window, provider } = await bench(t, (_, i) =>
+    i < 3
+      ? frames('', [{ name: 'read', id: 'missing-' + i, args: { path: 'missing.txt' } }])
+      : frames('换个办法完成了'),
+  )
+  const session = await app.sessions.create({ name: '错误恢复' })
+  await session.send({ to: session.initialBranchId, text: '读文件' })
+  await session.idle()
+  assert.equal(provider.packets.length, 3)
+  const page = await window()
+  await page.getByText(/同一操作连续 3 次返回相同错误/).waitFor()
+  assert.equal(await button(page, '追加额度').count(), 0)
+  await shot(page, 'repeated-failure')
+  await click(page, '继续原工作')
+  await page.getByText('换个办法完成了').first().waitFor()
+  assert.equal(provider.packets.length, 4)
+  assert.equal(await page.getByText(/同一操作连续 3 次返回相同错误/).count(), 0)
+})
+
 test('分批接收先显示剩余消息，另一窗口动过队列后旧确认失效，确认后只写入有序前缀', async (t) => {
   let to = ''
   const words = ['先核对原文', '再检查接口', '最后请复测']

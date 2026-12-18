@@ -39,7 +39,7 @@ A `>` check would charge shipping on a $50 order. The `>=` check passes. Click *
 
 ## Install
 
-Requires **Node.js 24.14.0+**. Version 0.2.1 hasn't been published to the public npm registry. On macOS or Linux, run from source in an empty, read-only workspace to try the example.
+Requires **Node.js 24.14.0+**. The steps below run Trees Agent 0.4.12 from source. On macOS or Linux, try the example in an empty, read-only workspace.
 
 ```sh
 git clone https://github.com/CaffreySun/trees-agent.git

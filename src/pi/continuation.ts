@@ -20,7 +20,17 @@ export function continuation() {
   function scopeFor(io: Pick<Turn, 'branch' | 'model' | 'thinking'>, model: ChatModel, key: string) {
     const scope = createHash('sha256')
       .update(
-        JSON.stringify([io.branch, io.model, io.thinking, model.api, model.id, model.baseUrl, key]),
+        JSON.stringify([
+          io.branch,
+          io.model,
+          io.thinking,
+          model.api,
+          model.id,
+          model.baseUrl,
+          model.compat,
+          model.thinkingLevelMap,
+          key,
+        ]),
       )
       .digest('hex')
     return {

@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
+import { fingerprint, id as newId, requireThat, TreesError } from '../core/ledger.ts'
 import { type Access, permission } from '../policy/project-access.ts'
 import type { App } from '../sdk/index.ts'
 import { inside } from '../sdk/workspace-tools.ts'
@@ -10,14 +10,13 @@ import {
   directoryName,
   type ProjectHost,
   type ProjectPath,
-  projectPath,
   projectSchema,
 } from './projects.ts'
-import { router } from './router.ts'
+import { router, settingsRequest } from './router.ts'
 import { key, parse } from './validate.ts'
 
 export type OpenWorkspace = (directory: string) => Promise<App>
-type Project = ProjectHost['initial']
+type Project = NonNullable<ProjectHost['initial']>
 type Entry = {
   id: string
   root: string
@@ -30,12 +29,16 @@ type Entry = {
 }
 const confirmed = z.literal(true)
 const overlap = (a: string, b: string) => inside(a, b) || inside(b, a)
-export async function manage(primary: App, open?: OpenWorkspace, host?: ProjectHost) {
+export async function manage(primary: App | undefined, open?: OpenWorkspace, host?: ProjectHost) {
   const listeners = new Set<() => void>()
   const entries = new Map<string, Entry>()
+  let globalGrant = newId()
   const locked = new Set<string>()
+  const failedRevocations = new Set<string>()
+  const isLocked = (root: string) => [...locked].some((item) => overlap(item, root))
   let closed = false,
-    recentUnavailable = false
+    recentUnavailable = false,
+    catalogChanged = false
   let tail = Promise.resolve()
   // Serialize only catalogue changes. Model calls in independent projects never wait for this queue.
   function exclusive<T>(action: () => Promise<T>) {
@@ -50,23 +53,27 @@ export async function manage(primary: App, open?: OpenWorkspace, host?: ProjectH
     return task
   }
   function notify() {
+    // A project or settings change ends first use, even if the user later removes it.
+    catalogChanged = true
     for (const fn of listeners) fn()
   }
-  function remember(root: string) {
+  function remember(project: Project, action: 'remember' | 'once' | 'touch') {
     try {
-      host?.recent?.update(root, true)
+      host?.recent?.update(project.path.directory, action, project.path.identity)
+      if (action !== 'touch') failedRevocations.delete(project.path.directory)
     } catch {
+      if (action === 'once') failedRevocations.add(project.path.directory)
       recentUnavailable = true
     }
   }
-  async function attach(app: App, project?: Project) {
+  async function attach(app: App, project?: Project, record: 'remember' | 'once' | 'recorded' = 'once') {
     try {
       const { id, root } = project?.view ?? (await app.workspace())
       requireThat(!closed && !entries.has(id), 'closed')
       if (project) {
         project.listen(notify)
         if (project === host?.initial && project.access === 'locked') locked.add(root)
-        remember(root)
+        if (record !== 'recorded') remember(project, record)
       }
       const item = {
         id,
@@ -78,6 +85,7 @@ export async function manage(primary: App, open?: OpenWorkspace, host?: ProjectH
         changing: false,
         writes: 0,
       }
+      if (!entries.size) globalGrant = newId()
       entries.set(id, item)
       notify()
       return item
@@ -87,7 +95,9 @@ export async function manage(primary: App, open?: OpenWorkspace, host?: ProjectH
       throw error
     }
   }
-  await attach(primary, host?.initial)
+  if (primary) await attach(primary, host?.initial)
+  else requireThat(host && !host.single && !host.initial, 'missing_workspace')
+  const home = host && !host.single ? await host.openSettings(notify) : undefined
   function get(name?: string) {
     const item = name ? entries.get(name) : entries.values().next().value
     requireThat(item && !closed, 'missing_workspace')
@@ -124,7 +134,12 @@ export async function manage(primary: App, open?: OpenWorkspace, host?: ProjectH
       await closing
     }
   }
-  async function activate(path: ProjectPath, source: 'web' | 'terminal', requested?: Access) {
+  async function activate(
+    path: ProjectPath,
+    source: 'web' | 'terminal',
+    requested?: Access,
+    saveTrust = false,
+  ) {
     requireThat(host, 'invalid_workspace')
     checkProject(path)
     const root = path.directory
@@ -133,10 +148,11 @@ export async function manage(primary: App, open?: OpenWorkspace, host?: ProjectH
       if (item !== entry) requireThat(!overlap(root, item.root), 'overlapping_workspace')
     }
     if (entry?.project) checkProject(entry.project.path)
-    const protectedRoot = [...locked].some((item) => overlap(item, root))
+    const protectedRoot = isLocked(root)
     const current = entry?.project?.access
     const mode = permission(source, current ?? (protectedRoot ? 'locked' : undefined), requested)
-    if ((mode === 'write' || mode === 'shell') && protectedRoot) {
+    const writable = mode === 'write' || mode === 'shell' || mode === 'trusted'
+    if (writable && protectedRoot) {
       requireThat(
         source === 'terminal' && ![...locked].some((item) => item !== root && overlap(item, root)),
         'terminal_required',
@@ -145,34 +161,79 @@ export async function manage(primary: App, open?: OpenWorkspace, host?: ProjectH
     if (entry && mode === current) {
       const result = await describe(entry)
       if (requested === 'locked') locked.add(root)
-      remember(root)
+      if (entry.project) remember(entry.project, 'touch')
       return result
     }
     try {
       if (entry) {
         entry.changing = true
-        const upgrade = mode === 'shell' || (mode === 'write' && current !== 'shell')
+        const upgrade =
+          mode === 'trusted' ||
+          (mode === 'shell' && current !== 'trusted') ||
+          (mode === 'write' && (current === 'read' || current === 'locked'))
         if (upgrade) {
           requireThat(!entry.writes && !(await entry.app.busy()), 'workspace_busy')
+        }
+        if (current === 'trusted') {
+          // Persist revocation before rebuilding the tool set, even if reopening fails.
+          try {
+            host.recent?.update(root, 'once')
+          } catch {
+            failedRevocations.add(root)
+            recentUnavailable = true
+            await detach(entry)
+            throw new TreesError('trust_not_revoked')
+          }
         }
         await detach(entry)
       }
       // Rebuild the tool set. No in-flight turn can gain a new capability.
       const project = await host.create(path, mode)
-      const added = await attach(project.app, project)
+      const added = await attach(
+        project.app,
+        project,
+        current === 'trusted' ? 'recorded' : saveTrust ? 'remember' : 'once',
+      )
       if (requested === 'locked') locked.add(root)
-      if (mode === 'write' || mode === 'shell') locked.delete(root)
+      if (writable) locked.delete(root)
       return await describe(added)
     } finally {
       if (entry) entry.changing = false
       notify()
     }
   }
-  async function add(input: unknown) {
+  async function add(input: unknown, name?: string, grant?: unknown) {
     if (host) {
       requireThat(!host.single, 'invalid_workspace')
-      const { directory, identity } = parse(projectSchema.extend({ confirmed }), input)
-      return exclusive(() => activate({ directory, identity }, 'web'))
+      const { directory, identity, trust, reuse } = parse(
+        projectSchema.extend({
+          confirmed,
+          trust: z.union([z.literal(true), z.literal('remember')]).optional(),
+          reuse: z.string().length(64).optional(),
+        }),
+        input,
+      )
+      return exclusive(() => {
+        // Older clients only confirmed access for the lifetime of the open project.
+        // A saved decision must still match when this request reaches the queue head.
+        const current = [...entries.values()].find((item) => item.root === directory)
+        const target = { directory, identity }
+        if (current) {
+          requireThat(
+            !trust && !reuse && current.id === name && current.project?.grant === grant,
+            'stale_project_preview',
+          )
+          return activate(target, 'web')
+        }
+        requireThat(!name && !grant, 'stale_project_preview')
+        if (reuse) {
+          requireThat(
+            !trust && !failedRevocations.has(directory) && host.recent?.reuse(target) === reuse,
+            'stale_project_preview',
+          )
+        } else requireThat(trust, 'stale_project_preview')
+        return activate(target, 'web', 'trusted', trust === 'remember' || !!reuse)
+      })
     }
     const { directory } = parse(
       z.strictObject({ directory: z.string().min(1).max(4096), confirmed }),
@@ -206,16 +267,65 @@ export async function manage(primary: App, open?: OpenWorkspace, host?: ProjectH
     } catch {
       recentUnavailable = true
     }
-    return { spaces, unavailable, recent, recentUnavailable, managed: !!host, single: !!host?.single }
+    const global =
+      home && !closed && !entries.size
+        ? { ...home.view(), grant: globalGrant, appearance: await home.settings.appearance() }
+        : undefined
+    return {
+      spaces,
+      firstRun:
+        !!home?.newCatalog &&
+        !catalogChanged &&
+        !!global &&
+        !global.connections.length &&
+        !global.explicitGlobal &&
+        !global.appearance.revision &&
+        !recent.length &&
+        !recentUnavailable,
+      unavailable,
+      recent,
+      recentUnavailable,
+      managed: !!host,
+      single: !!host?.single,
+      global,
+    }
   }
   return {
     add,
     get,
     desktop,
     list: async () => (await desktop()).spaces,
-    inspect(input: unknown) {
+    async checkIdle() {
+      // Include projects that cannot currently be described in the desktop view.
+      for (const item of entries.values()) {
+        requireThat(
+          !item.changing &&
+            !item.writes &&
+            !item.project?.approvals.list().length &&
+            !(await item.app.busy({ includeStorage: true })),
+          'workspace_busy',
+        )
+      }
+    },
+    inspect(input: unknown): ProjectPath & { reuse?: string } {
       requireThat(host && !host.single, 'invalid_workspace')
-      return projectPath(parse(z.strictObject({ directory: directoryName }), input).directory)
+      const { directory } = parse(z.strictObject({ directory: z.string().min(1).max(4096) }), input)
+      const preview = host.inspect(directory)
+      const current = [...entries.values()].find((item) => item.root === preview.directory)
+      if (!current) {
+        requireThat(!isLocked(preview.directory), 'terminal_required')
+        requireThat(
+          ![...entries.values()].some((item) => overlap(item.root, preview.directory)),
+          'overlapping_workspace',
+        )
+        try {
+          const reuse = host.recent?.reuse(preview, directory)
+          if (reuse && !failedRevocations.has(preview.directory)) return { ...preview, reuse }
+        } catch {
+          recentUnavailable = true
+        }
+      }
+      return preview
     },
     terminal(path: ProjectPath, mode?: Access) {
       return exclusive(() => activate(path, 'terminal', mode))
@@ -242,13 +352,24 @@ export async function manage(primary: App, open?: OpenWorkspace, host?: ProjectH
       })
     },
     forget(input: unknown) {
-      requireThat(host?.recent, 'invalid_workspace')
       const { directory } = parse(z.strictObject({ confirmed, directory: directoryName }), input)
-      host.recent.update(directory, false)
-      notify()
-      return { ok: true }
+      return exclusive(async () => {
+        requireThat(host?.recent, 'invalid_workspace')
+        requireThat(
+          ![...entries.values()].some((item) => item.root === directory),
+          'stale_project_preview',
+        )
+        host.recent.update(directory, 'forget')
+        failedRevocations.delete(directory)
+        notify()
+        return { ok: true }
+      })
     },
     async request(name: string | undefined, grant: unknown, method: string, url: URL, input: unknown) {
+      if (url.pathname.startsWith('/v1/global/')) {
+        requireThat(home && !closed && !name && !entries.size && grant === globalGrant, 'stale_grant')
+        return settingsRequest(home.settings, method, url.pathname.replace('/v1/global/', '/v1/'), input)
+      }
       const write = method !== 'GET'
       const review = /^\/v1\/approvals\/([0-9a-f]{64})$/.exec(url.pathname)?.[1]
       const item = write || review ? checked(name, grant) : get(name)
@@ -282,6 +403,7 @@ export async function manage(primary: App, open?: OpenWorkspace, host?: ProjectH
       listeners.clear()
       await tail
       const done = await Promise.allSettled([...entries.values()].map(detach))
+      home?.close()
       const failed = done.find((x) => x.status === 'rejected')
       if (failed) throw failed.reason
     },

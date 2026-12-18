@@ -1,3 +1,15 @@
+.nav .add-project,
+.compact-home .add-project {
+  color: var(--accent);
+  font-weight: 550;
+  gap: 5px;
+}
+.modal .pick-project {
+  min-height: 42px;
+  font-size: 14px;
+  color: var(--accent);
+  background: var(--mint);
+}
 .nav .project.here button.grow {
   color: var(--accent);
 }
@@ -66,6 +78,44 @@
 .recent-projects strong {
   font-weight: 550;
 }
+.home-projects {
+  padding: 8px 0;
+  font-size: 13px;
+}
+.home-projects > p,
+.home-projects .recent-projects h3 {
+  padding-inline: 9px;
+  overflow-wrap: anywhere;
+}
+.home-projects .recent-projects {
+  padding-top: 12px;
+}
+.home-projects .recent-projects .row {
+  gap: 4px;
+}
+.home-projects .recent-projects .grow {
+  padding: 8px;
+  color: var(--fg);
+}
+.compact-home {
+  max-width: 720px;
+  margin-inline: auto;
+  padding: 0 14px;
+}
+.compact-home > header {
+  min-height: 56px;
+}
+.compact-home .recent-projects {
+  padding-top: 20px;
+  gap: 12px;
+}
+.project-home .path {
+  text-align: center;
+  max-width: 100%;
+}
+.project-home p.negative {
+  color: var(--red);
+}
 .gate.empty-projects {
   overflow: auto;
   padding: 32px 0;
@@ -73,6 +123,12 @@
 .gate.empty-projects section {
   width: min(480px, 94%);
   grid-template-columns: minmax(0, 1fr);
+}
+.empty-projects header {
+  margin-bottom: 12px;
+}
+.empty-projects header .mark {
+  margin-bottom: 0;
 }
 .project-access strong svg {
   color: var(--green);
@@ -101,4 +157,12 @@
   tab-size: 4;
   white-space: pre-wrap;
   word-break: break-word;
+}
+.empty-projects .home-actions {
+  gap: 12px;
+  margin: 6px 0;
+}
+.empty-projects .home-actions button {
+  min-height: 42px;
+  padding-inline: 18px;
 }

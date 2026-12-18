@@ -1,4 +1,4 @@
-import { allowance, exhausted, metered } from './allowance.ts'
+import { allowance, exhausted, metered, restoreAllowance } from './allowance.ts'
 import { requestRecords } from './capacity.ts'
 import { applyControl, guard, present } from './control.ts'
 import { enqueue, fork, history } from './history.ts'
@@ -6,6 +6,7 @@ import { fingerprint, id, Ledger, receipt, requireThat } from './ledger.ts'
 import { referenceProgress, savedResult } from './pages.ts'
 import { impact, pause } from './pause.ts'
 import { read, search } from './query.ts'
+import { checkTarget, project } from './queue.ts'
 import { recover, schedule } from './runner.ts'
 import type { Control, Fork, Message, Options, ReadTarget, Search, Selection } from './types.ts'
 
@@ -42,8 +43,7 @@ export async function createTreesCore(options: Options) {
   else
     await db.write((d) => {
       recover(d, !!options.execute)
-      if (options.maxCalls !== undefined && !d.get('session', 'main').allowance)
-        d.edit('session', 'main').allowance = allowance(options.maxCalls)
+      restoreAllowance(d, options.maxCalls)
     })
   const runner = schedule(db, metered(db, options))
   return {
@@ -60,6 +60,14 @@ export async function createTreesCore(options: Options) {
     },
     async impact() {
       return impact(db.state)
+    },
+    async contextUsage(branch: string) {
+      const b = db.state.get('branches', branch)
+      checkTarget(options, b)
+      // Project only what is already on this path. Preparing a turn would also
+      // consume the queue and could omit results or start automatic compression.
+      const { input, window, reserve } = project(options, b, requestRecords(db.state, b.source))
+      return { input, window, reserve }
     },
     async pauseAll(expected?: string, operationId?: string, all = true) {
       return db.command(operationId, { kind: 'pauseAll', expected, all }, (d) => pause(d, expected, all))

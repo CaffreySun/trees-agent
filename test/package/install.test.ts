@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import {
+  chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -12,6 +15,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -116,6 +120,7 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
     'dist/public/icon.svg',
     'dist/public/index.html',
     'package.json',
+    'scripts/postinstall.mjs',
   ])
   const bin = join(prefix, 'bin', 'treesa')
   const original = join(prefix, 'bin', 'trees-agent')
@@ -132,7 +137,7 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
   assert.equal(legacy('--version').trim(), manifest.version)
   assert.match(run('--help'), /^treesa .*--read-only/)
   assert.match(run('--status'), /未运行/)
-  for (const args of [[], ['.', '--workspace', 'other'], ['.', '--read-only', '--allow-shell']]) {
+  for (const args of [['.'], ['.', '--workspace', 'other'], ['.', '--read-only', '--allow-shell']]) {
     const invalid = spawnSync(bin, args, { cwd: home, env, timeout: 3000 })
     assert.equal(invalid.status, 1)
   }
@@ -145,11 +150,308 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
   assert.equal(repeated.status, 1)
   assert.match(repeated.stderr, /multiple_workspaces/)
   assert.ok(!existsSync(join(home, '.trees')))
+  // Use an actual controlling terminal. npm's default install scripts have piped stdio.
+  const interactive = async (reply?: () => string, destination = prefix) => {
+    // macOS script cannot use the socket pair Node supplies as stdin. cat gives it a pipe.
+    const install = 'npm install -g --prefix "$PREFIX" --offline "$TARBALL"'
+    const command = [
+      'before=$(stty -g) || exit 100',
+      reply ? install : install + ' </dev/null',
+      'result=$?',
+      'echo npm-finished',
+      // macOS marks pending input when leaving raw mode until the next read.
+      'IFS= read -r check || check=EOF',
+      'echo input-read',
+      'test "$check" = restored || exit 102',
+      'test "$before" = "$(stty -g)" || exit 101',
+      'exit "$result"',
+    ].join('\n')
+    const args =
+      process.platform === 'darwin'
+        ? ['-c', 'cat | /usr/bin/script -q /dev/null /bin/sh -c "$1"', 'terminal', command]
+        : ['-qefc', command, '/dev/null']
+    const terminal = spawn(process.platform === 'darwin' ? '/bin/sh' : 'script', args, {
+      cwd: home,
+      env: {
+        ...env,
+        PREFIX: destination,
+        TARBALL: join(home, packed.filename),
+        TREES_API_KEY: 'special-secret',
+        npm_config_color: 'false',
+        npm_config_progress: 'true',
+        TERM: 'xterm-256color',
+      },
+      timeout: 15_000,
+    })
+    let output = '',
+      asked = false,
+      checked = false,
+      stuck = false
+    let rescue: NodeJS.Timeout | undefined
+    const done = once(terminal, 'close')
+    terminal.stdout.setEncoding('utf8')
+    for await (const text of terminal.stdout) {
+      output += text
+      if (!asked && output.includes('[y/N]')) {
+        asked = true
+        // A line ending or EOF here masks the bug in which npm erases the
+        // echoed key while the installer is still waiting for Enter.
+        terminal.stdin.write(reply?.() ?? 'n')
+        rescue = setTimeout(() => {
+          stuck = true
+          terminal.stdin.write('\n')
+        }, 5000)
+      }
+      if (/已确认|已取消|npm-finished/.test(output)) clearTimeout(rescue)
+      if (output.includes('npm-finished') && !checked) {
+        checked = true
+        // macOS script can inject Ctrl+D ahead of a final write sent with EOF.
+        terminal.stdin.write('restored\n')
+      }
+      if (output.includes('input-read') && !terminal.stdin.writableEnded) terminal.stdin.end()
+    }
+    const [code] = await done
+    clearTimeout(rescue)
+    assert.equal(stuck, false, '按键后安装仍在等待回车或 EOF')
+    assert.notEqual(code, 101, '安装改变了终端模式')
+    assert.notEqual(code, 102, '安装后的下一行输入受到影响\n' + output)
+    assert.equal(asked, !!reply, output)
+    assert.doesNotMatch(output, /#pair=|试用 项目|special-secret/)
+    return { code, output }
+  }
+  await t.test('没有交互终端时不能代替用户批准重启', () => {
+    run('--no-open')
+    try {
+      const before = run('--status')
+      const result = spawnSync(
+        'npm',
+        [
+          'install',
+          '--location=global',
+          '--prefix',
+          prefix,
+          '--offline',
+          '--yes',
+          join(home, packed.filename),
+        ],
+        {
+          cwd: home,
+          env: { ...env, CI: '1' },
+          encoding: 'utf8',
+          timeout: 15_000,
+        },
+      )
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /treesa --stop/)
+      assert.equal(run('--status'), before)
+    } finally {
+      run('--stop')
+    }
+  })
+  await t.test('从终端重定向 npm 的输入时不能另行索取确认', async () => {
+    run('--no-open')
+    try {
+      const before = run('--status')
+      const result = await interactive()
+      assert.equal(result.code, 1, result.output)
+      assert.match(result.output, /--foreground-scripts/)
+      assert.equal(run('--status'), before)
+    } finally {
+      run('--stop')
+    }
+  })
+  await t.test('单按 N、回车或 Ctrl+C 取消，原后台及命令仍可用', async () => {
+    run('--no-open')
+    try {
+      const before = run('--status')
+      for (const key of ['n', '\r', '\x03', '\x1b']) {
+        const result = await interactive(() => key)
+        assert.equal(result.code, 1, result.output)
+        assert.match(result.output, /已取消/)
+        assert.equal(run('--status'), before)
+      }
+    } finally {
+      run('--stop')
+    }
+  })
+  await t.test('等待确认期间换了后台，不能停止新实例', async () => {
+    run('--no-open')
+    try {
+      let replacement = ''
+      const result = await interactive(() => {
+        run('--stop')
+        run('--no-open')
+        replacement = run('--status')
+        return 'y'
+      })
+      assert.equal(result.code, 1, result.output)
+      assert.match(result.output, /后台已更换/)
+      assert.equal(run('--status'), replacement)
+    } finally {
+      run('--stop')
+    }
+  })
+  await t.test('项目依赖安装不干预后台，其他全局前缀无法停止原实例', async () => {
+    run('--no-open')
+    try {
+      const before = run('--status')
+      const local = join(home, 'local')
+      mkdirSync(local)
+      npm(local, 'install', '--prefix', local, join(home, packed.filename))
+      assert.equal(run('--status'), before)
+      const result = await interactive(() => 'yes', join(home, 'other prefix'))
+      assert.equal(result.code, 1, result.output)
+      assert.match(result.output, /其他安装目录/)
+      assert.equal(run('--status'), before)
+    } finally {
+      run('--stop')
+    }
+  })
   const notice = readFileSync(join(dirname(realpathSync(bin)), '..', 'THIRD-PARTY-NOTICES.txt'), 'utf8')
   assert.match(notice, /@earendil-works\/pi-agent-core@/)
   assert.match(notice, /lucide-react@/)
   const project = join(home, '试用 项目')
   mkdirSync(project)
+  // Running at HOME must not opt the user's home directory into project access.
+  try {
+    const output = run()
+    assert.match(output, /^http:\/\/127\.0\.0\.1:\d+\/#pair=/m)
+    assert.match(run('--status'), /0 个项目/)
+    assert.ok(!existsSync(join(home, '.trees', 'recent.json')))
+    assert.ok(!existsSync(join(home, '.trees', 'sessions')))
+    const again = execFileSync(original, ['--no-open'], { cwd: project, env, encoding: 'utf8' })
+    assert.match(again, /^http:\/\/127\.0\.0\.1:\d+\/#pair=/m)
+    assert.equal(legacy('--status'), run('--status'))
+    assert.match(legacy('--status'), /0 个项目/)
+    const blocked = spawnSync(bin, ['.'], { cwd: home, env, encoding: 'utf8', timeout: 5000 })
+    assert.equal(blocked.status, 1)
+    assert.match(blocked.stderr, /data_in_workspace/)
+  } finally {
+    run('--stop')
+  }
+  await t.test('覆盖安装沿用登录和已确认的信任，项目不自动打开，旧授权与旧链接失效', async () => {
+    const options = ['--parallelism', '2', '--calls', '9', '--no-open']
+    const url = new URL(run(project, '--write', ...options).match(/^http:.*$/m)?.[0] ?? '')
+    try {
+      const before = run('--status')
+      assert.match(before, /可读写/)
+      const headers = {
+        origin: url.origin,
+        'x-trees-browser': randomUUID(),
+        'content-type': 'application/json',
+        connection: 'close',
+      }
+      const login = await fetch(url.origin + '/v1/pair', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ticket: url.hash.slice(6) }),
+      })
+      assert.equal(login.status, 200)
+      const cookie = login.headers.get('set-cookie')?.split(';')[0]
+      assert.ok(cookie)
+      const desktop = async () => {
+        const response = await fetch(url.origin + '/v1/desktop', { headers: { ...headers, cookie } })
+        assert.equal(response.status, 200)
+        return response.json()
+      }
+      assert.equal((await desktop()).spaces[0].access, 'write')
+      const post = async (route: string, body: unknown) => {
+        const response = await fetch(url.origin + '/v1/workspaces' + route, {
+          method: 'POST',
+          headers: { ...headers, cookie },
+          body: JSON.stringify(body),
+        })
+        assert.equal(response.status, 200)
+        return response.json()
+      }
+      const directory = join(home, '网页已信任的项目')
+      mkdirSync(directory)
+      const web = await post('', {
+        ...(await post('/inspect', { directory })),
+        trust: 'remember',
+        confirmed: true,
+      })
+      assert.equal(web.access, 'trusted')
+      const unused = new URL(run('--no-open').match(/^http:.*$/m)?.[0] ?? '')
+      const result = await interactive(() => 'y')
+      assert.equal(result.code, 0, result.output)
+      assert.match(result.output, /无需回车[\s\S]*已确认[\s\S]*原后台已停止[\s\S]*已自动重启/)
+      assert.match(result.output, /自动重连/)
+      assert.doesNotMatch(result.output, /重新打开工作台|打开新版工作台/)
+      const after = run('--status')
+      assert.ok(after.includes(url.host))
+      assert.match(after, /0 个项目/)
+      assert.deepEqual((await desktop()).spaces, [])
+      assert.notEqual(after.match(/PID \d+/)?.[0], before.match(/PID \d+/)?.[0])
+      const pair = await fetch(url.origin + '/v1/pair', {
+        method: 'POST',
+        headers: { origin: url.origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ ticket: unused.hash.slice(6) }),
+      })
+      assert.equal(pair.status, 403)
+      assert.equal((await post('/inspect', { directory: project })).reuse, undefined)
+      const saved = await post('/inspect', { directory })
+      assert.ok(saved.reuse)
+      const opened = await post('', { ...saved, confirmed: true })
+      assert.equal(opened.id, web.id)
+      assert.equal(opened.access, 'trusted')
+      assert.notEqual(opened.grant, web.grant)
+      assert.match(run(...options), /已就绪/)
+      run('--stop')
+      assert.ok(run('--no-open').includes(url.origin + '/#pair='))
+      assert.deepEqual((await desktop()).spaces, [])
+    } finally {
+      run('--stop')
+    }
+  })
+  await t.test('上次端口被占用时自动换端口，明确指定被占端口时不改用其他地址', async () => {
+    const address = new URL(run('--no-open').match(/^http:.*$/m)?.[0] ?? '')
+    run('--stop')
+    const busy = createServer()
+    busy.listen(Number(address.port), '127.0.0.1')
+    await once(busy, 'listening')
+    try {
+      const failed = spawnSync(bin, ['--no-open', '--port', address.port], {
+        cwd: home,
+        env,
+        encoding: 'utf8',
+        timeout: 5000,
+      })
+      assert.equal(failed.status, 1)
+      assert.match(failed.stderr, /EADDRINUSE/)
+      const next = new URL(run('--no-open').match(/^http:.*$/m)?.[0] ?? '')
+      assert.notEqual(next.port, address.port)
+      assert.equal((await fetch(next.origin)).status, 200)
+      run('--stop')
+      assert.ok(run('--no-open').includes(next.origin + '/#pair='))
+    } finally {
+      busy.close()
+      run('--stop')
+    }
+  })
+  await t.test('登录记录拒绝链接、非私有文件和损坏内容，保留原文件', () => {
+    for (const kind of ['symlink', 'hardlink', 'shared', 'broken']) {
+      const data = join(home, 'login-' + kind)
+      const file = join(data, 'run', 'browser.json')
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+      const source = join(data, 'sample')
+      writeFileSync(source, 'private-test-data', { mode: 0o600 })
+      if (kind === 'symlink') symlinkSync(source, file)
+      else if (kind === 'hardlink') linkSync(source, file)
+      else writeFileSync(file, 'private-test-data', { mode: 0o600 })
+      if (kind === 'shared') chmodSync(file, 0o644)
+      const result = spawnSync(bin, ['--data-dir', data, '--no-open'], {
+        cwd: home,
+        env,
+        encoding: 'utf8',
+        timeout: 5000,
+      })
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, kind === 'broken' ? /invalid_browser_logins/ : /unsafe_browser_logins/)
+      assert.doesNotMatch(result.stderr, /private-test-data/)
+      assert.equal(readFileSync(file, 'utf8'), 'private-test-data')
+    }
+  })
   let id = ''
   await workbench(bin, project, env, ['.'], async (request) => {
     const created = await request('sessions', { name: '本机试用', operationId: 'new' })
@@ -200,9 +502,9 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
     assert.equal(different.status, 1)
     assert.match(different.stderr, /service_options_changed/)
     assert.ok(!different.stderr.includes(fakeKey))
-    assert.equal((await launch(project)).origin, a.origin)
+    assert.equal((await launch(project, '.')).origin, a.origin)
     assert.equal((await launch(project, '--no-open')).origin, a.origin)
-    assert.equal((await launch(second, '--new-window')).origin, a.origin)
+    assert.equal((await launch(second, '.', '--new-window')).origin, a.origin)
     const privateData = join(home, 'another account')
     try {
       const isolated = await launch(project, '--data-dir', privateData, '--read-only')
@@ -220,7 +522,7 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
     assert.match(run('--status'), /另一个项目.*锁定/)
     assert.match(run('--stop'), /已停止/)
     assert.match(run('--status'), /未运行/)
-    await launch(second)
+    await launch(second, '.')
     const restored = run('--status')
     assert.doesNotMatch(restored, /试用 项目|逐条确认|锁定/)
     assert.match(restored, /另一个项目.*只读/)
@@ -230,7 +532,7 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
     // Only the daemon just created in this test's private, disposable HOME.
     process.kill(pid, 'SIGKILL')
     await new Promise((done) => setTimeout(done, 150))
-    await launch(project)
+    await launch(project, '.')
     const recovered = run('--status')
     assert.ok(!recovered.includes('PID ' + pid + ' '))
     assert.match(recovered, /试用 项目.*只读/)

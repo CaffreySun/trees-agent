@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
 import { checkDatabases, openDatabase } from '../sqlite/index.ts'
@@ -37,9 +38,11 @@ export function describe(x: Entry): SessionInfo {
     updated: x.updated,
   }
 }
-export function openCatalog(data: string, workspace: string) {
+export function openCatalogDatabase(data: string) {
   checkDatabases(data, ['catalog.db'])
-  const db = openDatabase(join(data, 'catalog.db'))
+  const path = join(data, 'catalog.db')
+  const created = !existsSync(path)
+  const db = openDatabase(path)
   db.exec(`PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;
  CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, workspace TEXT NOT NULL,name TEXT NOT NULL,phase TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS creation_failures(session TEXT PRIMARY KEY,code TEXT NOT NULL);
@@ -57,6 +60,11 @@ export function openCatalog(data: string, workspace: string) {
       throw e
     }
   }
+  return { db, atomic, created, close: () => db.close() }
+}
+export function openCatalog(data: string, workspace: string) {
+  const database = openCatalogDatabase(data)
+  const { db, atomic } = database
   function get(key: string, includeDeleted = false) {
     const row = db
       .prepare('SELECT id,name,phase,revision,updated FROM sessions WHERE workspace=? AND id=?')
@@ -177,8 +185,6 @@ export function openCatalog(data: string, workspace: string) {
     incomplete,
     failCreation,
     operation,
-    db,
-    atomic,
-    close: () => db.close(),
+    ...database,
   }
 }

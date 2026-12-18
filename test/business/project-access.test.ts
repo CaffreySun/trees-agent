@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { approvalQueue, permission } from '../../src/policy/project-access.ts'
 
-test('新项目默认只读，重复打开不改变权限，网页不能获得终端限定的能力', () => {
+test('网页只在新项目明确受信时给予完整权限，切换保留原授权且不能越过终端锁', () => {
+  assert.equal(permission('web', undefined, 'trusted'), 'trusted')
+  assert.equal(permission('web', 'trusted'), 'trusted')
+  assert.equal(permission('web', 'trusted', 'write'), 'write')
+  assert.throws(() => permission('web', 'locked', 'trusted'), /terminal_required/)
   assert.equal(permission('terminal'), 'read')
   assert.equal(permission('terminal', 'write'), 'write')
   assert.equal(permission('terminal', 'shell', 'locked'), 'locked')

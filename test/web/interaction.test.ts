@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bench, button, click, launchBrowser, shot } from '../support/browser.ts'
-import { frames } from '../support/completions.ts'
+import { bench, button, chooseModel, click, launchBrowser, shot } from '../support/browser.ts'
+import { fixture, frames } from '../support/completions.ts'
 
 test('技能、文件与分支候选，输入法确认不发送，丢失回执时仅查原操作', async (t) => {
   const { app, window, provider } = await bench(t)
@@ -76,6 +76,81 @@ test('技能、文件与分支候选，输入法确认不发送，丢失回执�
   assert.match(JSON.stringify(provider.packets[0].messages), /仅复核测试材料/)
 })
 
+test('上下文按内容选择，反向连选、同文区分和分叉范围一致', async (t) => {
+  const { app, window } = await bench(t)
+  const session = await app.sessions.create({ name: '排查登录问题' })
+  const branch = session.initialBranchId
+  for (const text of [
+    '检查登录过期的原因。',
+    '继续',
+    '核对登录回调和刷新流程。',
+    '继续',
+    '总结修复建议。',
+  ]) {
+    await session.send({ to: branch, text })
+    await session.idle()
+  }
+  const page = await window()
+  await click(page, '上下文')
+  const view = page.locator('.context-view')
+  const boxes = view.getByRole('checkbox')
+  await boxes.first().waitFor()
+  assert.doesNotMatch(await view.innerText(), /第\s*\d+\s*段|从此段|起止段|\d+\s*段/)
+  assert.equal(await boxes.count(), 5)
+  await view.getByText('10 条记录', { exact: true }).waitFor()
+  await shot(page, 'context')
+  await view.getByText('核对登录回调和刷新流程。', { exact: true }).click()
+  await view.getByRole('checkbox', { name: '选择 检查登录过期的原因。' }).check()
+  assert.equal(await view.getByRole('checkbox', { checked: true }).count(), 3)
+  await view.getByText('已选 6 条记录', { exact: true }).waitFor()
+  await shot(page, 'context-range')
+  await click(page, '压缩')
+  const dialog = page.getByRole('dialog')
+  const first = dialog.getByLabel('开始位置')
+  const last = dialog.getByLabel('结束位置')
+  await first.waitFor()
+  const choices = await first.locator('option').allTextContents()
+  assert.equal(new Set(choices).size, 5)
+  assert.ok(choices.every((x) => !x.includes('段')))
+  assert.equal(await first.locator('option:checked').textContent(), '检查登录过期的原因。')
+  assert.equal(await last.locator('option:checked').textContent(), '核对登录回调和刷新流程。')
+  await dialog.getByText('已选 6 条记录').waitFor()
+  await shot(page, 'context-confirm')
+  await page.keyboard.press('Escape')
+  await click(page, '全选')
+  await view.getByText('已选 10 条记录').waitFor()
+  await click(page, '清除')
+  assert.equal(await view.getByRole('checkbox', { checked: true }).count(), 0)
+  await page.setViewportSize({ width: 360, height: 760 })
+  await boxes.nth(3).check()
+  await view.getByText('已选 2 条记录', { exact: true }).waitFor()
+  assert.ok(await view.evaluate((v) => v.scrollWidth <= v.clientWidth))
+  assert.equal(
+    (await button(page, '发送摘要').boundingBox())?.y,
+    (await button(page, '压缩').boundingBox())?.y,
+  )
+  await shot(page, 'context-mobile')
+  await button(page, '查看 2 条记录').nth(3).click()
+  await dialog.getByRole('heading', { name: '上下文记录' }).waitFor()
+  await dialog.locator('[data-record]').first().waitFor()
+  assert.equal(await dialog.locator('[data-record]').count(), 2)
+  await shot(page, 'context-records')
+  await dialog.getByRole('button', { name: '查看所在上下文' }).click()
+  await dialog.getByText('已选中', { exact: true }).waitFor()
+  assert.equal(await dialog.locator('[data-record]').count(), 10)
+  assert.doesNotMatch(await dialog.innerText(), /整段|所在段|段末|选段/)
+  await page.keyboard.press('Escape')
+  await button(page, '从这里分叉').nth(3).click()
+  await dialog.getByText('将继承 8 条记录').waitFor()
+  assert.equal(await dialog.getByLabel('继承到').locator('option:checked').textContent(), choices[3])
+  await page.getByLabel('分支名称').fill('继续核对')
+  await click(page, '创建分支')
+  await page.getByRole('heading', { name: '继续核对', exact: true }).waitFor()
+  const child = (await session.snapshot()).branches.find((b) => b.name === '继续核对')
+  assert.ok(child)
+  assert.equal((await session.history({ current: child.id })).length, 8)
+})
+
 test('整段省略、搜索旧版、回查原文与输入，再从原出处发送摘要和分叉', async (t) => {
   const { app, provider, window } = await bench(t, (p) =>
     p.tools?.length ? frames('接口约定已经保存。') : frames('保留错误码 E104 与字段 next_cursor'),
@@ -97,7 +172,7 @@ test('整段省略、搜索旧版、回查原文与输入，再从原出处发�
     .waitFor()
   await page.keyboard.press('Escape')
   await click(page, '上下文')
-  await page.getByLabel('选择第 1 段').check()
+  await page.getByRole('checkbox', { name: /选择 服务端失败返回 E104/ }).check()
   await shot(page, 'segments')
   await click(page, '压缩')
   await click(page, '主动省略')
@@ -113,11 +188,11 @@ test('整段省略、搜索旧版、回查原文与输入，再从原出处发�
     .first()
     .waitFor()
   await click(page, '查看所在上下文')
-  await click(page, '选段发摘要')
+  await click(page, '发送摘要')
   await page.getByLabel('接收分支').selectOption(target)
   await page.getByLabel('摘要重点（可选）').fill('保存错误码')
   await click(page, '生成并投递')
-  await page.getByRole('heading', { name: '选段发摘要' }).waitFor({ state: 'hidden' })
+  await page.getByRole('heading', { name: '发送摘要' }).waitFor({ state: 'hidden' })
   await session.idle()
   const [message] = await session.history({ current: target })
   assert.equal(message.from, a)
@@ -130,8 +205,9 @@ test('整段省略、搜索旧版、回查原文与输入，再从原出处发�
   await page.getByLabel('关键词或记录编号').fill('服务端失败')
   await page.locator('.hit-text').first().click()
   await page.getByRole('heading', { name: '记录出处' }).waitFor()
+  await page.getByText('已选中', { exact: true }).waitFor()
   await shot(page, 'origin')
-  await click(page, '从段末分叉')
+  await click(page, '从这里分叉')
   await page.getByLabel('分支名称').fill('看原文')
   await click(page, '创建分支')
   await page.getByRole('heading', { name: '看原文' }).waitFor()
@@ -143,7 +219,7 @@ test('整段省略、搜索旧版、回查原文与输入，再从原出处发�
   assert.equal((await session.history({ current: a }))[0].kind, 'omit')
 })
 
-test('无需输入符号就能添加引用和技能，取消不改草稿，手机也能在原位置继续编辑', async (t) => {
+test('加号同时提供文件、分支、命令和技能，手机也能在原位置继续编辑', async (t) => {
   const { window, app, provider } = await bench(t)
   await app.sessions.create({ name: '新入口' })
   const page = await window(375)
@@ -151,8 +227,14 @@ test('无需输入符号就能添加引用和技能，取消不改草稿，手�
   await input.fill('请检查边界。')
   await input.press('Home')
   await input.press('ArrowRight')
-  await click(page, '引用文件或分支')
+  const add = button(page, '添加引用、命令或技能')
+  await add.click()
   const search = page.getByRole('textbox', { name: '筛选候选项' })
+  const menu = page.locator('.suggestions')
+  assert.equal(await add.getAttribute('aria-expanded'), 'true')
+  for (const name of ['起始分支', 'src', '新建分支', '复核'])
+    await menu.getByText(name, { exact: true }).waitFor()
+  await shot(page, 'composer-add')
   await search.fill('src')
   await button(page, '进入目录 src').waitFor()
   await search.press('ArrowRight')
@@ -161,13 +243,15 @@ test('无需输入符号就能添加引用和技能，取消不改草稿，手�
   await shot(page, 'browse-compact')
   await search.press('Enter')
   assert.equal(await input.inputValue(), '请@src/index.ts 检查边界。')
-  await click(page, '命令与技能')
+  await add.click()
   await search.fill('不匹配')
   await search.press('Enter')
   await search.press('Escape')
   assert.equal(await input.inputValue(), '请@src/index.ts 检查边界。')
   assert.equal(await input.evaluate((x) => document.activeElement === x), true)
+  await add.click()
   await click(page, '命令与技能')
+  assert.equal(await menu.getByText('起始分支').count(), 0)
   await search.fill('复核')
   await search.press('Enter')
   await page.locator('.compose .chips button').filter({ hasText: '复核' }).waitFor()
@@ -177,6 +261,445 @@ test('无需输入符号就能添加引用和技能，取消不改草稿，手�
   assert.equal(provider.packets.length, 1)
   assert.match(JSON.stringify(provider.packets[0]), /src\/index\.ts/)
   assert.match(JSON.stringify(provider.packets[0]), /仅复核测试材料/)
+})
+
+test('加号菜单支持键盘退出，取消分支命令后回到同一份草稿和光标', async (t) => {
+  const { window, app, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '命令入口' })
+  const page = await window(320)
+  const draft = page.getByRole('textbox', { name: '消息', exact: true })
+  const add = button(page, '添加引用、命令或技能')
+  await draft.fill('甲乙丙')
+  await draft.press('Home')
+  await draft.press('ArrowRight')
+  await add.click()
+  const search = page.getByRole('textbox', { name: '筛选候选项' })
+  await search.press('Tab')
+  await page.keyboard.press('Escape')
+  assert.equal(await draft.evaluate((el) => el === document.activeElement), true)
+  await add.click()
+  await search.fill('新建分支')
+  await search.press('Enter')
+  await click(page, '取消')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(await draft.evaluate((el) => el === document.activeElement), true)
+  await page.keyboard.insertText('中')
+  assert.equal(await draft.inputValue(), '甲中乙丙')
+  assert.equal((await session.snapshot()).branches.length, 1)
+  assert.equal(provider.packets.length, 0)
+})
+
+test('用量圆环平时不显示文字，悬停和聚焦才显示比例，详情贴着圆环', async (t) => {
+  const { window, app, provider } = await bench(t)
+  await app.sessions.create({ name: '圆环位置' })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const meter = page.getByRole('button', { name: /上下文已用约 .*%/ })
+  const tip = page.getByRole('tooltip')
+  const panel = page.locator('.context-usage .menu-body')
+  await page.mouse.move(0, 0)
+  assert.equal(await meter.innerText(), '')
+  assert.equal(await tip.count(), 0)
+  await meter.hover()
+  await tip.waitFor()
+  assert.equal(await tip.innerText(), await meter.getAttribute('aria-label'))
+  await shot(page, 'meter-hover')
+  await page.mouse.move(0, 0)
+  await tip.waitFor({ state: 'hidden' })
+  await button(page, '切换模型').focus()
+  await page.keyboard.press('Tab')
+  await tip.waitFor()
+  await page.keyboard.press('Enter')
+  await panel.waitFor()
+  await tip.waitFor({ state: 'hidden' })
+  assert.doesNotMatch(await panel.innerText(), /%|草稿|排队|预设|指令/)
+  await page.keyboard.press('Escape')
+  await panel.waitFor({ state: 'hidden' })
+  assert.equal(await meter.evaluate((e) => document.activeElement === e), true)
+  const draft = '核对实际位置\n'.repeat(7)
+  await input.fill(draft)
+  for (const width of [1440, 920, 375, 320]) {
+    await page.setViewportSize({ width, height: 780 })
+    await meter.click()
+    const box = await meter.boundingBox()
+    const details = await panel.boundingBox()
+    assert.ok(box && details)
+    const gap = box.y - details.y - details.height
+    assert.ok(gap >= 0 && gap <= 10, '弹窗间距 ' + gap)
+    const center = box.x + box.width / 2
+    assert.ok(details.x >= 6 && details.x + details.width <= width - 6)
+    assert.ok(details.x < center && details.x + details.width > center)
+    if (width === 1440) assert.ok(Math.abs(details.x + details.width / 2 - center) < 2)
+    await input.click()
+    await panel.waitFor({ state: 'hidden' })
+  }
+  assert.equal(await input.inputValue(), draft)
+  assert.equal(provider.packets.length, 0)
+})
+
+test('上下文百分比跟随当前分支和模型，区分草稿和未知窗口', async (t) => {
+  const { window, app, provider } = await bench(t, undefined, {
+    connections: [
+      { ...fixture, id: 'large' },
+      { ...fixture, id: 'small', model: 'smaller', contextWindow: 32000 },
+      { ...fixture, id: 'unknown', model: 'unknown-window', contextWindow: undefined },
+    ],
+  })
+  const session = await app.sessions.create({ name: '用量' })
+  await session.fork({ from: { start: session.initialBranchId }, name: '另一个分支' })
+  const page = await window()
+  const usage = page.getByRole('button', { name: /上下文已用约 .*%/ })
+  const percent = async () => Number((await usage.getAttribute('aria-label'))?.match(/(\d+)%/)?.[1])
+  const initial = await percent()
+  assert.ok(initial > 0)
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  await input.fill('x'.repeat(16000))
+  assert.equal(await percent(), initial)
+  assert.equal(provider.packets.length, 0)
+  await input.press('Enter')
+  await page.getByText('收到，已完成复核。').waitFor()
+  await button(page, '上下文已用约 ' + initial + '%').waitFor({ state: 'hidden' })
+  const used = await percent()
+  assert.ok(used > initial + 7)
+  await usage.click()
+  await page.getByText(/64,000 tokens/).waitFor()
+  await shot(page, 'composer-usage')
+  await page.keyboard.press('Escape')
+  await chooseModel(page, 'smaller')
+  await button(page, '上下文已用约 ' + used + '%').waitFor({ state: 'hidden' })
+  assert.ok(Math.abs((await percent()) - used * 2) <= 1)
+  await chooseModel(page, 'unknown-window')
+  const unknown = button(page, '上下文用量未知')
+  await unknown.click()
+  await page.getByText('窗口大小未知').waitFor()
+  await page.keyboard.press('Escape')
+  await click(page, '另一个分支')
+  assert.equal(await percent(), initial)
+  assert.equal(provider.packets.length, 1)
+})
+
+test('已有网关显示参考窗口，可在输入框旁校准，保留草稿且不请求模型', async (t) => {
+  const { window, app, provider } = await bench(t, undefined, { connections: [] })
+  await app.settings.addConnections({
+    provider: 'DemoGW',
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    version: (await app.workspace()).version,
+    remember: true,
+    keyless: true,
+    models: [{ id: 'flash', model: 'demo-lab/deepseek-v4.1-flash', maxTokens: 4096 }],
+  })
+  await app.sessions.create({ name: '窗口', model: 'flash', thinking: 'max' })
+  const page = await window(375)
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  await input.fill('保留这一条草稿')
+  const meter = page.getByRole('button', { name: /上下文已用/ })
+  await meter.click()
+  await page.getByText(/参考 OpenRouter/).waitFor()
+  assert.doesNotMatch(await page.locator('.context-usage .menu-body').innerText(), /%|网关实际|不含草稿/)
+  await page.getByRole('tooltip').waitFor({ state: 'hidden' })
+  await shot(page, 'composer-reference')
+  await click(page, '设置上下文窗口')
+  const field = page.getByLabel('上下文窗口', { exact: true })
+  assert.equal(await field.inputValue(), '')
+  await field.fill('64000')
+  await click(page, '保存设置')
+  await meter.click()
+  await page.getByText(/64,000 tokens/).waitFor()
+  assert.equal(await page.getByText(/参考 OpenRouter/).count(), 0)
+  assert.equal(await input.inputValue(), '保留这一条草稿')
+  assert.equal(provider.packets.length, 0)
+})
+
+test('窄屏运行中加号、模型、用量、停止和发送互不遮挡', async (t) => {
+  const finish = Promise.withResolvers<Response>()
+  const { window, app } = await bench(t, () => finish.promise, {
+    projectAccess: 'write',
+    connections: [
+      {
+        ...fixture,
+        id: 'flash',
+        provider: 'DemoGW',
+        model: 'demo-lab/deepseek-v4.1-flash',
+        contextWindow: undefined,
+      },
+    ],
+  })
+  const session = await app.sessions.create({ name: '组合使用', model: 'flash', thinking: 'max' })
+  const page = await window(320)
+  try {
+    await session.send({ to: session.initialBranchId, text: '检查分页。' })
+    const stop = button(page, '停止分支')
+    await stop.waitFor()
+    const usage = page.getByRole('button', { name: /上下文已用/ })
+    const actions = [
+      button(page, '添加引用、命令或技能'),
+      button(page, '切换模型'),
+      usage,
+      stop,
+      button(page, '发送消息'),
+    ]
+    for (const width of [320, 375, 768, 1280]) {
+      await page.setViewportSize({ width, height: 780 })
+      let edge = 0
+      for (const action of actions) {
+        const box = await action.boundingBox()
+        assert.ok(box && box.x >= edge && box.width > 20 && box.x + box.width <= width)
+        edge = box.x + box.width
+      }
+      const modelText = await button(page, '切换模型').innerText()
+      assert.equal(await usage.locator('svg').isVisible(), true)
+      assert.equal(await usage.innerText(), '')
+      if (width <= 375) assert.doesNotMatch(modelText, /demo-lab/)
+      else assert.match(modelText, /demo-lab\/deepseek-v4.1-flash/)
+      assert.match(modelText, /Max/)
+      await shot(page, 'compose-busy-' + width)
+    }
+    await click(page, '添加引用、命令或技能')
+    await click(page, '文件与分支')
+    await button(page, '进入目录 src').waitFor()
+    await page.keyboard.press('Escape')
+  } finally {
+    finish.resolve(frames('检查完成。'))
+    await session.idle()
+  }
+})
+
+test('工具记录按调用展示命令、文件和输出，保留每次响应的回查入口', async (t) => {
+  const command = "printf 'waited\\n'"
+  const { app, window } = await bench(
+    t,
+    (_, i) => {
+      if (i === 0)
+        return frames('我先核对分支，再检查入口文件和命令输出。', [{ name: 'list_branches', args: {} }])
+      if (i === 1) return frames('', [{ name: 'read', args: { path: 'src/index.ts' } }])
+      if (i === 2) return frames('', [{ name: 'bash', args: { command, timeout: 30 } }])
+      return frames('入口文件已读取。命令执行成功，输出为 `waited`。')
+    },
+    { allowShell: true },
+  )
+  const session = await app.sessions.create({ name: '检查命令输出' })
+  await session.send({
+    to: session.initialBranchId,
+    text: '检查当前分支和入口文件，验证命令能否正常执行。',
+  })
+  await session.idle()
+  const page = await window()
+  const timeline = page.locator('.timeline')
+  await timeline.getByText(/入口文件已读取/).waitFor()
+  const summaries = timeline.locator('.tools summary')
+  assert.equal(await summaries.count(), 3)
+  await shot(page, 'tool-list')
+  assert.equal(await timeline.getByText('查看本轮输入', { exact: true }).count(), 1)
+  assert.equal(await timeline.locator('.agent-entry time:visible').count(), 1)
+  assert.deepEqual(await summaries.allInnerTexts(), ['全部分支', 'src/index.ts', command])
+  assert.equal(await summaries.nth(0).locator('svg.lucide-git-branch').count(), 1)
+  assert.equal(await summaries.nth(1).locator('svg.lucide-file-text').count(), 1)
+  const cmd = summaries.nth(2)
+  assert.equal(await cmd.locator('svg.lucide-square-terminal').count(), 1)
+  assert.match((await cmd.getAttribute('aria-label')) ?? '', /执行命令.*已完成/)
+  assert.ok((await cmd.getAttribute('aria-label'))?.includes(command))
+  assert.equal(await cmd.getAttribute('title'), '执行命令 · 已完成')
+  assert.equal(await cmd.locator('.spin').count(), 0)
+  await cmd.press('Enter')
+  const active = timeline.locator('.tools').nth(2)
+  await active.getByRole('button', { name: '复制命令' }).waitFor()
+  const detail = await active.innerText()
+  assert.ok(detail.includes(command))
+  assert.match(detail, /超时 30 秒/)
+  assert.match(detail, /退出码 0/)
+  assert.doesNotMatch(detail, /"command"|"timeout"|\[退出码/)
+  await active.getByText('waited', { exact: true }).waitFor()
+  await page.mouse.move(0, 0)
+  await shot(page, 'tool-open')
+  await active.getByRole('button', { name: '本轮操作' }).click()
+  await active.getByRole('button', { name: '查看本轮输入' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('heading', { name: '本轮输入' }).waitFor()
+  await dialog.locator('.tools summary').filter({ hasText: 'src/index.ts' }).waitFor()
+  assert.equal(await dialog.getByText(command, { exact: true }).count(), 0)
+  await page.keyboard.press('Escape')
+  await active.getByRole('button', { name: '回查原件' }).click()
+  await dialog.getByText(/waited\s+\[退出码 0\]/).waitFor()
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await shot(page, 'tool-mobile')
+  assert.ok(await timeline.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await cmd.click()
+  await summaries.first().click()
+  await timeline
+    .locator('.tools')
+    .first()
+    .getByText(/起始分支/)
+    .first()
+    .waitFor()
+})
+
+test('工具进行中可单独展开，完成后保留展开状态、失败和完整多行命令', async (t) => {
+  const release = Promise.withResolvers<boolean>()
+  const command = "printf '%s\\n' '开始核对列表中的每一条记录并打印行号' {1..50}\nexit 7"
+  const { app, window } = await bench(
+    t,
+    (_, i) =>
+      i === 0
+        ? frames('', [
+            { name: 'read', args: { path: 'src/index.ts' } },
+            { name: 'bash', args: { command, timeout: 20 } },
+          ])
+        : frames('入口文件可读。命令退出码为 7。'),
+    { allowShell: true, approveCommand: () => release.promise },
+  )
+  const session = await app.sessions.create({ name: '核对多项结果' })
+  const page = await window(320)
+  const timeline = page.locator('.timeline')
+  try {
+    await session.send({ to: session.initialBranchId, text: '读取入口文件，并执行检查。' })
+    const shell = timeline
+      .locator('.call')
+      .filter({ has: page.locator('summary svg.lucide-square-terminal') })
+    const summary = shell.locator('summary')
+    await summary.locator('.spin').waitFor()
+    assert.equal(await summary.innerText(), command.split('\n')[0] + ' …')
+    assert.match((await summary.getAttribute('aria-label')) ?? '', /执行命令.*进行中/)
+    await shot(page, 'tool-in-flight')
+    await summary.click()
+    const input = shell.locator('.command-input pre')
+    await input.waitFor()
+    assert.equal(await input.textContent(), command)
+    assert.equal(await timeline.locator('.tools').count(), 1)
+    assert.equal(await timeline.locator('details[open]').count(), 1)
+    assert.equal(await timeline.getByText('查看本轮输入').count(), 0)
+    await shot(page, 'tool-running')
+    release.resolve(true)
+    await session.idle()
+    await summary.getByText('失败').waitFor()
+    assert.equal(await summary.locator('.spin').count(), 0)
+    assert.equal(await summary.locator('svg.lucide-square-terminal').count(), 1)
+    assert.match((await summary.getAttribute('aria-label')) ?? '', /执行命令.*失败/)
+    await shell.getByText('退出码 7', { exact: true }).waitFor()
+    assert.equal(await input.textContent(), command)
+    assert.equal(await timeline.getByRole('button', { name: '本轮操作' }).count(), 1)
+    assert.match(await shell.locator('.tool-output').innerText(), /49\s+50/)
+    assert.ok(await timeline.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await summary.click()
+    await input.waitFor({ state: 'hidden' })
+    await button(page, '查看新消息').waitFor({ state: 'hidden' })
+    assert.ok(
+      await summary.locator('span').evaluateAll((els) => els.every((el) => el.clientHeight < 26)),
+    )
+    await page.mouse.move(0, 0)
+    await shot(page, 'tool-failed')
+    await summary.click()
+    await shell.getByText('退出码 7', { exact: true }).waitFor()
+    assert.ok(await summary.evaluate((node) => node.getBoundingClientRect().top > 0))
+    await shot(page, 'tool-failed-open')
+  } finally {
+    release.resolve(false)
+  }
+})
+
+test('不同工具操作同一文件时图标可区分，命令从运行到完成不换图标、不移动文字', async (t) => {
+  const file = 'src/index.ts'
+  const release = Promise.withResolvers<boolean>()
+  const steps = [
+    { name: 'read', args: { path: file } },
+    { name: 'edit', args: { path: file, edits: [{ oldText: 'page=1', newText: 'page=2' }] } },
+    { name: 'write', args: { path: file, content: 'export const page = 2\n' } },
+    { name: 'bash', args: { command: 'wc -c src/index.ts' } },
+    { name: 'bash', args: { command: 'cat src/index.ts' } },
+  ]
+  const { app, window } = await bench(
+    t,
+    (_, i) =>
+      steps[i]
+        ? frames(i === 0 ? '我先检查入口文件，再修改并核对结果。' : '', [steps[i]])
+        : frames('已将初始页改为 2，文件内容已核对。'),
+    {
+      allowShell: true,
+      approveCommand: async ({ command }) => (command === 'cat src/index.ts' ? release.promise : true),
+    },
+  )
+  const session = await app.sessions.create({ name: '分页设置' })
+  const page = await window()
+  try {
+    await session.send({ to: session.initialBranchId, text: '把初始页改为 2，确认修改已保存。' })
+    const rows = page.locator('.timeline .tools summary')
+    const last = rows.nth(4)
+    await last.locator('.spin').waitFor()
+    assert.deepEqual(await rows.allInnerTexts(), [
+      file,
+      file,
+      file,
+      'wc -c src/index.ts',
+      'cat src/index.ts',
+    ])
+    const icons = await rows
+      .locator('.tool-symbol > svg:first-child')
+      .evaluateAll((nodes) => nodes.map((n) => n.innerHTML))
+    assert.equal(new Set(icons).size, 4)
+    assert.equal(icons[3], icons[4])
+    for (const [i, name] of ['读取文件', '编辑文件', '写入文件'].entries()) {
+      assert.equal(await rows.nth(i).getAttribute('title'), name + ' · 已完成')
+    }
+    const left = async () => last.locator('bdi').evaluate((el) => el.getBoundingClientRect().left)
+    const position = await left()
+    await shot(page, 'tool-icons')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    assert.equal(
+      await last.locator('.spin').evaluate((el) => getComputedStyle(el).animationName),
+      'none',
+    )
+    release.resolve(true)
+    await session.idle()
+    await last.locator('.spin').waitFor({ state: 'hidden' })
+    assert.equal(await last.getAttribute('title'), '执行命令 · 已完成')
+    assert.equal(await last.innerText(), 'cat src/index.ts')
+    assert.equal(await last.locator('.tool-symbol > svg').innerHTML(), icons[4])
+    assert.equal(await left(), position)
+  } finally {
+    release.resolve(false)
+  }
+})
+
+test('工具记录区分投递回执和命令输出，同轮只保留一份位置与输入菜单', async (t) => {
+  let target = ''
+  const payload = '{"state":"queued","name":"test"}'
+  const { app, window } = await bench(
+    t,
+    (_, i) =>
+      i === 0
+        ? frames('', [
+            { name: 'send_branch', args: { to: target, message: { text: '请核对入口文件。' } } },
+            { name: 'bash', args: { command: `printf '%s' '${payload}'` } },
+          ])
+        : frames('消息已投递。'),
+    { allowShell: true },
+  )
+  const session = await app.sessions.create({ name: '分支配合' })
+  const to = session.initialBranchId
+  target = (await session.fork({ from: { start: to }, name: '复核入口' })).branchId
+  await session.send({ to, text: '请复核分支检查入口文件，并输出测试数据。' })
+  await session.idle()
+  const page = await window()
+  const group = page.locator('.timeline .tools').first()
+  const send = group.locator('.call').first()
+  await send.locator('summary').waitFor()
+  assert.equal(await send.locator('summary').innerText(), '复核入口')
+  assert.equal(await send.locator('summary svg.lucide-send').count(), 1)
+  await send.locator('summary').filter({ hasText: '复核入口' }).click()
+  assert.equal(await group.getByRole('button', { name: '本轮操作' }).count(), 1)
+  await send.getByText('已投递，等待写入').waitFor()
+  await send.getByText('请核对入口文件。', { exact: true }).waitFor()
+  assert.ok(!(await send.innerText()).includes(target))
+  assert.doesNotMatch(await send.innerText(), /"message"|"to"|"state"/)
+  const command = group.locator('.call').last()
+  await command.locator('summary').click()
+  await command.locator('.tool-output').waitFor()
+  assert.equal(await command.locator('.tool-output').textContent(), payload)
+  await shot(page, 'tool-batch')
+  await group.getByRole('button', { name: '本轮操作' }).click()
+  await group.getByRole('button', { name: /查看记录位置/ }).click()
+  await page.getByRole('heading', { name: '记录位置' }).waitFor()
 })
 
 test('工具目标、实际权限与代码块直接可见，段边界不重复任务，最窄屏仍可操作', async (t) => {

@@ -1,9 +1,10 @@
 import { id, requireThat } from '../core/ledger.ts'
 
-export type Access = 'read' | 'locked' | 'write' | 'shell'
+export type Access = 'read' | 'locked' | 'write' | 'shell' | 'trusted'
 export function permission(source: 'terminal' | 'web', current?: Access, next?: Access): Access {
   if (next === undefined) return current ?? 'read'
   if (source === 'web') {
+    if (next === 'trusted' && current === undefined) return next
     requireThat(next === 'read' || next === 'write', 'terminal_required')
     if (current === 'locked') {
       requireThat(next === 'read', 'terminal_required')

@@ -3,8 +3,77 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createTreesCore } from '../../src/core/index.ts'
+import { createTreesCore, type Rows, type Turn } from '../../src/core/index.ts'
 import { openSessionStore } from '../../src/sqlite/index.ts'
+
+test('旧版默认额度用尽后升级清除限制，保留队列和续做位置，重开不自动执行', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'trees-legacy-budget-'))
+  const storage = openSessionStore(dir)
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const sessionId = 'legacy'
+  let runs = 0
+  const options = {
+    model: 'test',
+    sessionId,
+    storage,
+    async execute(io: Turn) {
+      if (runs++ > 0) return void (await io.respond('已恢复'))
+      await io.respond('', [{ id: 'out', name: 'read', args: {} }])
+      await io.startCall('out')
+      await io.finishCall('out', { state: 'done', text: '已读' })
+    },
+  }
+  const old = await createTreesCore({ ...options, initialState: null, maxCalls: 1 })
+  const to = old.initialBranchId
+  await old.send({ to, text: '旧工作' })
+  await old.idle()
+  const queued = await old.send({ to, text: '新要求' })
+  const first = (await old.snapshot()).branches[0]
+  assert.equal(first.stopped, 'call_limit')
+  assert.ok(first.next)
+  await old.close()
+  const initialState = storage.load(sessionId)
+  assert.ok(initialState)
+  const main = initialState.entries.find((e) => e.table === 'session')?.value as Rows['session']
+  main.allowance = { used: 64, limit: 64, guard: 'old' }
+  const tree = await createTreesCore({ ...options, initialState })
+  await tree.idle()
+  const s = await tree.snapshot()
+  assert.equal(s.allowance, undefined)
+  assert.equal(s.branches[0].stopped, undefined)
+  assert.equal(s.branches[0].next, first.next)
+  assert.equal(s.branches[0].paused, true)
+  assert.equal(runs, 1)
+  await assert.rejects(tree.grant('old'), /stale_action/)
+  await tree.control({ branch: to, kind: 'drain', guard: await tree.guard(to, 'drain') })
+  await tree.idle()
+  assert.equal(runs, 2)
+  assert.equal((await tree.delivery(queued.messageId)).state, 'written')
+  await tree.close()
+  const reopened = await createTreesCore({ ...options, initialState: storage.load(sessionId) })
+  assert.equal((await reopened.snapshot()).allowance, undefined)
+  await reopened.close()
+})
+
+test('主动指定的额度即使恰好为 64 也会在重开时保留', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'trees-opt-in-'))
+  const storage = openSessionStore(dir)
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const options = { sessionId: 'budget', model: 'test', storage }
+  const first = await createTreesCore({ ...options, initialState: null, maxCalls: 64 })
+  const quota = (await first.snapshot()).allowance
+  assert.equal(quota?.limit, 64)
+  await first.close()
+  const next = await createTreesCore({ ...options, initialState: storage.load('budget') })
+  assert.deepEqual((await next.snapshot()).allowance, quota)
+  await next.close()
+})
 
 test('SQLite 独占写入，重开后队列、原操作和版本保持一致', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'trees-store-'))

@@ -2,12 +2,28 @@ import { z } from 'zod'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import { reasoningProtocols } from '../policy/connections.ts'
 import type { App, Session } from '../sdk/index.ts'
+import type { ServiceSettings } from '../sdk/settings.ts'
 import { read } from './read.ts'
 import { type Channel, channel } from './session.ts'
 import { key, parse, thinking } from './validate.ts'
 
 const secret = z.string().min(1).max(8192)
 const version = z.number().int().positive()
+const customModel = z.strictObject({
+  id: key,
+  model: key,
+  reasoning: z.enum(reasoningProtocols).optional(),
+  maxTokens: version,
+  contextWindow: version.optional(),
+  maxBatchBytes: version.optional(),
+})
+const customService = {
+  confirmed: z.literal(true),
+  provider: key,
+  baseUrl: z.url(),
+  keyless: z.literal(true).optional(),
+  apiKey: secret.optional(),
+}
 const checked = { id: key, operationId: key, revision: version }
 const change = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('archive'), ...checked, guard: key }),
@@ -20,6 +36,130 @@ const theme = z.strictObject({
   text: z.strictObject({ font: z.enum(['system', 'sans', 'serif']), px: z.number() }),
   code: z.strictObject({ font: key, px: z.number() }),
 })
+export function settingsRequest(
+  settings: App['settings'] | ServiceSettings['settings'],
+  method: string,
+  p: string,
+  body: unknown,
+) {
+  if (p === '/v1/appearance') {
+    if (method === 'GET') return settings.appearance()
+    if (method === 'PUT')
+      return settings.setAppearance(
+        parse(
+          z.strictObject({
+            revision: z.number().nonnegative().int(),
+            value: z.union([theme, z.literal('reset')]),
+          }),
+          body,
+        ),
+      )
+  }
+  if (p === '/v1/default' && method === 'PUT') {
+    const { model, source, version } = parse(
+      z.strictObject({ model: key.nullable(), source: z.enum(['global', 'project']), version: key }),
+      body,
+    )
+    return settings.setDefault(model, source, version)
+  }
+  if (p === '/v1/presets') {
+    if (method === 'GET') return settings.presets()
+    if (method === 'POST') {
+      const args = parse(
+        z.strictObject({
+          preset: key,
+          models: z.array(key).min(1).max(128),
+          remember: z.boolean(),
+          confirmed: z.literal(true),
+          version: key,
+          apiKey: secret.optional(),
+          existing: key.optional(),
+        }),
+        body,
+      )
+      return settings.addPreset(args)
+    }
+  }
+  if (p === '/v1/credentials/forget' && method === 'POST') {
+    const args = parse(z.strictObject({ id: key, version: key, confirmed: z.literal(true) }), body)
+    return settings.forget(args.id, args.version)
+  }
+  if (p === '/v1/credentials' && method === 'POST') {
+    const args = parse(
+      z.strictObject({ id: key, apiKey: secret, version: key, confirmed: z.literal(true) }),
+      body,
+    )
+    return settings.supply(args.id, args.apiKey, args.version)
+  }
+  if (p === '/v1/connections/local-models' && method === 'POST') {
+    const args = parse(z.strictObject({ service: key, confirmed: z.literal(true) }), body)
+    return settings.localModels(args.service)
+  }
+  if (p === '/v1/connections/models' && method === 'POST') {
+    const args = parse(
+      z.strictObject({
+        baseUrl: z.string().min(1),
+        apiKey: secret.optional(),
+        confirmed: z.literal(true),
+      }),
+      body,
+    )
+    return settings.customModels(args.baseUrl, args.apiKey)
+  }
+  if (p === '/v1/connections/probe' && method === 'POST') {
+    const args = parse(
+      z.strictObject({
+        id: key,
+        version: key,
+        thinking: thinking.optional(),
+        confirmed: z.literal(true),
+      }),
+      body,
+    )
+    return settings.probe(args.id, args.version, args.thinking)
+  }
+  if (p === '/v1/retry' && method === 'PUT') {
+    const { version, count, interval } = parse(
+      z.strictObject({ version: key, count: z.number(), interval: z.number() }),
+      body,
+    )
+    return settings.setRetry({ count, interval }, version)
+  }
+  if (p === '/v1/connections/model' && method === 'PUT') {
+    const args = parse(
+      customModel.omit({ model: true }).extend({ version: key, confirmed: z.literal(true) }),
+      body,
+    )
+    return settings.editModel(args)
+  }
+  if (p === '/v1/connections/batch' && method === 'POST') {
+    const { confirmed: _, ...batch } = parse(
+      z.strictObject({
+        ...customService,
+        version: key,
+        remember: z.boolean(),
+        models: z.array(customModel).min(1).max(128),
+      }),
+      body,
+    )
+    return settings.addConnections(batch)
+  }
+  if (p === '/v1/connections' && method === 'POST') {
+    const {
+      confirmed: _,
+      remember,
+      ...connection
+    } = parse(
+      z.strictObject({
+        ...customService,
+        ...customModel.shape,
+        remember: z.boolean().optional(),
+      }),
+      body,
+    )
+    return settings.addConnection(connection, remember)
+  }
+}
 export function router(app: App) {
   const channels = new Map<string, Promise<Channel>>()
   async function get(id: string, created?: Session) {
@@ -41,95 +181,8 @@ export function router(app: App) {
     const { pathname: p, searchParams: q } = url
     const sessions = app.sessions
     if (p === '/v1/browse' && method === 'GET') return app.browse(q.get('parent') ?? '.')
-    if (p === '/v1/appearance') {
-      if (method === 'GET') return app.settings.appearance()
-      if (method === 'PUT')
-        return app.settings.setAppearance(
-          parse(
-            z.strictObject({
-              revision: z.number().nonnegative().int(),
-              value: z.union([theme, z.literal('reset')]),
-            }),
-            body,
-          ),
-        )
-    }
-    if (p === '/v1/default' && method === 'PUT') {
-      const { model, source, version } = parse(
-        z.strictObject({ model: key.nullable(), source: z.enum(['global', 'project']), version: key }),
-        body,
-      )
-      return app.settings.setDefault(model, source, version)
-    }
-    if (p === '/v1/presets') {
-      if (method === 'GET') return app.settings.presets()
-      if (method === 'POST') {
-        const args = parse(
-          z.strictObject({
-            preset: key,
-            models: z.array(key).min(1).max(128),
-            remember: z.boolean(),
-            confirmed: z.literal(true),
-            version: key,
-            apiKey: secret.optional(),
-            existing: key.optional(),
-          }),
-          body,
-        )
-        return app.settings.addPreset(args)
-      }
-    }
-    if (p === '/v1/credentials/forget' && method === 'POST') {
-      const args = parse(z.strictObject({ id: key, version: key, confirmed: z.literal(true) }), body)
-      return app.settings.forget(args.id, args.version)
-    }
-    if (p === '/v1/credentials' && method === 'POST') {
-      const args = parse(
-        z.strictObject({ id: key, apiKey: secret, version: key, confirmed: z.literal(true) }),
-        body,
-      )
-      return app.settings.supply(args.id, args.apiKey, args.version)
-    }
-    if (p === '/v1/connections/local-models' && method === 'POST') {
-      const args = parse(z.strictObject({ service: key, confirmed: z.literal(true) }), body)
-      return app.settings.localModels(args.service)
-    }
-    if (p === '/v1/connections/probe' && method === 'POST') {
-      const args = parse(
-        z.strictObject({
-          id: key,
-          version: key,
-          thinking: thinking.optional(),
-          confirmed: z.literal(true),
-        }),
-        body,
-      )
-      return app.settings.probe(args.id, args.version, args.thinking)
-    }
-    if (p === '/v1/connections' && method === 'POST') {
-      const {
-        confirmed: _,
-        remember,
-        ...connection
-      } = parse(
-        z.strictObject({
-          confirmed: z.literal(true),
-          id: key,
-          provider: key,
-          reasoning: z.enum(reasoningProtocols).optional(),
-          remember: z.boolean().optional(),
-          model: key,
-          baseUrl: z.url(),
-          keyless: z.literal(true).optional(),
-          apiKey: secret.optional(),
-          maxTokens: version,
-          contextWindow: version.optional(),
-          maxBatchBytes: version.optional(),
-        }),
-        body,
-      )
-      return app.settings.addConnection(connection, remember)
-    }
+    const result = settingsRequest(app.settings, method, p, body)
+    if (result !== undefined) return result
     if (p === '/v1/sessions') {
       if (method === 'GET')
         return sessions.list({

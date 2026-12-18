@@ -4,8 +4,126 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { TreesError } from '../../src/core/index.ts'
 import { openTrees } from '../../src/sdk/index.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
+
+test('网关前缀后的完整模型名可以提示参考窗口，不改动实际请求预算', async (t) => {
+  const options = env(t)
+  const app = await openTrees({
+    ...options,
+    connections: [
+      { ...fixture, id: 'flash', model: 'demo-lab/deepseek-v4.1-flash', contextWindow: undefined },
+      { ...fixture, id: 'astra', model: 'codex/gpt-6.3-astra', contextWindow: undefined },
+      { ...fixture, id: 'other', model: 'gateway/gpt-6.3-astra-test', contextWindow: undefined },
+      { ...fixture, id: 'explicit', model: 'gateway/gpt-6-luna', contextWindow: 32000 },
+    ],
+  })
+  t.after(() => app.close())
+  const [flash, astra, other, explicit] = (await app.workspace()).connections
+  assert.deepEqual(flash.windowReference, { provider: 'OpenRouter', window: 1048576 })
+  assert.deepEqual(astra.windowReference, { provider: 'OpenAI', window: 272000 })
+  assert.equal(other.windowReference, undefined)
+  assert.equal(explicit.contextWindow, 32000)
+  assert.equal(explicit.windowReference, undefined)
+  const session = await app.sessions.create({ name: '容量', model: 'flash' })
+  const measured = await session.contextUsage(session.initialBranchId)
+  assert.ok(measured.input)
+  assert.equal(measured.window, undefined)
+  assert.equal(flash.contextWindow, undefined)
+})
+
+test('直接修改自定义模型，不影响同组密钥、默认模型、其他连接和原会话，重启后保留', async (t) => {
+  const options = { ...env(t), connections: [] }
+  const open = () => openTrees(options)
+  let app = await open()
+  t.after(() => app.close())
+  const flash = 'demo-lab/deepseek-v4.1-flash'
+  const version = (await app.workspace()).version
+  await app.settings.addConnections({
+    provider: 'DemoGW',
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    version,
+    remember: true,
+    apiKey: 'temporary-not-persisted',
+    models: [
+      { id: 'flash', model: flash, maxTokens: 4096 },
+      { id: 'astra', model: 'org/gpt-6.3-astra', maxTokens: 4096 },
+    ],
+  })
+  const session = await app.sessions.create({ name: '保留会话', model: 'flash' })
+  const before = await app.workspace()
+  const change = {
+    id: 'flash',
+    version: before.version,
+    reasoning: 'default' as const,
+    maxTokens: 8000,
+    contextWindow: 32000,
+  }
+  await app.settings.editModel(change)
+  const after = await app.workspace()
+  const [first, second] = after.connections
+  assert.ok(first.available && second.available && first.shared === 2 && first.group === second.group)
+  assert.equal(first.model, flash)
+  assert.equal(first.contextWindow, 32000)
+  assert.deepEqual(first.levels, [])
+  assert.deepEqual(second, before.connections[1])
+  assert.equal(before.model, after.model)
+  await assert.rejects(app.settings.editModel(change), /settings_changed/)
+  await assert.rejects(
+    app.settings.editModel({ ...change, version: after.version, maxTokens: 40000 }),
+    /invalid_limit/,
+  )
+  assert.equal((await app.workspace()).version, after.version)
+  assert.ok(
+    !readFileSync(join(options.dataDir, 'settings.json'), 'utf8').includes('temporary-not-persisted'),
+  )
+  await app.close()
+  app = await open()
+  const reopened = await app.workspace()
+  assert.deepEqual(reopened.connections[0].levels, [])
+  assert.equal(reopened.connections[0].available, false)
+  assert.equal((await (await app.sessions.open(session.id)).snapshot()).branches[0].model, 'flash')
+  await app.settings.editModel({ ...change, version: reopened.version, reasoning: undefined })
+  assert.deepEqual((await app.workspace()).connections[0].levels, ['off', 'low', 'high', 'max'])
+})
+
+test('自动重试次数、间隔重启后有效，次数为零立即保留失败，恢复后不重复写入消息', async (t) => {
+  const options = env(t)
+  const f = capture((_, i) => (i === 2 ? frames('已恢复') : new Response('busy', { status: 503 })))
+  const open = () => openTrees({ ...options, fetch: f.fetch })
+  let app = await open()
+  t.after(() => app.close())
+  const { version, retry } = await app.workspace()
+  assert.deepEqual(retry, { count: 3, interval: 3 })
+  for (const value of [
+    { count: -1, interval: 1 },
+    { count: 3, interval: 0 },
+    { count: 0.5, interval: 1 },
+    { count: 4, interval: 301 },
+  ]) {
+    await assert.rejects(app.settings.setRetry(value, version), /invalid_retry/)
+  }
+  await app.settings.setRetry({ count: 0, interval: 1 }, version)
+  await assert.rejects(app.settings.setRetry({ count: 1, interval: 1 }, version), /settings_changed/)
+  await app.close()
+  app = await open()
+  assert.deepEqual((await app.workspace()).retry, { count: 0, interval: 1 })
+  const s = await app.sessions.create({ name: '验证恢复' })
+  const branch = s.initialBranchId
+  await s.send({ to: branch, text: '继续' })
+  await s.idle()
+  assert.equal(f.packets.length, 1)
+  assert.equal((await s.snapshot()).branches[0].state, 'stopped')
+  await app.settings.setRetry({ count: 1, interval: 1 }, (await app.workspace()).version)
+  await s.control({ kind: 'continue', branch, guard: await s.guard(branch, 'continue') })
+  await s.idle()
+  assert.equal(f.packets.length, 3)
+  assert.deepEqual(
+    (await s.history({ current: branch })).map((l) => l.text),
+    ['继续', '已恢复'],
+  )
+})
 
 function env(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), 'trees-app-')),
@@ -16,6 +134,32 @@ function env(t: TestContext) {
   writeFileSync(join(workspace, 'AGENTS.md'), '约定测试')
   return { home, workspace, dataDir, trusted: true, connections: [{ id: 'local', ...fixture }] }
 }
+test('默认长任务可以连续执行超过 64 轮，重开后仍能继续使用同一会话', async (t) => {
+  const options = env(t)
+  const f = capture((_, i) =>
+    i < 65
+      ? frames('', [{ name: 'read', id: 'read-' + i, args: { path: 'AGENTS.md' } }])
+      : frames('已完成'),
+  )
+  const open = () => openTrees({ ...options, fetch: f.fetch })
+  let app = await open()
+  t.after(() => app.close())
+  const session = await app.sessions.create({ name: '长任务' })
+  const to = session.initialBranchId
+  await session.send({ to, text: '重复核对文件' })
+  await session.idle()
+  assert.equal(f.packets.length, 66)
+  assert.equal((await session.snapshot()).allowance, undefined)
+  assert.equal((await session.history({ current: to })).at(-1)?.text, '已完成')
+  await app.close()
+  app = await open()
+  const restored = await app.sessions.open(session.id)
+  await restored.send({ to, text: '继续核对' })
+  await restored.idle()
+  assert.equal(f.packets.length, 67)
+  assert.equal((await restored.snapshot()).allowance, undefined)
+})
+
 test('多面板共用一个执行实例，释放面板后会话继续，目录操作幂等，重开仍有旧凭据', async (t) => {
   const options = env(t)
   const f = capture(() => frames('已读'))
@@ -419,6 +563,43 @@ test('新建过程中目录被换成项目链接，立即保留失败原因，�
   }
 })
 
+test('模型请求区分命令未获准和工具未找到，项目工具需明确选用', async (t) => {
+  const options = env(t)
+  const bin = join(options.workspace, '.venv/bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'trees-probe'), '#!/bin/sh\necho project-version\n', { mode: 0o700 })
+  const commands = ['trees-denied', 'trees-probe', './.venv/bin/trees-probe']
+  const reviewed: string[] = []
+  const f = capture((_, i) =>
+    i < commands.length
+      ? frames('', [{ id: 'tool-' + i, name: 'bash', args: { command: commands[i] } }])
+      : frames('核对完成'),
+  )
+  const app = await openTrees({
+    ...options,
+    allowShell: true,
+    commandSearchPath: join(options.home, 'user-bin'),
+    async approveCommand({ command }) {
+      reviewed.push(command)
+      return command !== 'trees-denied'
+    },
+    fetch: f.fetch,
+  })
+  t.after(() => app.close())
+  const s = await app.sessions.create({ name: '核对命令' })
+  await s.send({ to: s.initialBranchId, text: '分别核对两项工具' })
+  await s.idle()
+  assert.deepEqual(reviewed, commands)
+  const results = f.packets.slice(1).map((p) => p.messages.at(-1)?.content ?? '')
+  assert.match(results[0], /effect_denied/)
+  assert.match(results[1], /退出码 127/)
+  assert.match(results[2], /project-version/)
+  const guidance = f.packets[0].messages[0].content
+  assert.match(guidance, /effect_denied/)
+  assert.match(guidance, /command -v/)
+  assert.doesNotMatch(guidance, /user-bin/)
+})
+
 test('只读工作区只提供读取工具，拒绝变更项目默认值，不能同时打开命令', async (t) => {
   const options = { ...env(t), readOnly: true }
   await assert.rejects(openTrees({ ...options, allowShell: true }), /invalid_permissions/)
@@ -435,6 +616,7 @@ test('只读工作区只提供读取工具，拒绝变更项目默认值，不�
   assert.ok(names.includes('read'))
   assert.ok(!names.some((n) => ['edit', 'write', 'bash'].includes(n)))
   assert.match(f.packets[0].messages[0].content, /只读/)
+  assert.doesNotMatch(f.packets[0].messages[0].content, /command -v/)
 })
 
 test('会话目录库及附属日志不能链接到其他文件', async (t) => {
@@ -548,6 +730,122 @@ test('手动读取本机模型仅访问内置的回环列表，异常、重复�
   await assert.rejects(app.settings.localModels('ollama'), /local_unavailable/)
   assert.equal((await app.workspace()).connections.length, 1)
 })
+test('自定义模型列表只用本次提供的凭据，不自动添加连接或沿用密钥', async (t) => {
+  const requests: { url: string; headers: Record<string, string> }[] = []
+  const options = env(t)
+  const app = await openTrees({
+    ...options,
+    fetch: async (url, init) => {
+      requests.push({ url: String(url), headers: Object.fromEntries(new Headers(init?.headers)) })
+      assert.equal(init?.method, 'GET')
+      assert.equal(init?.credentials, 'omit')
+      assert.equal(init?.redirect, 'error')
+      assert.equal(init?.body, undefined)
+      return Response.json({ data: [{ id: 'relay/demo', owner: 'private' }, { id: 'relay/demo' }] })
+    },
+  })
+  t.after(() => app.close())
+  const initial = await app.workspace()
+  const base = 'https://relay.example/custom/v1/'
+  assert.deepEqual(await app.settings.customModels(base, 'manual-key'), ['relay/demo'])
+  assert.deepEqual(await app.settings.customModels(base), ['relay/demo'])
+  assert.deepEqual(requests, [
+    {
+      url: 'https://relay.example/custom/v1/models',
+      headers: { accept: 'application/json', authorization: 'Bearer manual-key' },
+    },
+    { url: 'https://relay.example/custom/v1/models', headers: { accept: 'application/json' } },
+  ])
+  assert.equal((await app.workspace()).version, initial.version)
+})
+
+test('读取目录遵守自定义地址和凭据限制，回环与 HTTPS 根地址使用 /v1', async (t) => {
+  const requests: string[] = []
+  const app = await openTrees({
+    ...env(t),
+    fetch: async (url) => {
+      requests.push(String(url))
+      return Response.json({ data: [] })
+    },
+  })
+  t.after(() => app.close())
+  const read = app.settings.customModels
+  for (const address of [
+    'http://relay.example',
+    'https://demo:password@relay.example',
+    'https://relay.example?query',
+    'https://relay.example#fragment',
+  ])
+    await assert.rejects(read(address), /invalid_endpoint/)
+  const base = 'https://relay.example'
+  await assert.rejects(read(base, 'bad\nkey'), /invalid_credential/)
+  for (const path of ['private/key', 'private%2Fkey'])
+    await assert.rejects(read(base + '/' + path, 'private/key'), /credential_in_profile/)
+  assert.deepEqual(requests, [])
+  await read(base)
+  await read('http://127.0.0.1:2345/')
+  assert.deepEqual(requests, ['https://relay.example/v1/models', 'http://127.0.0.1:2345/v1/models'])
+})
+
+test('自定义目录不回显密钥和上游诊断信息，并限制返回体与模型数', async (t) => {
+  const base = 'https://relay.example'
+  let response = () =>
+    Response.json({
+      data: [
+        { id: 'prefix-private/key' },
+        { id: 'private%2Fkey' },
+        { id: 'bad\u202ename' },
+        { id: 'm'.repeat(241) },
+        { id: 'safe', metadata: 'private/key' },
+      ],
+    })
+  const app = await openTrees({ ...env(t), fetch: async () => response() })
+  t.after(() => app.close())
+  const read = () => app.settings.customModels(base, 'private/key')
+  assert.deepEqual(await read(), ['safe'])
+  response = () => Response.json({ data: [{ id: 'x' }, { id: 'model-x' }] })
+  assert.deepEqual(await app.settings.customModels(base, 'x'), ['model-x'])
+  response = () => Response.json({ data: Array.from({ length: 600 }, (_, i) => ({ id: 'm' + i })) })
+  assert.equal((await read()).length, 512)
+  response = () => Response.json({ data: [], metadata: 'x'.repeat(512 * 1024) })
+  await assert.rejects(read(), { message: 'invalid_model_list' })
+  response = () => new Response('private/key')
+  await assert.rejects(read(), { message: 'invalid_model_list' })
+  response = () => new Response('private/key', { status: 401 })
+  await assert.rejects(read(), { message: 'unauthorized' })
+  response = () => new Response('private/key', { status: 404 })
+  await assert.rejects(read(), { message: 'catalog_unavailable' })
+  response = () => {
+    throw Error('private/key')
+  }
+  await assert.rejects(read(), { message: 'catalog_unavailable' })
+  response = () => {
+    throw new TreesError('transport_error', 'private/key')
+  }
+  await assert.rejects(read(), { message: 'catalog_unavailable' })
+})
+
+test('未信任工作区不查询模型，关闭工作区后丢弃迟到的目录', async (t) => {
+  const options = env(t)
+  const base = 'https://relay.example'
+  const response = Promise.withResolvers<Response>()
+  const signals: AbortSignal[] = []
+  const fetcher: typeof fetch = async (_, init) => {
+    if (init?.signal) signals.push(init.signal)
+    return response.promise
+  }
+  const untrusted = await openTrees({ ...options, trusted: false, fetch: fetcher })
+  await assert.rejects(untrusted.settings.customModels(base), /untrusted_workspace/)
+  assert.equal(signals.length, 0)
+  await untrusted.close()
+  const app = await openTrees({ ...options, fetch: fetcher })
+  const pending = app.settings.customModels(base)
+  await app.close()
+  assert.equal(signals[0].aborted, true)
+  response.resolve(Response.json({ data: [{ id: 'late' }] }))
+  await assert.rejects(pending, /closed/)
+})
+
 test('测试连接仅发送一次短提示，遵守模型档位和授权版本，不带项目材料、工具，不回传正文或写入会话', async (t) => {
   const requests: Record<string, unknown>[] = []
   const config = env(t)

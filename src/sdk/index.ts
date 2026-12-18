@@ -11,14 +11,13 @@ import {
 } from '../core/index.ts'
 import { id, requireThat } from '../core/ledger.ts'
 import { createPi, type PiOptions } from '../pi/index.ts'
-import { localModels } from '../pi/local-catalog.ts'
-import { providerCatalog, resolveModel } from '../pi/providers.ts'
+import { resolveModel } from '../pi/providers.ts'
 import type { ApproveCommand } from '../policy/project-access.ts'
 import { openSessionStore, type SessionStore } from '../sqlite/index.ts'
-import { preferences } from './appearance.ts'
 import { type Checked, describe, type Listing, openCatalog } from './catalog.ts'
 import { type Configuration, connectionScope, openConfiguration } from './configuration.ts'
 import { lifecycle } from './lifecycle.ts'
+import { openServiceSettings, settingsFor } from './settings.ts'
 import { workspaceTools } from './workspace-tools.ts'
 
 export type { SessionInfo } from './catalog.ts'
@@ -26,6 +25,7 @@ export type { Profile } from './configuration.ts'
 export type { WorkspaceEffect } from './workspace-tools.ts'
 
 export interface AppOptions extends Configuration {
+  commandSearchPath?: string
   approveCommand?: ApproveCommand
   allowEffect?: (effect: import('./workspace-tools.ts').WorkspaceEffect) => boolean
   fetch?: typeof fetch
@@ -41,10 +41,12 @@ export function openTrees(options: AppOptions) {
 }
 export function createWorkspaceOpener(options: Omit<AppOptions, 'workspace'>) {
   const profiles = connectionScope()
-  return (
+  const open = (
     workspace: string,
     permissions?: Pick<AppOptions, 'allowShell' | 'readOnly' | 'approveCommand'>,
   ) => openApplication({ ...options, ...permissions, workspace }, profiles)
+  open.settings = (notify: () => void) => openServiceSettings(options, profiles, notify)
+  return open
 }
 async function openApplication(options: AppOptions, profiles: ReturnType<typeof connectionScope>) {
   const config = await openConfiguration(options, profiles)
@@ -54,6 +56,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const files = workspaceTools(options.workspace, {
     lifetime: stopChecks.signal,
     allowShell: config.allowShell,
+    commandSearchPath: options.commandSearchPath,
     readOnly: config.readOnly,
     readSkill: config.readSkill,
     allowEffect: options.allowEffect,
@@ -90,6 +93,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const adapter = createPi({
     parallelism: options.parallelism,
     responseLimits: options.responseLimits,
+    retry: config.retry,
     connection: (model) => config.connection(model),
     toolSchemas: files.toolSchemas,
     instructions: (io) => {
@@ -126,7 +130,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         model,
         modelTarget: config.modelTarget,
         thinking: creating?.thinking,
-        maxCalls: options.maxCalls ?? 64,
+        maxCalls: options.maxCalls,
         pageChars: options.pageChars,
         ...adapter,
       })
@@ -241,6 +245,10 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         check()
         return tree.impact()
       },
+      async contextUsage(branch: string) {
+        check()
+        return tree.contextUsage(branch)
+      },
       async guard(...args: Parameters<Tree['guard']>) {
         check()
         return tree.guard(...args)
@@ -314,8 +322,8 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       files.checkRoot()
       return config.view(false)
     },
-    async busy() {
-      return (await Promise.all(sessions.values())).some(({ tree }) => tree.busy())
+    async busy({ includeStorage = false } = {}) {
+      return (await Promise.all(sessions.values())).some(({ tree }) => tree.busy(includeStorage))
     },
     async browse(parent?: string) {
       verify()
@@ -327,55 +335,14 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         listeners.delete(listener)
       }
     },
-    settings: {
-      ...preferences(catalog, notify),
-      presets: providerCatalog,
-      async localModels(service: string) {
-        verify()
-        requireThat(!closed, 'closed')
-        return localModels(service, options.fetch ?? fetch, stopChecks.signal)
-      },
-      async probe(id: string, version: string, thinking?: Thinking) {
-        verify()
-        requireThat(!closed, 'closed')
-        requireThat(config.view(false).version === version, 'settings_changed')
-        const result = await adapter.probe(id, thinking, stopChecks.signal)
-        requireThat(config.view(false).version === version, 'settings_changed')
-        return result
-      },
-      async addPreset(...args: Parameters<typeof config.addPreset>) {
-        verify()
-        const view = config.addPreset(...args)
-        notify()
-        return view
-      },
-      async forget(...args: Parameters<typeof config.forget>) {
-        verify()
-        const view = config.forget(...args)
-        adapter.forgetContinuations()
-        notify()
-        return view
-      },
-      async setDefault(...args: Parameters<typeof config.setDefault>) {
-        verify()
-        const view = config.setDefault(...args)
-        notify()
-        return view
-      },
-      async supply(...args: Parameters<typeof config.supply>) {
-        verify()
-        const view = config.supply(...args)
-        adapter.forgetContinuations()
-        notify()
-        return view
-      },
-      async addConnection(...args: Parameters<typeof config.addConnection>) {
-        verify()
-        const view = config.addConnection(...args)
-        notify()
-        return view
-      },
-    },
+    settings: settingsFor(config, {
+      catalog,
+      adapter,
+      notify,
+      verify,
+      signal: stopChecks.signal,
+      fetcher: options.fetch,
+    }),
     sessions: {
       ...life.methods,
       async create({

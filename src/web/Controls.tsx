@@ -1,32 +1,27 @@
 import { useState } from 'react'
 import { useLoad } from './live.ts'
-import { Effort } from './ModelChoice.tsx'
+import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
 import type { Branch, EditTarget, Impact, PickRange, Segment } from './types.ts'
-import { Load, lookup, Modal, modelTitle, short, TextArea, useDialogs, useSite, useTree } from './ui.tsx'
+import {
+  contextLabels,
+  Load,
+  lookup,
+  Modal,
+  recordCount,
+  short,
+  TextArea,
+  useDialogs,
+  useSite,
+  useTree,
+} from './ui.tsx'
 
-export function ModelSelect({ value, set }: { value: string; set: (s: string) => void }) {
-  const { space } = useTree(),
-    { open } = useDialogs()
+function ManageModels() {
+  const { open } = useDialogs()
   return (
-    <div className="row field-row">
-      <label className="field grow">
-        模型
-        <select value={value} onChange={(e) => set(e.target.value)}>
-          {!space.connections.some((x) => x.id === value) && (
-            <option value={value}>{modelTitle(space, value)}</option>
-          )}
-          {space.connections.map((m) => (
-            <option key={m.id} value={m.id} disabled={!m.available}>
-              {modelTitle(space, m.id)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button type="button" className="secondary" onClick={() => open(<Settings initial="models" />)}>
-        管理连接
-      </button>
-    </div>
+    <button type="button" className="secondary" onClick={() => open(<Settings initial="models" />)}>
+      管理连接
+    </button>
   )
 }
 function Recipient({ from, value, set }: { from: Branch; value: string; set: (s: string) => void }) {
@@ -142,15 +137,22 @@ export function ControlDialog({ kind, target: b }: { kind: ActionKind; target: B
           ) : (
             <p>只修改「{lookup(s, b.id)}」下一轮使用的模型。已发出的请求不受影响。</p>
           )}
-          <ModelSelect
-            value={model}
-            set={(m) => {
-              choose(m)
-              selectLevel(m === b.model && !reviewTarget ? b.thinking : undefined)
-            }}
-          />
-          <Effort model={selected} value={thinking} change={selectLevel} />
-          <p className="muted">消息和读取的项目材料将发送至 {selected?.baseUrl ?? '所选的模型服务'}。</p>
+          <div className="row start-choices">
+            <ModelChoice
+              space={space}
+              value={model}
+              thinking={thinking}
+              change={(id, level) => {
+                choose(id)
+                selectLevel(level)
+              }}
+              disabled={!space.connections.length}
+            />
+            <ManageModels />
+          </div>
+          {reviewTarget && selected && (
+            <p className="muted">确认后，消息和读取的项目材料将发送至 {selected.baseUrl}。</p>
+          )}
         </>
       )}
       {kind === 'stop' && (
@@ -198,7 +200,7 @@ export function EditDialog({
   from: Branch
   range: PickRange
 }) {
-  const { snapshot: s, writable, read, control, visit, inspect } = useTree(),
+  const { snapshot: s, space, writable, read, control, visit, inspect } = useTree(),
     { notify } = useSite()
   const root = mode === 'blank',
     forking = root || mode === 'fork',
@@ -222,9 +224,7 @@ export function EditDialog({
   const start = rows[i],
     end = rows[j]
   const chosen = rows.slice(forking ? 0 : i, j + 1)
-  const title = { fork: '分叉', blank: '新建分支', replace: '压缩上下文', sendSummary: '选段发摘要' }[
-    mode
-  ]
+  const title = { fork: '分叉', blank: '新建分支', replace: '压缩上下文', sendSummary: '发送摘要' }[mode]
   const commit = async () => {
     if (forking) {
       const result = await control(
@@ -263,9 +263,9 @@ export function EditDialog({
     }
   }
   const invalid = !writable || (!root && (!start || !end || j < i)) || (sending && !to)
-  const options = rows.map((r, n) => (
-    <option key={r.id} value={r.id}>
-      第 {n + 1} 段 · {r.preview.slice(0, 36)}
+  const options = contextLabels(s, rows).map(({ choice }, n) => (
+    <option key={rows[n].id} value={rows[n].id}>
+      {choice}
     </option>
   ))
   return (
@@ -298,10 +298,10 @@ export function EditDialog({
           <Load error={error} />
         ) : (
           <>
-            <div className="row field-row">
+            <div className="row field-row context-range">
               {!forking && (
                 <label className="field grow">
-                  起始段
+                  开始位置
                   <select
                     value={start?.id}
                     onChange={(e) => {
@@ -314,7 +314,7 @@ export function EditDialog({
                 </label>
               )}
               <label className="field grow">
-                {forking ? '继承到' : '结束段'}
+                {forking ? '继承到' : '结束位置'}
                 <select
                   value={end?.id}
                   onChange={(e) => {
@@ -330,7 +330,8 @@ export function EditDialog({
             <section className="selection-info">
               <div className="row">
                 <b>
-                  {chosen.length} 段 · {chosen.reduce((n, x) => n + x.count, 0)} 条记录
+                  {forking ? '将继承 ' : '已选 '}
+                  {recordCount(chosen)}
                 </b>
                 <span className="grow" />
                 {!forking && (
@@ -367,7 +368,7 @@ export function EditDialog({
                 </p>
               )}
               {mode === 'replace' && range.source !== live.source && (
-                <p>当前路径已更新。确认后包含原末段内新增的内容。原节点已被重建时需要重选。</p>
+                <p>对话已更新。确认时会包含所选内容中新追加的回复。如果原来的位置已失效，请重新选择。</p>
               )}
               {sending && <p>固定所选原文，从当前末端 {short(live.tip.record)} 投递。</p>}
             </section>
@@ -375,7 +376,16 @@ export function EditDialog({
         ))}
       {forking ? (
         <>
-          <ModelSelect value={model} set={choose} />
+          <div className="row start-choices">
+            <ModelChoice
+              space={space}
+              value={model}
+              change={choose}
+              modelsOnly
+              disabled={!space.connections.length}
+            />
+            <ManageModels />
+          </div>
           <TextArea label="首条任务（可选）" placeholder="留空只创建分支" value={task} set={assign} />
         </>
       ) : (

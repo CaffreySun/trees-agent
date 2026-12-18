@@ -1,37 +1,41 @@
-import {
-  ArrowUp,
-  Box,
-  ChevronDown,
-  FilePenLine,
-  Folder,
-  PenLine,
-  ShieldAlert,
-  ShieldCheck,
-} from 'lucide-react'
-import { useId, useState } from 'react'
+import { ArrowUp, FilePenLine, Folder, PenLine, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { useRef, useState } from 'react'
 import type { Snapshot } from '../protocol/index.ts'
 import { command, describe, Fault, request, sessionPath, uncertain } from './client.ts'
-import { Effort } from './ModelChoice.tsx'
+import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
 import type { Opening } from './state/input.ts'
 import type { Space } from './types.ts'
-import { Icon, Modal, modelTitle, useDialogs, useSite } from './ui.tsx'
+import { Icon, Modal, useDialogs, useSite } from './ui.tsx'
 
 export function Access() {
   const { space } = useSite()
   const { open } = useDialogs()
-  const title = space.allowShell ? '已启用本机命令' : space.readOnly ? '项目只读' : '项目可读写'
+  const trusted = space.access === 'trusted'
+  const title = trusted
+    ? '已信任'
+    : space.allowShell
+      ? '已启用本机命令'
+      : space.readOnly
+        ? '项目只读'
+        : '项目可读写'
   return (
     <button
       type="button"
       className="access"
       aria-label={title}
-      data-shell={space.allowShell}
-      data-access={space.allowShell ? '命令' : space.readOnly ? '只读' : '可写'}
+      data-shell={space.allowShell && !trusted}
+      data-access={trusted ? '已信任' : space.allowShell ? '命令' : space.readOnly ? '只读' : '可写'}
       onClick={() => open(<Settings initial="project" />)}
-      title={title + ' · 查看项目权限'}
+      title={(trusted ? '已信任 · 可读写文件、直接执行本机命令' : title) + ' · 查看项目权限'}
     >
-      {space.allowShell ? <ShieldAlert /> : space.readOnly ? <ShieldCheck /> : <FilePenLine />}
+      {trusted || space.readOnly ? (
+        <ShieldCheck />
+      ) : space.allowShell ? (
+        <ShieldAlert />
+      ) : (
+        <FilePenLine />
+      )}
       <span>{title}</span>
     </button>
   )
@@ -117,62 +121,25 @@ function useOpening(target: Space) {
   }
 }
 
-function Choice({
-  state,
-  compact = false,
-}: {
-  state: ReturnType<typeof useOpening>
-  compact?: boolean
-}) {
+function Choice({ state, onChoose }: { state: ReturnType<typeof useOpening>; onChoose?: () => void }) {
   const { draft, space, selected, prepare } = state
   const { open } = useDialogs()
   const frozen = !!draft.operationId
-  const id = useId()
-  const picker = (
-    <select
-      id={id}
-      aria-label="模型"
-      disabled={frozen}
-      value={selected?.id ?? ''}
-      onChange={(e) => prepare({ model: e.target.value, thinking: undefined })}
-    >
-      {!selected && (
-        <option value="" disabled>
-          选择模型
-        </option>
-      )}
-      {space.connections.map((c) => (
-        <option value={c.id} key={c.id} disabled={!c.available}>
-          {modelTitle(space, c.id)} · {c.baseUrl}
-        </option>
-      ))}
-    </select>
-  )
   return (
     <>
-      {space.connections.length > 0 &&
-        (compact ? (
-          <div
-            className="effort start-model"
-            title={modelTitle(space, selected?.id) + ' · ' + (selected?.baseUrl ?? '')}
-          >
-            <Box />
-            <span className="cut">{selected?.available ? selected.model : '选择可用模型'}</span>
-            <ChevronDown />
-            {picker}
-          </div>
-        ) : (
-          <label htmlFor={id} className="field grow">
-            模型{picker}
-          </label>
-        ))}
-      <Effort
-        compact={compact}
-        model={selected}
-        value={draft.thinking}
-        change={(thinking) => prepare({ thinking })}
-        disabled={frozen || !selected?.available}
-      />
+      {space.connections.length > 0 && (
+        <ModelChoice
+          key={space.id}
+          space={space}
+          value={selected?.id}
+          thinking={draft.thinking}
+          change={(model, thinking) => {
+            prepare({ model, thinking })
+            onChoose?.()
+          }}
+          disabled={frozen}
+        />
+      )}
       {!frozen && !selected?.available && (
         <button
           type="button"
@@ -246,6 +213,7 @@ export function QuickStart() {
     selected,
   } = state
   const [busy, setBusy] = useState(false)
+  const taskInput = useRef<HTMLTextAreaElement>(null)
   function review() {
     open(<CreateSession space={space} />)
   }
@@ -268,6 +236,7 @@ export function QuickStart() {
       )}
       <div className="starter">
         <textarea
+          ref={taskInput}
           rows={3}
           aria-label="新会话任务"
           value={task}
@@ -283,7 +252,7 @@ export function QuickStart() {
           onChange={(e) => prepare({ task: e.target.value })}
         />
         <div className="row compose-actions">
-          <Choice state={state} compact />
+          <Choice state={state} onChoose={() => taskInput.current?.focus()} />
           <span className="grow" />
           <Icon
             label={operationId && !busy ? '核对会话' : '开始任务'}
@@ -300,12 +269,6 @@ export function QuickStart() {
           <PenLine />
           <span className="cut">{operationId ? '核对创建结果' : name || '命名或新建空会话'}</span>
         </button>
-        <span className="grow" />
-        {selected && (
-          <small className="cut" title={selected.baseUrl}>
-            {selected.baseUrl}
-          </small>
-        )}
       </div>
     </>
   )

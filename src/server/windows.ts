@@ -39,7 +39,7 @@ export function windows(active: (client: string) => boolean) {
       wait.finish(accept ? 'switched' : 'busy')
       return { ok: true }
     },
-    async activate(workspace: string): Promise<Outcome> {
+    async activate(workspace?: string): Promise<Outcome> {
       const destination = [...connected]
         .filter(([, w]) => active(w.client))
         .sort((a, b) => b[1].order - a[1].order)[0]

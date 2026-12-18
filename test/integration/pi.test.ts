@@ -4,6 +4,170 @@ import { createTreesCore } from '../../src/core/index.ts'
 import { createPi } from '../../src/pi/index.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
 
+test('网关在流内报告推理长度耗尽时提示调整输出预留，不重发或保存推理正文', async (t) => {
+  const response = [
+    { choices: [{ index: 0, delta: { role: 'assistant', reasoning_content: 'private trace' } }] },
+    { error: { type: 'length_error', message: 'finish_reason length during reasoning' } },
+  ]
+  const f = capture(
+    () =>
+      new Response(response.map((x) => 'data: ' + JSON.stringify(x) + '\n\n').join(''), {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+  )
+  const tree = await createTreesCore({
+    model: 'm',
+    thinking: 'max',
+    ...createPi({
+      connection: () => ({ ...fixture, model: 'org/deepseek-v4.1-flash' }),
+      fetch: f.fetch,
+    }),
+  })
+  t.after(() => tree.close())
+  const to = tree.initialBranchId
+  await tree.send({ to, text: '继续' })
+  await tree.idle()
+  assert.equal((await tree.snapshot()).branches[0].stopped, 'output_limit')
+  assert.equal(f.packets.length, 1)
+  assert.equal((await tree.history({ current: to })).length, 1)
+})
+
+test('网关已返回 200 后报告上游超时、断流或过载仍可重试，参数错误和未知拒绝保持暂停', async () => {
+  const cases = [
+    ['upstream request timeout', true],
+    ['unexpected EOF', true],
+    ['server overloaded, please retry', true],
+    ['upstream 502 Bad Gateway', true],
+    ['上游服务繁忙，请稍后重试', true],
+    ['invalid_request_error: invalid timeout parameter', false],
+    ['access denied', false],
+  ] as const
+  await Promise.all(
+    cases.map(async ([message, retry]) => {
+      const f = capture((_, i) =>
+        i
+          ? frames('恢复')
+          : new Response('data: ' + JSON.stringify({ error: { message } }) + '\n\n', {
+              headers: { 'content-type': 'text/event-stream' },
+            }),
+      )
+      const tree = await createTreesCore({
+        model: 'm',
+        ...createPi({
+          connection: () => fixture,
+          fetch: f.fetch,
+          retry: () => ({ count: 1, interval: 1 }),
+        }),
+      })
+      try {
+        const to = tree.initialBranchId
+        await tree.send({ to, text: '开始' })
+        await tree.idle()
+        assert.equal(f.packets.length, retry ? 2 : 1, message)
+        assert.deepEqual(
+          (await tree.history({ current: to })).map((l) => l.text),
+          retry ? ['开始', '恢复'] : ['开始'],
+        )
+      } finally {
+        await tree.close()
+      }
+    }),
+  )
+})
+
+test('网络异常和限流在同一轮重试，遵守 Retry-After，工具只运行一次，额度只扣一次', async () => {
+  const sent: number[] = []
+  const provider = capture((_, i) => {
+    sent.push(Date.now())
+    if (i === 0) throw new TypeError('fetch failed')
+    if (i === 1) return new Response('busy', { status: 429, headers: { 'Retry-After': '2' } })
+    if (i === 2) return frames('', [{ name: 'check', args: {} }])
+    return frames('完成')
+  })
+  let count = 0
+  const tree = await createTreesCore({
+    model: 'm',
+    maxCalls: 2,
+    ...createPi({
+      connection: () => fixture,
+      fetch: provider.fetch,
+      retry: () => ({ count: 2, interval: 1 }),
+      tools: () => [
+        {
+          name: 'check',
+          label: '验证',
+          description: '验证',
+          parameters: { type: 'object', properties: {} },
+          async execute() {
+            count++
+            return { content: [{ type: 'text', text: '执行成功' }], details: {} }
+          },
+        },
+      ],
+    }),
+  })
+  try {
+    const to = tree.initialBranchId
+    await tree.send({ to, text: '核对' })
+    await tree.idle()
+    assert.equal(sent.length, 4)
+    assert.ok(sent[1] - sent[0] >= 950 && sent[2] - sent[1] >= 1950)
+    assert.equal(count, 1)
+    assert.deepEqual(
+      (await tree.history({ current: to })).map((x) => x.text),
+      ['核对', '', '完成'],
+    )
+  } finally {
+    await tree.close()
+  }
+})
+
+test('重试等待可取消，额度和参数错误不会重试，切换密钥后不发送原请求', async () => {
+  for (const mode of ['cancel', 'rotate', 'exhaust', 'quota', 'bad', 'long', 'empty']) {
+    const f = capture((_, i) => {
+      if (mode === 'empty') return i === 0 ? frames('', [], null) : frames('恢复')
+      const status = mode === 'quota' || mode === 'long' ? 429 : mode === 'bad' ? 400 : 503
+      return Response.json(
+        { error: { message: mode === 'quota' ? 'insufficient_quota' : 'busy' } },
+        { status, headers: mode === 'long' ? { 'Retry-After': '301' } : {} },
+      )
+    })
+    let key = fixture.apiKey
+    const tree = await createTreesCore({
+      model: 'm',
+      ...createPi({
+        connection: () => ({ ...fixture, apiKey: key }),
+        fetch: f.fetch,
+        retry: () => ({ count: 1, interval: 1 }),
+      }),
+    })
+    try {
+      const branch = tree.initialBranchId
+      await tree.send({ to: branch, text: '请求' })
+      if (mode === 'cancel' || mode === 'rotate') {
+        for (let i = 0; i < 100 && !(await tree.snapshot()).branches[0].retry; i++)
+          await new Promise((done) => setTimeout(done, 5))
+        assert.equal((await tree.snapshot()).branches[0].retry?.attempt, 1)
+        if (mode === 'cancel')
+          await tree.control({ branch, kind: 'stop', guard: await tree.guard(branch, 'stop') })
+        else key = 'fake-replacement'
+      }
+      await tree.idle()
+      const state = (await tree.snapshot()).branches[0]
+      assert.equal(f.packets.length, mode === 'empty' || mode === 'exhaust' ? 2 : 1, mode)
+      assert.equal(state.retry, undefined)
+      if (mode === 'empty') assert.equal(state.state, 'idle')
+      else {
+        assert.equal(state.state, 'stopped')
+        assert.equal((await tree.history({ current: branch })).length, 1)
+      }
+      if (mode === 'rotate') assert.equal(state.stopped, 'settings_changed')
+    } finally {
+      await tree.close()
+    }
+  }
+})
+
 test('Pi 用真实流解析和单轮循环，按协议传工具结果和调用编号', async () => {
   const f = capture((_, i) =>
     i === 0 ? frames('我来查', [{ name: 'check', args: { name: '根目录' } }]) : frames('核对完成'),
@@ -426,6 +590,7 @@ test('服务迟迟不返回响应头时关闭网络等待，不把服务异常�
   const adapter = createPi({
     connection: () => fixture,
     responseLimits: { idleMs: 30 },
+    retry: () => ({ count: 0, interval: 1 }),
     fetch: async (_, init) =>
       new Promise<Response>((_ok, reject) => {
         count++

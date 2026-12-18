@@ -6,6 +6,7 @@ import type { TestContext } from 'node:test'
 import { type BrowserContext, chromium, type Page } from 'playwright-core'
 import type { Access } from '../../src/policy/project-access.ts'
 import { type AppOptions, createWorkspaceOpener } from '../../src/sdk/index.ts'
+import type { ChooseDirectory } from '../../src/server/folder-picker.ts'
 import { serve } from '../../src/server/http.ts'
 import { managedProjects, projectPath, recentProjects } from '../../src/server/projects.ts'
 import { capture, fixture, frames } from './completions.ts'
@@ -13,7 +14,7 @@ import { capture, fixture, frames } from './completions.ts'
 export async function bench(
   t: TestContext,
   reply: Parameters<typeof capture>[0] = () => frames('收到，已完成复核。'),
-  options: Partial<AppOptions> & { projectAccess?: Access } = {},
+  options: Partial<AppOptions> & { projectAccess?: Access; chooseDirectory?: ChooseDirectory } = {},
   prepared?: string,
 ) {
   const home = mkdtempSync(join(tmpdir(), 'trees-ui-')),
@@ -43,7 +44,13 @@ export async function bench(
       const projects = await managedProjects(open, projectPath(workspace), options.projectAccess, {
         recent: recentProjects(join(realpathSync(home), '.trees'), () => {}),
       })
-      return serve(projects.initial.app, { webRoot: resolve('dist/public'), port, projects })
+      assert.ok(projects.initial)
+      return serve(projects.initial.app, {
+        webRoot: resolve('dist/public'),
+        port,
+        projects,
+        chooseDirectory: options.chooseDirectory,
+      })
     }
     return serve(await open(workspace), { webRoot: resolve('dist/public'), port, openWorkspace: open })
   }
@@ -85,6 +92,18 @@ export function launchBrowser() {
 }
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 export const click = async (page: Page, name: string) => button(page, name).first().click()
+export async function chooseModel(page: Page, name: string) {
+  await click(page, '切换模型')
+  await click(page, '模型')
+  await click(page, name)
+  await button(page, '切换模型').filter({ hasText: name }).waitFor()
+}
+export async function chooseLevel(page: Page, level: string) {
+  await click(page, '切换模型')
+  await click(page, '推理等级')
+  await click(page, level)
+  await button(page, '切换模型').locator('.model-level').filter({ hasText: level }).waitFor()
+}
 export async function shot(page: Page, name: string) {
   if (process.env.TREES_SHOTS)
     await page.screenshot({ path: join(process.env.TREES_SHOTS, name + '.png'), animations: 'disabled' })

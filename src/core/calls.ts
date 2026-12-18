@@ -30,7 +30,7 @@ export function output(
   key: string,
   signal: AbortSignal,
   options: Options,
-): Pick<Turn, 'progress' | 'respond' | 'startCall' | 'finishCall'> {
+): Pick<Turn, 'progress' | 'respond' | 'startCall' | 'finishCall' | 'retry'> {
   function update<T>(apply: (d: Draft, e: Execution) => T) {
     if (signal.aborted) return Promise.resolve(false as const)
     return db.write((d) => {
@@ -41,6 +41,14 @@ export function output(
     })
   }
   return {
+    retry(waiting) {
+      return update((d) => {
+        const e = d.edit('executions', key)
+        if (waiting) e.retry = { ...waiting }
+        else delete e.retry
+        return true
+      })
+    },
     progress(callId, text) {
       return update((d, e) => {
         const c = activeCall(d, e, callId)

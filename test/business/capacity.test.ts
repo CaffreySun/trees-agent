@@ -18,6 +18,42 @@ function size(p: Projection) {
 async function act(tree: Tree, branch: string, kind: 'stop' | 'drain' | 'continue') {
   await tree.control({ branch, kind, guard: await tree.guard(branch, kind) })
 }
+
+test('上下文用量只计当前模型将收到的内容，压缩后重算，测量不推进队列', async (t) => {
+  const tree = await createTreesCore({
+    model: 'large',
+    measure(p) {
+      return { input: 10 + size(p).input, window: p.model === 'large' ? 200 : 100, reserve: 20 }
+    },
+    async execute(io) {
+      await io.respond('答复')
+    },
+    async generate() {
+      return '摘要'
+    },
+  })
+  t.after(() => tree.close())
+  const branch = tree.initialBranchId
+  await tree.send({ to: branch, text: 'abcd' })
+  await tree.idle()
+  assert.deepEqual(await tree.contextUsage(branch), { input: 16, window: 200, reserve: 20 })
+  const [line] = await tree.history({ current: branch })
+  await tree.control({
+    kind: 'replace',
+    branch,
+    mode: 'summary',
+    range: { view: line.source, firstSegment: line.segment, lastSegment: line.segment },
+    guard: await tree.guard(branch, 'replace'),
+  })
+  await tree.idle()
+  await tree.control({ kind: 'model', branch, model: 'small', guard: await tree.guard(branch, 'model') })
+  await act(tree, branch, 'stop')
+  await tree.send({ to: branch, text: '排队的下一条' })
+  const before = await tree.snapshot()
+  assert.equal(before.branches[0].queue.length, 1)
+  assert.deepEqual(await tree.contextUsage(branch), { input: 12, window: 100, reserve: 20 })
+  assert.deepEqual(await tree.snapshot(), before)
+})
 async function deliver(messages: string[]) {
   const seen: string[][] = [],
     ids: string[] = []

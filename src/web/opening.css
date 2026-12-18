@@ -28,17 +28,7 @@ button.access[data-shell="true"] svg {
 }
 .start-choices {
   flex-wrap: wrap;
-  align-items: end;
-}
-.start-choices .field:first-child {
-  flex: 3 1 240px;
-  min-width: 0;
-}
-.start-choices .field + .field {
-  flex: 1 1 116px;
-}
-.start-choices .field select {
-  width: 100%;
+  align-items: center;
 }
 .start-choices .choose-missing {
   color: var(--accent);
@@ -69,11 +59,6 @@ button.access[data-shell="true"] svg {
   font-size: max(16px, var(--text-size));
   padding: 5px 8px 12px;
 }
-.starter .effort.start-model {
-  min-width: 0;
-  flex-shrink: 1;
-  color: var(--fg);
-}
 .start-note {
   width: 100%;
   margin-top: -11px;
@@ -82,24 +67,23 @@ button.access[data-shell="true"] svg {
 }
 .start-note button {
   min-width: 0;
-  max-width: 60%;
+  max-width: 100%;
 }
-.start-note small {
-  color: var(--faint);
+.welcome-actions {
+  justify-content: center;
+  gap: 10px;
+}
+.welcome .welcome-actions button {
+  min-height: 40px;
+  margin-top: 0;
 }
 @media (max-width: 660px) {
   .starter {
     padding: 9px;
     border-radius: 16px;
   }
-  .starter .start-model > svg:first-child {
-    display: none;
-  }
   .start-note {
     padding: 0;
-  }
-  .start-note small {
-    font-size: 11px;
   }
   .welcome .welcome-nav {
     top: 10px;

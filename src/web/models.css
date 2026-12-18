@@ -1,3 +1,27 @@
+.retry-option {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  background: var(--nav);
+  border-radius: 10px;
+}
+.retry-option small,
+.retry-option svg {
+  color: var(--muted);
+}
+.retry-option:hover {
+  background: var(--mint);
+}
+.custom-endpoint {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+}
+@media (max-width: 480px) {
+  .custom-endpoint {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .local-services {
   color: var(--muted);
   font-size: 13px;
@@ -148,12 +172,28 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
+.gateway-entry {
+  display: flex;
+  align-items: center;
+}
+.gateway-entry > button {
+  flex-shrink: 0;
+  margin-right: 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.modal .gateway-entry > button svg {
+  width: 14px;
+  height: 14px;
+}
+.gateway-entry + .gateway-entry,
 .model-option + .model-option {
   border-top: 1px solid var(--line);
 }
 .model-option:hover {
   background: var(--nav);
 }
+.gateway-entry[data-selected="true"],
 .model-option[data-selected="true"] {
   background: color-mix(in srgb, var(--mint) 60%, var(--bg));
 }
@@ -264,60 +304,6 @@
     flex-basis: 100%;
   }
   .model-head p {
-    display: none;
-  }
-}
-
-.compose-actions .effort {
-  position: relative;
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 13px;
-  padding: 6px 8px;
-  white-space: nowrap;
-  border-radius: 8px;
-}
-.effort select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-}
-.effort:focus-within {
-  outline: 2px solid var(--green);
-}
-.effort:not([data-fixed="true"]):hover {
-  color: var(--fg);
-  background: var(--hover);
-}
-.compose-actions .effort svg:last-of-type,
-.compose-actions .model-btn svg:last-child {
-  width: 13px;
-}
-.compose-actions > button.icon {
-  flex: none;
-}
-.compose-actions button.model-btn {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-@media (max-width: 660px) {
-  .effort-name {
-    display: none;
-  }
-  .compose-actions.row {
-    gap: 3px;
-  }
-  .compose-actions .effort,
-  .compose-actions button.model-btn {
-    padding-inline: 5px;
-    gap: 5px;
-  }
-  .compose-actions button.model-btn svg:first-child {
     display: none;
   }
 }

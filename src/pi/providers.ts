@@ -17,6 +17,7 @@ import { zaiCodingCnProvider } from '@earendil-works/pi-ai/providers/zai-coding-
 import type { Thinking } from '../core/index.ts'
 import { requireThat } from '../core/ledger.ts'
 import { type Connection, endpoint } from '../policy/connections.ts'
+import { customLevels, matchReasoning } from '../policy/reasoning.ts'
 import type { ChatModel } from './transcript.ts'
 
 // Static, offline allowlist. Do not resolve SDK credentials or refresh remote catalogs.
@@ -88,6 +89,27 @@ const presets: Preset[] = [
       ) as ChatModel[],
   },
 ]
+// For display only. An unconfigured gateway may impose a different limit.
+// Prefer a provider's own model ID to a routed alias with the same leaf.
+const modelWindows = presets.flatMap(({ name, models }) =>
+  models.map((model) => ({
+    id: model.id.toLowerCase(),
+    provider: name,
+    window: model.contextWindow,
+  })),
+)
+export function windowReference(model: string) {
+  const id = model.trim().toLowerCase()
+  const leaf = id.split('/').at(-1)
+  if (!leaf) return
+  const matches = modelWindows.filter((m) => m.id === leaf || m.id.endsWith('/' + leaf))
+  const direct = matches.filter((m) => m.id === leaf)
+  const exact = matches.filter((m) => m.id === id)
+  const candidates = direct.length ? direct : exact.length ? exact : matches
+  const best = candidates[0]
+  if (!best?.window || candidates.some((m) => m.window !== best.window)) return
+  return { provider: best.provider, window: best.window }
+}
 export function providerCatalog() {
   return presets.map(({ id, name, models }) => ({
     id,
@@ -125,8 +147,28 @@ export function requestURL(model: ChatModel) {
       return model.baseUrl + '/models/' + encodeURIComponent(model.id) + ':streamGenerateContent?alt=sse'
   }
 }
+function supportedLevels(model: ChatModel): Thinking[] {
+  let levels: Thinking[] = model.reasoning ? getSupportedThinkingLevels(model) : []
+  if (model.api === 'anthropic-messages' && model.compat?.forceAdaptiveThinking)
+    levels = levels.filter((x) => x !== 'minimal')
+  if (
+    model.api === 'openai-completions' &&
+    model.reasoning &&
+    model.provider === 'moonshotai-cn' &&
+    model.id.startsWith('kimi-k2.')
+  )
+    levels = ['off', 'on']
+  return levels
+}
+const catalog = presets
+  .filter((p) => ['openai', 'dashscope', 'moonshotai-cn'].includes(p.id))
+  .map((p) => ({ id: p.id, models: p.models.map((m) => ({ model: m.id, levels: supportedLevels(m) })) }))
+
 export function resolveModel(c: Omit<Connection, 'apiKey'>, level?: Thinking) {
   const baseUrl = endpoint(c.baseUrl)
+  const protocol =
+    c.preset || c.reasoning === 'default' ? undefined : (c.reasoning ?? matchReasoning(c.model, catalog))
+  requireThat(!c.preset || !c.reasoning, 'invalid_preset')
   let model: ChatModel
   if (c.preset !== undefined) {
     const known = presets.find((p) => p.id === c.preset)?.models.find((m) => m.id === c.model)
@@ -142,6 +184,8 @@ export function resolveModel(c: Omit<Connection, 'apiKey'>, level?: Thinking) {
     if (model.api === 'openai-responses')
       model.compat = { ...model.compat, supportsMidConvoEffort: false }
   } else {
+    const deepseek = protocol === 'deepseek' || protocol === 'deepseek-pro'
+    const effort = protocol === 'effort' || protocol === 'effort-4' || protocol === 'effort-5'
     model = {
       provider: 'trees-custom',
       id: c.model,
@@ -149,22 +193,22 @@ export function resolveModel(c: Omit<Connection, 'apiKey'>, level?: Thinking) {
       baseUrl,
       api: 'openai-completions',
       input: ['text'],
-      reasoning: !!c.reasoning,
-      thinkingLevelMap: c.reasoning?.startsWith('deepseek') ? { max: 'max' } : undefined,
+      reasoning: !!protocol,
+      // Pi clamps unlisted xhigh/max to a nearby level before building the request.
+      thinkingLevelMap:
+        protocol === 'effort-5' || protocol === 'effort-4'
+          ? { off: null, minimal: null, xhigh: 'xhigh', max: protocol === 'effort-5' ? 'max' : null }
+          : deepseek
+            ? { max: 'max' }
+            : undefined,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: c.contextWindow ?? 0,
       maxTokens: c.maxTokens,
       compat: {
-        supportsReasoningEffort:
-          c.reasoning === 'effort' || c.reasoning?.startsWith('deepseek') === true,
+        supportsReasoningEffort: effort || deepseek,
         thinkingFormat:
-          c.reasoning === 'qwen'
-            ? 'qwen'
-            : c.reasoning === 'toggle' || c.reasoning?.startsWith('deepseek')
-              ? 'deepseek'
-              : 'openai',
-        requiresReasoningContentOnAssistantMessages:
-          c.reasoning?.startsWith('deepseek') || c.reasoning === 'toggle',
+          protocol === 'qwen' ? 'qwen' : protocol === 'toggle' || deepseek ? 'deepseek' : 'openai',
+        requiresReasoningContentOnAssistantMessages: deepseek || protocol === 'toggle',
         supportsStore: false,
         supportsDeveloperRole: false,
         supportsStrictMode: false,
@@ -172,35 +216,10 @@ export function resolveModel(c: Omit<Connection, 'apiKey'>, level?: Thinking) {
       },
     }
   }
-  let levels: Thinking[] = model.reasoning ? getSupportedThinkingLevels(model) : []
-  if (model.api === 'anthropic-messages' && model.compat?.forceAdaptiveThinking)
-    levels = levels.filter((x) => x !== 'minimal')
-  if (
-    model.api === 'openai-completions' &&
-    model.reasoning &&
-    model.provider === 'moonshotai-cn' &&
-    model.id.startsWith('kimi-k2.')
-  )
-    levels = ['off', 'on']
-  if (c.reasoning) {
-    requireThat(!c.preset, 'invalid_preset')
-    switch (c.reasoning) {
-      case 'toggle':
-      case 'qwen':
-        levels = ['off', 'on']
-        break
-      case 'effort':
-        levels = ['low', 'medium', 'high']
-        break
-      case 'deepseek':
-        levels = ['off', 'low', 'high', 'max']
-        break
-      case 'deepseek-pro':
-        levels = ['off', 'high', 'max']
-        break
-      default:
-        requireThat(false, 'invalid_connection')
-    }
+  let levels = supportedLevels(model)
+  if (protocol) {
+    requireThat(Object.hasOwn(customLevels, protocol), 'invalid_connection')
+    levels = [...customLevels[protocol]]
   }
   const recommended = levels.includes('medium')
     ? 'medium'
@@ -213,7 +232,7 @@ export function resolveModel(c: Omit<Connection, 'apiKey'>, level?: Thinking) {
   requireThat(selected === undefined || levels.includes(selected), 'unsupported_thinking')
   const reasoning: ThinkingLevel | undefined =
     selected === 'off' ? undefined : selected === 'on' ? 'high' : selected
-  return { model, levels, recommended, reasoning }
+  return { model, levels, recommended, reasoning, protocol }
 }
 export function stream(model: ChatModel, context: TranscriptContext, options: SimpleStreamOptions) {
   switch (model.api) {

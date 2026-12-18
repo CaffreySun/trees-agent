@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { endpoint, planConnections, selectDefault } from '../../src/policy/connections.ts'
+import { customBaseUrl } from '../../src/policy/local-models.ts'
 
 const base = {
   id: 'x',
@@ -78,6 +79,22 @@ test('模型服务地址只接收 HTTPS 或本机回环，禁止把用户信息�
     'https://unit.invalid/v1?',
   ])
     assert.throws(() => endpoint(url), /invalid_endpoint/)
+})
+
+test('自定义模型查询与配置使用相同的接口前缀，仅根地址补 v1', () => {
+  assert.equal(customBaseUrl('http://127.0.0.1:3425'), 'http://127.0.0.1:3425/v1')
+  assert.equal(customBaseUrl('https://MODEL.example:443/'), 'https://model.example/v1')
+  assert.equal(customBaseUrl('https://model.example/api/v2///'), 'https://model.example/api/v2')
+  assert.equal(customBaseUrl('http://[::1]:9000/v1/'), 'http://[::1]:9000/v1')
+  for (const url of [
+    'http://remote.example',
+    'https://key@remote.example',
+    'https://remote.example/?token=abc',
+    'https://remote.example/#x',
+    'https://remote.example/field value',
+    'https://remote.example\\url',
+  ])
+    assert.equal(customBaseUrl(url), undefined)
 })
 
 test('同一凭据引用只能绑定同一个服务和完整路径，避免跨目标复用或混淆协议', () => {

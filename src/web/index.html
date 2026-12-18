@@ -17,11 +17,12 @@
     <h1>打开 Trees 工作台</h1>
     <noscript>请启用 JavaScript 打开 Trees 工作台。</noscript>
     <p>工作台需要连接本机服务。直接打开 HTML 文件无法使用会话和工具。</p>
-    <p>已经安装 Trees 时，请在可信项目的目录里打开终端，运行下面的命令。</p>
+    <p>已经安装 Trees 时，在任意目录打开终端并运行以下命令。进入工作台后，点击“添加项目”选择可信的本机文件夹。</p>
+    <pre>treesa</pre>
+    <p>从源码启动时，在 Trees 仓库根目录先执行 <code>npm ci</code>，再执行 <code>npm start</code>。</p>
+    <p>如果只想在前台打开一个只读项目，请进入该项目目录并运行以下命令。</p>
     <pre>treesa . --read-only --single-workspace</pre>
-    <p>从源码启动时，在 Trees 仓库根目录先执行 <code>npm ci</code>，再将下方路径换成可信项目的目录。</p>
-    <pre>npm start -- --workspace "/path/to/project" --read-only --single-workspace</pre>
-    <p>这会以项目只读模式启动。请在五分钟内打开终端显示的一次性链接，不要转发给他人。</p>
+    <p>如果没有自动打开网页，请在五分钟内打开终端显示的一次性链接，不要转发给他人。</p>
    </section>
   </main>
  </div>

@@ -1,22 +1,34 @@
 import { requireThat, TreesError } from '../core/ledger.ts'
 import { localServices } from '../policy/local-models.ts'
 
-// Discovery is opt-in and never accepts a URL, a workspace payload or a credential.
+// Built-in discovery only accepts a service ID and never uses credentials.
 export async function localModels(service: string, fetcher: typeof fetch, stop: AbortSignal) {
   const local = localServices.find((x) => x.id === service)
   requireThat(local, 'invalid_local_service')
+  return modelList(local.baseUrl, fetcher, stop, 'local_unavailable')
+}
+
+export async function modelList(
+  baseUrl: string,
+  fetcher: typeof fetch,
+  stop: AbortSignal,
+  unavailable: 'local_unavailable' | 'catalog_unavailable',
+  apiKey?: string,
+) {
   const signal = AbortSignal.any([stop, AbortSignal.timeout(5000)])
   try {
-    const res = await fetcher(local.baseUrl + '/models', {
+    const headers = new Headers({ accept: 'application/json' })
+    if (apiKey) headers.set('authorization', 'Bearer ' + apiKey)
+    const res = await fetcher(baseUrl + '/models', {
       method: 'GET',
       signal,
       redirect: 'error',
       credentials: 'omit',
-      headers: { accept: 'application/json' },
+      headers,
     })
     if (!res.ok) {
       await res.body?.cancel()
-      throw new TreesError([401, 403].includes(res.status) ? 'unauthorized' : 'local_unavailable')
+      throw new TreesError([401, 403].includes(res.status) ? 'unauthorized' : unavailable)
     }
     requireThat(res.body, 'invalid_model_list')
     const data = Buffer.alloc(512 * 1024)
@@ -48,7 +60,8 @@ export async function localModels(service: string, fetcher: typeof fetch, stop: 
     }
     return [...models]
   } catch (e) {
-    if (e instanceof TreesError) throw e
-    throw new TreesError('local_unavailable')
+    if (e instanceof TreesError && (e.code === 'unauthorized' || e.code === 'invalid_model_list'))
+      throw new TreesError(e.code)
+    throw new TreesError(unavailable)
   }
 }

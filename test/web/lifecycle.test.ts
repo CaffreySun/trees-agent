@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Page } from 'playwright-core'
-import { bench, button, click, shot } from '../support/browser.ts'
+import { bench, button, chooseModel, click, shot } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 
 const editor = (page: Page) => page.getByRole('textbox', { name: '消息', exact: true })
@@ -287,11 +287,7 @@ test('工作台切换模型后延续原顺序，拒绝时只手动继续，从�
   const page = await window()
   await click(page, '临时任务')
   await page.getByRole('heading', { name: '临时任务', exact: true }).waitFor()
-  await click(page, '切换模型')
-  await page.getByRole('combobox', { name: '模型', exact: true }).selectOption('B')
-  await click(page, '保存')
-  await page.getByRole('dialog').waitFor({ state: 'hidden' })
-  await button(page, '切换模型').filter({ hasText: /small/ }).waitFor()
+  await chooseModel(page, 'small')
   await editor(page).fill('请分叉')
   await editor(page).press('Enter')
   await page
@@ -365,7 +361,7 @@ test('从工作台新开独立配对的窗口，主动断开清除当前窗口�
   await click(a, '确认断开')
   await a.getByRole('heading', { name: '连接本地工作台' }).waitFor()
   await a.waitForFunction(
-    () => !sessionStorage.getItem('trees.current-access') && !sessionStorage.getItem('trees.location'),
+    () => !sessionStorage.getItem('trees.tab-access') && !sessionStorage.getItem('trees.location'),
   )
   await a.reload()
   await a.getByRole('textbox', { name: '消息', exact: true }).waitFor({ state: 'detached' })
@@ -406,7 +402,8 @@ test('同名模型服务变化必须先核对，切换等级不能带过确认�
   await page.getByText('当前同名连接与当时的发送目标不同。').waitFor()
   await page.keyboard.press('Escape')
   await editor(page).fill('核对新地址前留在此处')
-  assert.equal(await page.getByRole('combobox', { name: '思考等级' }).count(), 0)
+  assert.equal(await page.locator('.compose .model-level').count(), 0)
+  assert.match(await button(page, '切换模型').innerText(), /核对模型服务/)
   await editor(page).press('Enter')
   const confirm = button(page, '确认使用此服务')
   await confirm.waitFor()
@@ -421,7 +418,7 @@ test('同名模型服务变化必须先核对，切换等级不能带过确认�
   await click(page, '切换模型')
   await click(page, '确认使用此服务')
   await confirm.waitFor({ state: 'hidden' })
-  await page.locator('.compose').getByRole('combobox', { name: '思考等级' }).waitFor()
+  await page.locator('.compose .model-level').waitFor()
   assert.equal(provider.packets.length, 1)
   assert.equal(await editor(page).inputValue(), '核对新地址前留在此处')
   await editor(page).press('Enter')

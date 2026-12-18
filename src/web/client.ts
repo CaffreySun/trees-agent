@@ -1,9 +1,11 @@
 import type { Accepted, CommandBody, Snapshot } from '../protocol/index.ts'
 
-type Target = string | { id: string; grant?: string }
+type Target = string | { id: string; grant?: string } | { scope: 'global'; grant: string }
 
-const key = 'trees.current-access'
+const key = 'trees.tab-access'
+const browserKey = 'trees.browser'
 let access = ''
+let browser = ''
 export class Fault extends Error {
   readonly status: number
   constructor(code: string, status = 0) {
@@ -17,27 +19,62 @@ export function expired(e: unknown) {
 export function uncertain(e: unknown) {
   return e instanceof Fault && (!e.status || e.status >= 500)
 }
-export function release() {
-  access = ''
-  sessionStorage.removeItem(key)
+export function browserLogin() {
+  return !!browser && !access
 }
-export async function disconnect() {
-  await request('', '/logout', { confirmed: true })
-  release()
+function leave() {
+  sessionStorage.removeItem(key)
   sessionStorage.removeItem('trees.location')
   location.replace('/')
+}
+function storedProof() {
+  const value = localStorage.getItem(browserKey) ?? ''
+  return /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(value) ? value : ''
+}
+window.addEventListener('storage', (event) => {
+  if (event.key === browserKey && event.newValue === null && browserLogin()) leave()
+})
+export async function disconnect() {
+  await request('', '/logout', { confirmed: true })
+  if (browserLogin()) localStorage.removeItem(browserKey)
+  leave()
 }
 export async function pair(code?: string) {
   const fragment = new URLSearchParams(location.hash.slice(1))
   const ticket = code?.trim().split('#pair=').at(-1) ?? fragment.get('pair')
-  if (location.hash) history.replaceState(null, '', location.pathname)
-  if (ticket) {
-    release()
-    const data = await request<{ token: string }>('', '/pair', { ticket })
-    access = data.token
-    sessionStorage.setItem(key, access)
-  } else access = sessionStorage.getItem(key) ?? ''
-  if (!access) throw new Fault('access_denied', 403)
+  if (location.hash || location.search) history.replaceState(null, '', location.pathname)
+  sessionStorage.removeItem('trees.current-access')
+  if (!ticket) {
+    browser = storedProof()
+    access = sessionStorage.getItem(key) ?? ''
+    return
+  }
+  // Two launch links can open concurrently in a new browser profile. Finish
+  // persisting the first login before the next tab chooses its origin proof.
+  const exchange = () => signIn(ticket, !!code)
+  if (navigator.locks) return navigator.locks.request('trees:browser-login', exchange)
+  return exchange()
+}
+async function signIn(ticket: string, manual: boolean) {
+  const previous = storedProof()
+  browser = previous || crypto.randomUUID()
+  access = ''
+  try {
+    const data = await request<{ token?: string }>('', '/pair', { ticket })
+    if (data.token) {
+      // Standalone foreground services have no background login store.
+      access = data.token
+      sessionStorage.setItem(key, access)
+    } else {
+      sessionStorage.removeItem(key)
+      localStorage.setItem(browserKey, browser)
+    }
+  } catch (error) {
+    browser = previous
+    // An old bookmark may contain an already consumed ticket. Only the
+    // authenticated directory request can establish whether we're still signed in.
+    if (manual || !previous || (!expired(error) && !uncertain(error))) throw error
+  }
 }
 async function call(
   workspace: Target,
@@ -48,14 +85,19 @@ async function call(
 ) {
   let response: Response
   try {
-    response = await fetch('/v1' + path, {
+    const global = typeof workspace !== 'string' && 'scope' in workspace
+    const id = typeof workspace === 'string' ? workspace : global ? undefined : workspace.id
+    response = await fetch((global ? '/v1/global' : '/v1') + path, {
+      mode: 'same-origin',
       method: method ?? (body === undefined ? 'GET' : 'POST'),
       headers: {
         'Content-Type': 'application/json',
-        ...(access ? { Authorization: 'Bearer ' + access } : {}),
-        ...(workspace
-          ? { 'X-Trees-Workspace': typeof workspace === 'string' ? workspace : workspace.id }
-          : {}),
+        ...(access
+          ? { Authorization: 'Bearer ' + access }
+          : browser
+            ? { 'X-Trees-Browser': browser }
+            : {}),
+        ...(id ? { 'X-Trees-Workspace': id } : {}),
         ...(typeof workspace !== 'string' && workspace.grant
           ? { 'X-Trees-Grant': workspace.grant }
           : {}),
@@ -138,14 +180,15 @@ export const codeText: Record<string, string> = {
   unsafe_data_directory: '数据目录已变更或包含链接，请核对实际路径并重启。',
   unsafe_data_permissions: '请使用当前用户独占写权限的数据目录。',
   unsafe_database_file: '数据文件或其日志有异常链接，请检查本机数据目录。',
-  data_in_workspace: '工作区和 Trees 数据目录不能互相包含。',
-  access_denied: '配对已失效。请从启动终端取得新链接。',
+  data_in_workspace: '项目与 Trees 数据目录不能互相包含。请选择具体的项目文件夹，例如 ~/Projects/demo。',
+  access_denied: '当前浏览器还没有登录，或登录已过期。',
   offline: '连接中断，只能查看已加载的内容。',
   not_found: '没有找到对应记录，请刷新后核对。',
   wrong_session: '当前会话已切换，请重新选择。',
   incomplete_reply: '回复未收完整，正在核对结果。',
   unknown_model: '当前模型未配置，请选择可用连接。',
   local_unavailable: '本机服务没有响应，请确认服务已启动，也可以手动填写模型标识。',
+  catalog_unavailable: '无法读取模型列表。请检查地址和服务状态，或手动填写模型标识。',
   invalid_model_list: '模型列表过大或格式错误，请手动填写模型标识。',
   probe_timeout: '30 秒内没有收到完整回复，请核对服务或降低思考等级。',
   probe_empty: '服务没有返回文字。请核对模型是否支持对话。',
@@ -172,6 +215,7 @@ export const codeText: Record<string, string> = {
   stale_action: '当前操作已过期，请核对最新状态后再试。',
   stale_epoch: '服务已重启，请重新核对操作对象。',
   stale_range: '原选区已被替换，请回到当前路径重新选择。',
+  stale_point: '找不到原来的记录位置，请返回后重新选择。',
   stale_delivery: '消息状态已经改变，请核对队列。',
   impact_changed: '影响范围已改变，请重新查看后确认。',
   creation_failed: '会话创建失败，已保留名称和首条任务。请核对后重新创建。',
@@ -180,14 +224,19 @@ export const codeText: Record<string, string> = {
   session_busy: '另一个服务正在使用这个会话。',
   missing_session: '会话已删除或不在当前工作区。',
   archived: '已归档，只能查看。',
-  invalid_workspace: '请填写可信项目的绝对路径。',
+  invalid_workspace: '请输入本机项目的绝对路径，或以 ~/ 开头的路径。',
+  stale_project_preview: '项目已在别处打开、关闭或变更权限。请关闭此对话框，再次添加并核对权限。',
+  picker_busy: '已有文件夹选择窗口，请先完成或取消上一次选择。',
+  picker_unavailable: '没有打开系统选择窗口，请改为输入项目路径。',
   workspace_changed: '目录身份已变更。请关闭旧项目，再核对实际路径后打开。',
   overlapping_workspace: '此目录与已打开的项目互相包含。请先关闭重叠的项目。',
-  terminal_required: '终端限制了此项目的权限。请在该目录中明确调整。',
+  terminal_required: '终端已锁定此目录或与它重叠的项目。请在终端打开锁定的项目，或明确调整其只读权限。',
   stale_grant: '项目权限已经改变，请核对当前项目与权限后再操作。',
   stale_approval: '此命令已处理、取消或过期，无需再确认。',
   workspace_busy: '项目还有任务运行中。请等待任务结束或先暂停，再提高权限。',
   invalid_recent: '最近项目记录无法读取，请核对数据目录中的 recent.json。',
+  trust_not_revoked:
+    '项目已关闭，但未能清除保存的信任。请检查数据目录的 recent.json，移除最近记录后再重启。',
   missing_workspace: '没有找到该目录，请核对路径。',
   invalid_appearance: '请核对字体名称与字号。',
   invalid_request: '输入不完整或格式不正确。',
@@ -201,16 +250,22 @@ export const codeText: Record<string, string> = {
   summary_failed: '摘要生成失败，原文已保留。',
   summary_too_large: '摘要所需材料超过模型窗口，原文已保留。',
   call_limit: '本会话调用次数已用完。',
+  repeated_tool_failure: '同一操作连续 3 次返回相同错误，已暂停此分支。可以补充要求或继续原工作。',
+  repeated_send: '连续 3 次向同一分支发送相同消息，已暂停这个分支。已发送的消息仍然保留。',
   unauthorized: '模型服务拒绝了凭据，请检查密钥。',
   provider_context_limit: '模型服务报告超出窗口，请整理上下文或更换模型。',
   provider_timeout: '模型连接长时间没有返回数据，请检查服务后继续。',
   provider_too_large: '模型返回的数据量超过限制，已保留收到的内容。请减少输出或检查服务。',
   provider_failed: '模型服务请求失败，请检查连接。',
+  provider_busy: '模型服务暂时不可用，请稍后继续。',
+  provider_quota: '模型服务的可用额度不足，请检查账户或切换连接。',
   model_unavailable: '模型不可用，请检查服务地址和模型名称。',
-  output_limit: '模型达到输出长度限制，已保留收到的内容。',
+  output_limit:
+    '已达到输出上限，推理也会占用输出额度。请降低推理等级，或在「编辑模型 → 模型容量」调高输出预留后继续。',
   incomplete_stream: '模型连接中断，已保留收到的内容。',
   execution_failed: '本轮未能完成，请核对记录。',
   rate_limited: '模型服务正在限流。',
+  invalid_retry: '请检查重试次数和间隔，均须为范围内的整数。',
   storage_interrupted: '保存中断，请核对已写入的记录。',
   untrusted_workspace: '该工作区尚未授权。',
   too_large: '请求过大，请缩短正文。',

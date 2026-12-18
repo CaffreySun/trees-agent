@@ -5,6 +5,7 @@ import {
   GitBranch,
   GitFork,
   History,
+  List,
   LoaderCircle,
   Minimize2,
   Send,
@@ -16,7 +17,7 @@ import { useLoad } from './live.ts'
 import { RecordView } from './Record.tsx'
 import { levelText } from './thinking.ts'
 import type { Page, Segment } from './types.ts'
-import { Load, lookup, modelTitle, useTree } from './ui.tsx'
+import { contextLabels, Load, lookup, modelTitle, recordCount, useTree } from './ui.tsx'
 
 export function PageActions({
   page,
@@ -55,21 +56,26 @@ export function PageActions({
 }
 function Context() {
   const { branch: b, snapshot: s, writable, read, edit, inspect } = useTree()
-  const { value, error } = useLoad<{ segments: Segment[] }>(
+  const { value, error } = useLoad<{ source: string; segments: Segment[] }>(
     b.id,
     (signal) => read({ kind: 'segments', source: b.source }, signal),
     b.source,
   )
   const rows = value?.segments ?? []
+  // During a refresh the visible previews still refer to the previous version.
+  const source = value?.source ?? b.source
+  const labels = contextLabels(s, rows)
+  const Caption = s.info.archived ? 'div' : 'label'
   const [from, start] = useState(''),
     [to, end] = useState('')
   const i = rows.findIndex((x) => x.id === from),
     j = rows.findIndex((x) => x.id === to)
   const selected = i < 0 || j < 0 ? [] : rows.slice(Math.min(i, j), Math.max(i, j) + 1)
-  const range = { source: b.source, first: selected[0]?.id, last: selected.at(-1)?.id }
+  const checked = new Set(selected.map((r) => r.id))
+  const range = { source, first: selected[0]?.id, last: selected.at(-1)?.id }
   function toggle(id: string) {
     if (from && from === to && from !== id && i >= 0) end(id)
-    else if (selected.some((x) => x.id === id)) {
+    else if (checked.has(id)) {
       start('')
       end('')
     } else {
@@ -83,7 +89,11 @@ function Context() {
         <div className="content-width">
           <div className="row wrap">
             <h2>当前上下文</h2>
-            <small>{rows.length} 段</small>
+            {value && (
+              <small role="status" className={selected.length ? 'accent' : undefined}>
+                {selected.length ? '已选 ' + recordCount(selected) : recordCount(rows)}
+              </small>
+            )}
             <span className="grow" />
             <button type="button" onClick={() => inspect({ kind: 'replacements', branch: b.id })}>
               <History />
@@ -112,7 +122,11 @@ function Context() {
               >
                 清除
               </button>
-              <small>{selected.length ? '已选 ' + selected.length + ' 段' : '选择起止段'}</small>
+              {rows.length > 1 && selected.length < 2 && (
+                <small className="selection-help">
+                  {selected.length ? '再勾选一处即可连续选择' : '勾选首尾可连续选择'}
+                </small>
+              )}
               <span className="grow" />
               <button
                 type="button"
@@ -121,7 +135,7 @@ function Context() {
                 onClick={() => edit('sendSummary', range)}
               >
                 <Send />
-                发摘要
+                发送摘要
               </button>
               <button
                 type="button"
@@ -144,48 +158,49 @@ function Context() {
             <p className="muted">当前上下文为空</p>
           ) : (
             rows.map((r, n) => (
-              <section
-                key={r.id}
-                className={'segment-row' + (selected.some((x) => x.id === r.id) ? ' chosen' : '')}
-              >
-                <div className="row">
+              <section key={r.id} className={'segment-row' + (checked.has(r.id) ? ' chosen' : '')}>
+                <Caption className="context-caption">
                   {!s.info.archived && (
                     <input
                       type="checkbox"
-                      aria-label={'选择第 ' + (n + 1) + ' 段'}
-                      checked={selected.some((x) => x.id === r.id)}
+                      aria-label={'选择 ' + labels[n].choice}
+                      checked={checked.has(r.id)}
                       onChange={() => toggle(r.id)}
                     />
                   )}
-                  <strong>第 {n + 1} 段</strong>
-                  <small>
-                    {r.count} 条记录 {r.running ? ' · 响应中' : ''}
-                  </small>
-                </div>
-                <p className="reading">{r.preview}</p>
-                <div className="row">
+                  <span className="reading">
+                    {labels[n].tag && <span className="chip">{labels[n].tag}</span>}
+                    {labels[n].text}
+                  </span>
+                </Caption>
+                <div className="row wrap context-actions">
                   <button
                     type="button"
                     onClick={() =>
                       inspect({
                         kind: 'source',
                         branch: b.id,
-                        source: b.source,
+                        source,
                         record: r.first,
-                        title: '第 ' + (n + 1) + ' 段',
+                        segment: r.id,
+                        title: '上下文记录',
                       })
                     }
                   >
-                    查看记录
+                    <List />
+                    查看 {r.count} 条记录
                   </button>
                   {writable && (
-                    <button
-                      type="button"
-                      onClick={() => edit('fork', { source: b.source, first: r.id })}
-                    >
+                    <button type="button" onClick={() => edit('fork', { source, first: r.id })}>
                       <GitFork />
-                      从此段分叉
+                      从这里分叉
                     </button>
+                  )}
+                  {r.running && (
+                    <small className="row accent">
+                      <LoaderCircle className="spin" />
+                      响应中
+                    </small>
                   )}
                 </div>
               </section>
@@ -194,6 +209,14 @@ function Context() {
         </div>
       </div>
     </section>
+  )
+}
+function adjacentReply(line: Line, other?: Line) {
+  return (
+    line.kind === 'response' &&
+    other?.kind === 'response' &&
+    line.branch === other.branch &&
+    line.segment === other.segment
   )
 }
 type Offset = { before?: string; after?: string; around?: string }
@@ -230,7 +253,8 @@ function Chat() {
           host.scrollTop +=
             anchor.getBoundingClientRect().top - host.getBoundingClientRect().top - old.top
       }
-      if (end && last.current && end.id !== last.current.id) mark(true)
+      if (end && last.current && end.id !== last.current.id)
+        mark(host.scrollHeight - host.clientHeight - host.scrollTop >= 35)
     }
     last.current = end
   }, [page, b.id])
@@ -244,10 +268,10 @@ function Chat() {
     observer.observe(content)
     return () => observer.disconnect()
   }, [])
-  function remember() {
+  function remember(inspecting = false) {
     const host = scroll.current
     if (!host || !page) return
-    keepBottom.current = host.scrollHeight - host.clientHeight - host.scrollTop < 35
+    keepBottom.current = !inspecting && host.scrollHeight - host.clientHeight - host.scrollTop < 35
     const top = host.getBoundingClientRect().top
     const first = Array.from(host.querySelectorAll<HTMLElement>('[data-record]')).find(
       (x) => x.getBoundingClientRect().bottom > top,
@@ -264,7 +288,20 @@ function Chat() {
   return (
     <>
       <div className="chat-wrap">
-        <div ref={scroll} className="chat-scroll" onScroll={remember}>
+        <div
+          ref={scroll}
+          className="chat-scroll"
+          onScroll={() => remember()}
+          onClickCapture={(e) => {
+            // Hold the reading position while opening. Recheck after a collapse
+            // in case the conversation now fits without scrolling.
+            if (!(e.target instanceof Element)) return
+            const details = e.target.closest('.tools summary')?.closest('details')
+            if (!details) return
+            if (details.open) requestAnimationFrame(() => remember())
+            else remember(true)
+          }}
+        >
           <div className="content-width timeline">
             {b.origin && (
               <button
@@ -288,25 +325,22 @@ function Chat() {
                     <p className="muted">
                       {s.info.archived
                         ? '没有已写入的消息。'
-                        : '在这里交代任务。输入 / 选择命令或技能，用 @ 指明文件和分支。'}
+                        : '点 + 添加引用、命令或技能，也能直接输入 @ 或 /。'}
                     </p>
                   </div>
                 )}
                 {page.lines.map((line, n) => {
                   const start = line.segment !== page.lines[n - 1]?.segment
-                  const end = line.segment !== page.lines[n + 1]?.segment
+                  const next = page.lines[n + 1]
+                  const end = line.segment !== next?.segment
                   return (
                     <div key={line.id}>
-                      {start && n > 0 && <hr className="segment-boundary" aria-label="段落分界" />}
+                      {start && n > 0 && <hr className="segment-boundary" />}
                       <RecordView
                         line={line}
                         actions={end}
-                        continued={
-                          !start &&
-                          line.kind === 'response' &&
-                          page.lines[n - 1]?.kind === 'response' &&
-                          page.lines[n - 1]?.branch === line.branch
-                        }
+                        connected={adjacentReply(line, next)}
+                        continued={adjacentReply(line, page.lines[n - 1])}
                       />
                     </div>
                   )
@@ -321,7 +355,18 @@ function Chat() {
                     (b.thinking ?? space.connections.find((x) => x.id === b.model)?.recommended)))) && (
               <p className="muted row waiting" role="status">
                 <LoaderCircle className="spin" />
-                {busy ? '等待模型响应' : '本轮使用'} · {modelTitle(space, b.executionModel)}
+                {b.retry
+                  ? '模型暂时未响应，等待 ' +
+                    b.retry.seconds +
+                    ' 秒后重试（' +
+                    b.retry.attempt +
+                    '/' +
+                    b.retry.count +
+                    '）'
+                  : busy
+                    ? '等待模型响应'
+                    : '本轮使用'}{' '}
+                · {modelTitle(space, b.executionModel)}
                 {b.executionThinking && ' · 思考 ' + levelText[b.executionThinking]}
               </p>
             )}

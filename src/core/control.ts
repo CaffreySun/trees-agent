@@ -73,6 +73,7 @@ export function present(s: View, b: Branch, options: Options) {
     tip: at(s, b),
     state,
     executionId: b.active,
+    retry: b.active ? s.get('executions', b.active).retry : undefined,
     executionThinking: b.active ? s.get('executions', b.active).thinking : undefined,
     executionModel: b.active ? s.get('executions', b.active).model : undefined,
     initiator,

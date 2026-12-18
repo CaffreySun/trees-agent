@@ -1,5 +1,5 @@
 import { fingerprint, id, requireThat } from '../core/ledger.ts'
-import { providerCatalog, resolveModel } from '../pi/providers.ts'
+import { providerCatalog, resolveModel, windowReference } from '../pi/providers.ts'
 import {
   type Connection,
   endpoint,
@@ -10,6 +10,19 @@ import {
 import type { Configuration } from './configuration.ts'
 
 type PublicProfile = Omit<Profile, 'apiKey' | 'credentialRef'>
+export type ModelEdit = Pick<
+  Profile,
+  'id' | 'reasoning' | 'maxTokens' | 'contextWindow' | 'maxBatchBytes'
+> & { version: string }
+export interface CustomConnectionsRequest {
+  version: string
+  provider: string
+  baseUrl: string
+  apiKey?: string
+  keyless?: true
+  remember: boolean
+  models: Pick<Profile, 'id' | 'model' | 'maxTokens' | 'contextWindow' | 'maxBatchBytes' | 'reasoning'>[]
+}
 export interface PresetRequest {
   preset: string
   models: string[]
@@ -34,32 +47,34 @@ function describe(p: Profile) {
     maxBatchBytes,
   }
 }
-function secret(value?: string) {
+export function secret(value?: string) {
   const key = value?.trim()
   requireThat(key, 'no_credentials')
   requireThat(key.length <= 8192 && /^[!-~]+$/.test(key), 'invalid_credential')
   return key
 }
+export function containsCredential(value: string, key: string) {
+  // Local gateways sometimes require a short placeholder shared by many valid model IDs.
+  if (key.length < 8) return value === key || value === encodeURIComponent(key)
+  return value.includes(key) || value.includes(encodeURIComponent(key))
+}
 function checkPublic(p: PublicProfile, key: string) {
   if (key.length < 8) return
-  for (const value of [p.baseUrl, p.id, p.provider, p.model]) {
-    requireThat(
-      !value.includes(key) && !value.includes(encodeURIComponent(key)),
-      'credential_in_profile',
-    )
-  }
+  for (const value of [p.baseUrl, p.id, p.provider, p.model])
+    requireThat(!containsCredential(value, key), 'credential_in_profile')
 }
 function reference() {
   return 'TREES_KEY_' + id().replaceAll('-', '')
 }
 
-export async function loadModels(saved: unknown, options: Configuration) {
+export async function loadModels(saved: unknown, options: Omit<Configuration, 'workspace'>) {
   const plan = planConnections(saved, options.connections ?? [])
   // Validate the whole catalog before looking up even the first credential.
   for (const { profile } of plan) resolveModel(profile)
   const models = new Map<string, Connection>()
   const groups = new Map<string, string>()
   const temporary = new Set<string>()
+  const supplied = new Set(options.connections?.map((p) => p.id))
   const members = (ref: string) => [...groups].filter(([, group]) => group === ref).map(([key]) => key)
   function bind(profile: PublicProfile, apiKey: string, ref: string) {
     checkPublic(profile, apiKey)
@@ -99,7 +114,7 @@ export async function loadModels(saved: unknown, options: Configuration) {
     const counts = new Map<string, number>()
     for (const ref of groups.values()) counts.set(ref, (counts.get(ref) ?? 0) + 1)
     return [...models].map(([key, m]) => {
-      const { levels, recommended, model } = resolveModel(m)
+      const { levels, recommended, model, protocol } = resolveModel(m)
       const ref = groups.get(key) ?? ''
       return {
         ...describe({ id: key, ...m }),
@@ -107,12 +122,15 @@ export async function loadModels(saved: unknown, options: Configuration) {
         available: !!m.apiKey || !!(m.keyless && options.trusted),
         origin: new URL(m.baseUrl).origin,
         temporary: temporary.has(key),
+        editable: !m.preset && !supplied.has(key),
         levels,
+        protocol,
         recommended,
         group: leader.get(ref) ?? key,
         shared: counts.get(ref) ?? 1,
         api: model.api,
         contextWindow: model.contextWindow || undefined,
+        windowReference: model.contextWindow ? undefined : windowReference(m.model),
       }
     })
   }
@@ -128,6 +146,18 @@ export async function loadModels(saved: unknown, options: Configuration) {
     }
     for (const k of keys) models.set(k, { ...connection(k), apiKey: value })
   }
+  function edit(input: ModelEdit, save: (before: PublicProfile, after: PublicProfile) => void) {
+    const { id, reasoning, maxTokens, contextWindow, maxBatchBytes } = input
+    const current = connection(id)
+    const group = groups.get(id)
+    requireThat(group && !current.preset && !supplied.has(id), 'invalid_connection')
+    const before = describe({ id, ...current })
+    const after = { ...before, reasoning, maxTokens, contextWindow, maxBatchBytes }
+    validateProfile(after)
+    resolveModel(after)
+    if (!temporary.has(id)) save(before, after)
+    bind(after, current.apiKey, group)
+  }
   function add(
     profiles: PublicProfile[],
     key: string | undefined,
@@ -135,20 +165,26 @@ export async function loadModels(saved: unknown, options: Configuration) {
     save: (profiles: Profile[]) => void,
     group = reference(),
   ) {
-    const value = profiles.length === 1 && profiles[0].keyless ? '' : secret(key)
+    const keyless = profiles.every((p) => p.keyless)
+    requireThat(!keyless || key === undefined, 'invalid_keyless')
+    const value = keyless ? '' : secret(key)
     const ids = new Set<string>()
-    for (const p of profiles) {
+    const ready = profiles.map((p) => {
       validateProfile(p)
       checkPublic(p, value)
       resolveModel(p)
       requireThat(!ids.has(p.id) && !models.has(p.id), 'connection_exists')
       ids.add(p.id)
-    }
-    if (remember)
-      save(profiles.map((p) => (p.keyless ? describe(p) : { ...describe(p), credentialRef: group })))
-    for (const p of profiles) {
+      const profile = describe(p)
+      // URL normalization can expose a key that was absent from the raw text.
+      if (profile.baseUrl !== p.baseUrl) checkPublic(profile, value)
+      return profile
+    })
+    if (remember) save(ready.map((p) => (p.keyless ? p : { ...p, credentialRef: group })))
+    for (const p of ready) {
       if (!remember) temporary.add(p.id)
-      bind(describe(p), value, group)
+      // Keyless profiles have no shared credential reference when loaded from disk.
+      bind(p, value, p.keyless ? reference() : group)
     }
   }
   function addPreset(input: PresetRequest, save: (profiles: Profile[]) => void) {
@@ -183,5 +219,5 @@ export async function loadModels(saved: unknown, options: Configuration) {
     })
     add(profiles, key, input.remember, save, ref)
   }
-  return { models, modelTarget, connection, list, temporary, update, add, addPreset, revision: 0 }
+  return { models, modelTarget, connection, list, temporary, update, edit, add, addPreset, revision: 0 }
 }

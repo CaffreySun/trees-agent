@@ -36,10 +36,15 @@ function argumentsForCli() {
 function help() {
   console.log('treesa [项目目录] [--read-only | --write | --allow-shell] [--new-window | --no-open]')
   console.log('原命令 trees-agent 仍可使用，两个命令的参数和后台相同。')
-  console.log('默认使用当前目录，自动启动或复用本机后台，优先切换已有工作台。')
+  console.log('treesa 启动或复用本机工作台，在网页添加项目、创建会话。不会自动打开当前目录。')
+  console.log('网页会记住已信任的项目。打开后允许读写和直接执行本机命令。命令可访问项目外文件和网络。')
+  console.log(
+    'treesa . 打开当前目录，treesa <目录> 打开指定项目。终端新开项目默认只读，已打开的沿用当前权限。',
+  )
+  console.log('单独使用项目权限参数或 --single-workspace 时，默认项目仍为当前目录。')
   console.log('仅打开可信项目。只读也会保存会话，允许读取项目指令、技能并将内容发送给模型。')
-  console.log('  --workspace <目录>   也可指定一个项目路径。不同项目分别运行即可')
-  console.log('  --read-only          锁定本项目只读。新项目默认只读，可在工作台确认升级')
+  console.log('  --workspace <目录>   指定要打开的项目，也可以直接传入路径')
+  console.log('  --read-only          锁定本项目只读，网页无法解除锁定')
   console.log('  --write              允许读写本项目文件，关闭命令')
   console.log('  --allow-shell        允许写入并逐条确认本机命令。获批命令可访问项目外内容')
   console.log('  --new-window         另开工作台窗口或标签页')
@@ -47,10 +52,10 @@ function help() {
   console.log('  --status             查看当前后台、项目与权限')
   console.log('  --stop               停止当前后台及其全部项目')
   console.log('  --single-workspace   独立前台服务，只打开启动项目，按 Ctrl+C 停止')
-  console.log('  --port <端口>        默认或 0 表示自动分配')
+  console.log('  --port <端口>        后台默认优先复用上次端口，0 表示重新分配')
   console.log('  --data-dir <目录>    独立服务、设置和会话，默认 ~/.trees，须在项目外')
   console.log('                       查看状态、调整权限或停止时请带上相同的 --data-dir')
-  console.log('  --calls <次数>       新会话启动额度，默认 64')
+  console.log('  --calls <次数>       可选的会话模型调用上限，默认不限次数')
   console.log('  --parallelism <数>   每个项目同时请求模型的上限，默认 4')
   console.log('  -h, --help           查看帮助')
   console.log('  -v, --version        查看版本')
@@ -93,13 +98,14 @@ const labels: Record<Access, string> = {
   read: '只读 · 命令关闭',
   write: '可读写 · 命令关闭',
   shell: '可读写 · 本机命令逐条确认，可访问项目外内容',
+  trusted: '已信任 · 可读写，直接执行本机命令',
 }
 function link(url: string) {
   console.log('请在五分钟内使用一次性链接打开工作台。链接可管理此服务中的所有项目，请勿分享。')
   console.log(url)
 }
 async function openBrowser(url: string) {
-  if (!process.stdout.isTTY || process.platform !== 'darwin') return false
+  if (process.platform !== 'darwin' || process.env.SSH_CONNECTION || process.env.SSH_TTY) return false
   // Pass the one-use ticket on stdin so it does not appear in process listings.
   const script = `ObjC.import('AppKit')
   const data=$.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
@@ -144,11 +150,21 @@ async function show(result: Result | undefined, noOpen = false) {
     if (result.unavailable) console.log(result.unavailable + ' 个项目无法访问，请在工作台核对。')
     return
   }
-  console.log('Trees · ' + result.directory + ' · ' + labels[result.access])
-  if (result.switched === 'switched') console.log('已在现有工作台中切换项目。')
+  if (result.kind === 'workbench') console.log('Trees 工作台已就绪。可在网页添加项目、创建和管理会话。')
+  else console.log('Trees · ' + result.directory + ' · ' + labels[result.access])
+  if (result.switched === 'switched')
+    console.log(
+      result.kind === 'workbench' ? '已复用现有工作台，保留当前页面。' : '已在现有工作台中切换项目。',
+    )
   else if (result.url) {
     if (result.switched === 'busy') console.log('工作台有未完成的操作，保留了当前窗口。')
-    if (noOpen || result.switched === 'busy' || !(await openBrowser(result.url))) link(result.url)
+    if (
+      noOpen ||
+      !process.stdout.isTTY ||
+      result.switched === 'busy' ||
+      !(await openBrowser(result.url))
+    )
+      link(result.url)
     else console.log('已请求浏览器打开工作台。如未打开，请运行 treesa --no-open 获取链接。')
   }
   console.log('后台继续运行。用 treesa --status 查看状态，treesa --stop 停止全部项目。')
@@ -202,25 +218,33 @@ async function main() {
   const credentials = { connections, keys }
   const { run, profileSignature, startService } = await import('./background.ts')
   const { projectPath } = await import('./projects.ts')
-  const open: Launch = {
-    kind: 'open',
+  const options = {
     version: manifest.version,
-    target: projectPath(resolve(directories[0] ?? '.')),
     port,
     maxCalls: numeric(values.calls),
     parallelism: numeric(values.parallelism),
     profiles: profileSignature(credentials),
-    access: values['read-only']
-      ? 'locked'
-      : values.write
-        ? 'write'
-        : values['allow-shell']
-          ? 'shell'
-          : undefined,
     reuse: !values['new-window'] && !values['no-open'],
+  }
+  const access = values['read-only']
+    ? 'locked'
+    : values.write
+      ? 'write'
+      : values['allow-shell']
+        ? 'shell'
+        : undefined
+  if (!directories.length && !access && !values['single-workspace']) {
+    return show(await run({ kind: 'workbench', ...options }, data, credentials), values['no-open'])
+  }
+  const open: Launch = {
+    kind: 'open',
+    ...options,
+    target: projectPath(resolve(directories[0] ?? '.')),
+    access,
   }
   if (!values['single-workspace']) return show(await run(open, data, credentials), values['no-open'])
   const { server, initial } = await startService({ data, open, credentials }, true, () => {})
+  requireThat(initial, 'missing_workspace')
   console.log('Trees · ' + open.target.directory + ' · ' + labels[initial.access])
   link(server.openUrl)
   console.log((process.stdin.isTTY ? '按回车生成新的打开链接，' : '') + '按 Ctrl+C 停止独立服务。')
@@ -237,8 +261,18 @@ async function main() {
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
 }
-main().catch((error) => {
-  const code = error instanceof TreesError ? error.code : (error?.code ?? 'startup_failed')
+export async function postinstall() {
+  const { upgrade } = await import('./upgrade.ts')
+  const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+  return upgrade(resolve(homedir(), '.trees'), manifest.version, openBrowser)
+}
+
+if (import.meta.main) main().catch(report)
+function report(error: unknown) {
+  const code =
+    error instanceof TreesError
+      ? error.code
+      : ((error as NodeJS.ErrnoException)?.code ?? 'startup_failed')
   const hints: Record<string, string> = {
     EADDRINUSE: '端口已占用。用 --port 0 自动选择其他端口。',
     EACCES: '请检查项目和数据目录的访问权限，或使用 --port 0 选择端口。',
@@ -249,6 +283,9 @@ main().catch((error) => {
     invalid_command: '请检查命令组合。--status 和 --stop 仅可另加 --data-dir。',
     unsafe_control_socket: '本地控制入口异常，请检查数据目录的 run/control.sock。',
     unsafe_control_directory: '请核对数据目录下的 run 目录，它应为当前用户独占的真实目录。',
+    unsafe_browser_logins: '请核对 run/browser.json，它应为仅当前用户可读写的独立文件。',
+    invalid_browser_logins:
+      '无法读取浏览器登录记录。移走数据目录中的 run/browser.json 后重新启动，原登录将失效。',
     overlapping_workspace: '已打开该目录的上级或子项目。请先在工作台关闭重叠项目。',
     protected_path: '不能打开受保护的目录。',
     terminal_required: '该目录存在终端只读锁定，请从锁定的原目录明确调整权限。',
@@ -261,7 +298,8 @@ main().catch((error) => {
     unsupported_platform: '此平台请使用 --single-workspace 在前台运行。',
     control_failed: '未收到完整的后台响应，请用 --status 核对服务和项目状态。',
     multiple_workspaces: '一次只能指定一个项目目录。',
-    data_in_workspace: '请用 --data-dir 指定项目外的独立数据目录，或打开更具体的项目子目录。',
+    data_in_workspace:
+      '项目与 Trees 数据目录不能互相包含。可单独运行 treesa，在网页添加具体的项目子目录。',
     unsafe_data_permissions: '请使用仅当前用户能访问的独立数据目录。',
     incomplete_environment: '请检查 TREES_MODEL、TREES_BASE_URL 和密钥设置。',
   }
@@ -269,4 +307,4 @@ main().catch((error) => {
     'Trees 无法启动。' + (hints[code] ?? '运行 treesa --help 查看用法。') + ' (' + code + ')',
   )
   process.exitCode = 1
-})
+}

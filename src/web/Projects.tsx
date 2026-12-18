@@ -1,21 +1,72 @@
-import { Clock3, Folder, FolderPlus, LockKeyhole, ShieldCheck, Terminal, X } from 'lucide-react'
-import { useState } from 'react'
+import { Clock3, Folder, FolderOpen, LockKeyhole, ShieldCheck, Terminal, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import type { PendingCommand } from '../policy/project-access.ts'
 import { describe, request } from './client.ts'
 import { useLoad } from './live.ts'
 import { projectLabels } from './state/projects.ts'
 import type { Space } from './types.ts'
-import { Icon, lastName, Mark, Modal, type Site, useDialogs, useSite } from './ui.tsx'
+import { Icon, lastName, Modal, type Site, useDialogs, useSite } from './ui.tsx'
 
-type ProjectControls = Pick<Site, 'directory' | 'go' | 'online' | 'refresh'>
-type Preview = { directory: string; identity: string }
+export type ProjectControls = Pick<Site, 'directory' | 'go' | 'online' | 'refresh'>
+type Preview = { directory: string; identity: string; reuse?: string }
 function inspect(directory: string) {
   return request<Preview>('', '/workspaces/inspect', { directory })
 }
-function Recent({ controls, choose }: { controls: ProjectControls; choose: (target: Preview) => void }) {
+export async function reopenTrusted({ refresh, go }: ProjectControls, target: Preview) {
+  if (!target.reuse) return false
+  const added = await request<Space>('', '/workspaces', { ...target, confirmed: true })
+  refresh()
+  go(added.id)
+  return true
+}
+export function LastProject({ controls, path }: { controls: ProjectControls; path: string }) {
+  const { open } = useDialogs()
+  const [error, fail] = useState('')
+  const [pending, setPending] = useState(false)
+  async function reopen() {
+    setPending(true)
+    fail('')
+    try {
+      const target = await inspect(path)
+      if (!(await reopenTrusted(controls, target)))
+        open(<OpenProject controls={controls} initial={target} />)
+    } catch (e) {
+      fail(describe(e))
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <>
+      <span className="row muted">
+        <Clock3 />
+        上次打开
+      </span>
+      <h1>{lastName(path)}</h1>
+      <span className="path muted">{path}</span>
+      <button type="button" className="primary" disabled={!controls.online || pending} onClick={reopen}>
+        <FolderOpen />
+        打开项目
+      </button>
+      {error && (
+        <p role="alert" className="negative">
+          {error}
+        </p>
+      )}
+    </>
+  )
+}
+export function Recent({
+  controls,
+  choose,
+}: {
+  controls: ProjectControls
+  choose: (target: Preview) => void | Promise<void>
+}) {
   const { directory, online, refresh } = controls
   const [hidden, hide] = useState<string[]>([]),
-    [error, fail] = useState('')
+    [error, fail] = useState(''),
+    [pending, setPending] = useState(false)
   const { open } = useDialogs()
   const paths = directory.recent.filter((path) => !hidden.includes(path))
   const labels = projectLabels(paths)
@@ -37,7 +88,9 @@ function Recent({ controls, choose }: { controls: ProjectControls; choose: (targ
         </div>
       ))}
       {directory.recentUnavailable && (
-        <p className="muted">无法读取或更新最近记录，请检查数据目录中的 recent.json。</p>
+        <p className="muted">
+          无法读取或更新最近记录，信任变更可能未保存。请检查数据目录中的 recent.json。
+        </p>
       )}
       {paths.length > 0 && (
         <div className="recent-projects">
@@ -50,12 +103,19 @@ function Recent({ controls, choose }: { controls: ProjectControls; choose: (targ
               <button
                 type="button"
                 className="grow"
-                disabled={!online}
+                disabled={!online || pending}
                 aria-label={'重新打开 ' + labels[i]}
                 title={path}
-                onClick={() => {
+                onClick={async () => {
                   fail('')
-                  inspect(path).then(choose, (e) => fail(describe(e)))
+                  setPending(true)
+                  try {
+                    await choose(await inspect(path))
+                  } catch (e) {
+                    fail(describe(e))
+                  } finally {
+                    setPending(false)
+                  }
                 }}
               >
                 <Folder />
@@ -66,7 +126,7 @@ function Recent({ controls, choose }: { controls: ProjectControls; choose: (targ
               </button>
               <Icon
                 label={'移除最近记录 ' + labels[i]}
-                disabled={!online}
+                disabled={!online || pending}
                 onClick={async () => {
                   try {
                     await request('', '/workspaces/forget', { directory: path, confirmed: true })
@@ -94,19 +154,58 @@ function Recent({ controls, choose }: { controls: ProjectControls; choose: (targ
 export function OpenProject({ controls, initial }: { controls: ProjectControls; initial?: Preview }) {
   const [path, set] = useState(initial?.directory ?? '')
   const [target, choose] = useState<Preview | undefined>(initial)
+  const [selecting, select] = useState(false)
+  const [pickerError, fail] = useState('')
+  const pending = useRef<AbortController | undefined>(undefined)
+  useEffect(() => () => pending.current?.abort(), [])
   const { go, refresh, online, directory } = controls
+  const { close } = useDialogs()
   const current = directory.folders.find((f) => f.space.root === target?.directory)
+  async function selected(preview: Preview) {
+    if (await reopenTrusted(controls, preview)) close()
+    else choose(preview)
+  }
+  async function pick() {
+    if (pending.current) return
+    const controller = new AbortController()
+    pending.current = controller
+    select(true)
+    fail('')
+    try {
+      const result = await request<{ target: Preview | null }>(
+        '',
+        '/workspaces/choose',
+        { confirmed: true },
+        controller.signal,
+      )
+      if (result.target && !controller.signal.aborted) await selected(result.target)
+    } catch (error) {
+      if (!controller.signal.aborted) fail(describe(error))
+    } finally {
+      pending.current = undefined
+      select(false)
+    }
+  }
   return (
     <Modal
-      title={target ? '确认项目目录' : '打开工作区'}
-      submit={target ? (current ? '切换到项目' : '信任并只读打开') : '核对目录'}
-      disabled={!online || (!target && !path.trim())}
+      key={target ? 'confirm' : 'add'}
+      title={target ? (current ? '切换项目' : '是否信任此项目？') : '添加项目'}
+      submit={target ? (current ? '切换到项目' : '信任并打开') : '核对目录'}
+      back={target && !current ? '不信任' : '取消'}
+      disabled={!online || selecting || (!target && !path.trim())}
       onSubmit={async () => {
         if (!target) {
-          choose(await inspect(path))
+          fail('')
+          const preview = await inspect(path)
+          if (await reopenTrusted(controls, preview)) return
+          choose(preview)
           return false
         }
-        const added = await request<Space>('', '/workspaces', { ...target, confirmed: true })
+        const added = await request<Space>(current?.space ?? '', '/workspaces', {
+          ...target,
+          confirmed: true,
+          trust: current ? undefined : 'remember',
+        })
         refresh()
         go(added.id, current?.active[0]?.id)
       }}
@@ -130,74 +229,65 @@ export function OpenProject({ controls, initial }: { controls: ProjectControls; 
             </button>
           </div>
           {current ? (
-            <p>项目已打开，将保留现有权限。</p>
+            <p>
+              项目已打开，将保留现有权限。{current.space.readOnly ? '只读' : '允许写入'} ·{' '}
+              {commandLabel(current.space)}
+            </p>
           ) : (
             <>
               <strong className="row">
                 <ShieldCheck />
-                只读 · 命令关闭
+                读写项目文件 · 直接执行命令
               </strong>
               <p>
-                只打开可信项目。发送任务时，项目指令、技能和工具读取的内容可能发给所选模型。会话保存在本机。
+                信任后，Agent
+                可直接修改文件、运行本机命令。命令使用你的系统权限，能访问项目外的文件和网络。
               </p>
-              <p className="muted">已配对窗口都能访问这个项目。模型连接在这些项目间共享。</p>
+              <p>将记住此目录的信任选择。下次打开无需再次确认。</p>
+              <p className="muted">所有已配对窗口均可访问。发送任务时，项目内容可能发给所选模型。</p>
             </>
           )}
         </>
       ) : (
         <>
+          {directory.canChooseDirectory && (
+            <button
+              className="secondary pick-project"
+              type="button"
+              disabled={!online || selecting}
+              onClick={pick}
+            >
+              <FolderOpen />
+              {selecting ? '等待系统选择…' : '选择文件夹'}
+            </button>
+          )}
+          {pickerError && (
+            <p role="alert" className="negative">
+              {pickerError}
+            </p>
+          )}
           <label className="field">
             项目目录
             <input
               data-focus
               required
+              disabled={selecting}
               value={path}
               onChange={(e) => set(e.target.value)}
-              placeholder="输入本机项目的绝对路径"
+              placeholder="例如 ~/Projects/demo"
+              autoComplete="off"
+              spellCheck={false}
             />
           </label>
           <p className="muted">
-            也可以直接在项目目录运行 <code>treesa</code>，切换到这个工作台。
+            输入本机文件夹的绝对路径，或用 <code>~/</code> 表示主目录。已信任的项目会直接打开。
           </p>
-          <Recent controls={controls} choose={choose} />
+          <Recent controls={{ ...controls, online: online && !selecting }} choose={selected} />
         </>
       )}
     </Modal>
   )
 }
-export function EmptyProjects(controls: ProjectControls) {
-  const { open } = useDialogs()
-  return (
-    <main className="gate empty-projects">
-      <section>
-        <Mark />
-        <h1>{controls.directory.single ? '项目暂时不可用' : '打开一个项目'}</h1>
-        {controls.directory.single ? (
-          <p>请核对原目录，然后在启动终端停止并重新打开。</p>
-        ) : (
-          <>
-            <p className="muted">新项目默认只读。关闭后会保留会话，写入和命令权限需要重新开启。</p>
-            <button
-              type="button"
-              className="primary"
-              disabled={!controls.online}
-              onClick={() => open(<OpenProject controls={controls} />)}
-            >
-              <FolderPlus />
-              打开工作区
-            </button>
-          </>
-        )}
-        <Recent
-          controls={controls}
-          choose={(target) => open(<OpenProject controls={controls} initial={target} />)}
-        />
-        {!controls.online && <p className="muted">正在连接本机服务…</p>}
-      </section>
-    </main>
-  )
-}
-
 function CloseProject({
   target,
   refresh,
@@ -216,9 +306,7 @@ function CloseProject({
       }}
     >
       <p className="path">{target.directory}</p>
-      <p>
-        所有窗口都会关闭这个项目。正在进行的任务会中断，未审批的命令将被拒绝。不会撤回已经发生的修改。
-      </p>
+      <p>所有窗口都会关闭这个项目。正在进行的任务会中断，已经发生的修改不会撤回。</p>
       <p className="muted">会话仍保留在本机。其他项目可以继续工作。</p>
     </Modal>
   )
@@ -246,11 +334,13 @@ function ChangeAccess({ target, mode }: { target: Space; mode: 'read' | 'write' 
         <p>该项目的所有会话和分支都能在项目目录内新建和修改文件。系统命令保持关闭。</p>
       ) : (
         <p>
-          这个项目正在进行的任务会中断，未审批的命令将被拒绝。
+          这个项目正在进行的任务会中断。
           {mode === 'write' ? '文件写入仍然可用。' : '停用写入和命令。'}已经发生的修改不会撤回。
         </p>
       )}
-      <p className="muted">权限对所有配对窗口生效。关闭项目或停止后台后失效。</p>
+      <p className="muted">
+        更改对所有配对窗口生效。{target.access === 'trusted' && '同时会取消已保存的项目信任。'}
+      </p>
     </Modal>
   )
 }
@@ -270,6 +360,9 @@ function ProjectPermissions({ id }: { id: string }) {
     </Modal>
   )
 }
+function commandLabel(space: Space) {
+  return space.access === 'trusted' ? '直接执行本机命令' : space.allowShell ? '命令逐条确认' : '命令关闭'
+}
 export function ProjectBadge({ target }: { target: Space }) {
   const { open } = useDialogs()
   if (!target.grant) return null
@@ -279,7 +372,7 @@ export function ProjectBadge({ target }: { target: Space }) {
     target.access === 'locked'
       ? '终端锁定只读'
       : target.allowShell
-        ? '命令需逐条确认'
+        ? commandLabel(target)
         : target.readOnly
           ? '项目只读'
           : '允许文件写入'
@@ -287,7 +380,7 @@ export function ProjectBadge({ target }: { target: Space }) {
     <button
       type="button"
       className="project-badge"
-      data-shell={target.allowShell}
+      data-shell={target.access === 'shell'}
       title={target.root + ' · ' + title}
       aria-label={name + (count ? ' 检查命令' : ' 项目权限')}
       onClick={() => {
@@ -297,7 +390,15 @@ export function ProjectBadge({ target }: { target: Space }) {
         )
       }}
     >
-      {count ? count + ' 待批' : target.allowShell ? '命令' : target.readOnly ? '只读' : '可写'}
+      {count
+        ? count + ' 待批'
+        : target.access === 'trusted'
+          ? '已信任'
+          : target.allowShell
+            ? '命令'
+            : target.readOnly
+              ? '只读'
+              : '可写'}
     </button>
   )
 }
@@ -311,22 +412,29 @@ export function ProjectAccess({ target }: { target?: Space }) {
       <strong className="row">
         {locked ? <LockKeyhole /> : <ShieldCheck />}
         {locked ? '终端已锁定为只读' : space.readOnly ? '项目只读' : '项目可读写'} ·{' '}
-        {space.allowShell ? '命令逐条确认' : '命令关闭'}
+        {commandLabel(space)}
       </strong>
-      {space.allowShell ? (
+      {space.access === 'trusted' ? (
+        <p>
+          本机命令使用你的系统权限，可访问项目外的文件和网络。改为只读、关闭命令或移除最近记录可取消信任。
+        </p>
+      ) : space.allowShell ? (
         <p className="negative">
           本机命令没有沙箱。每次执行前都会展示完整命令，获批后可以访问项目外文件和网络。
         </p>
       ) : (
         <p>
-          {locked ? '网页无法解除锁定。' : ''}在此目录运行{' '}
-          {locked && (
+          {locked ? (
             <>
-              <code>treesa --write</code> 允许写入，运行{' '}
+              网页无法解除锁定。在此目录运行 <code>treesa . --write</code> 可允许写入。
+            </>
+          ) : space.canOpen ? (
+            '要允许 Agent 直接运行本机命令，请先关闭项目，再从最近项目中重新打开并确认信任。'
+          ) : (
+            <>
+              独立前台模式请先退出，再加 <code>--write</code> 或 <code>--allow-shell</code> 重新启动。
             </>
           )}
-          <code>treesa --allow-shell</code> 开启写入和命令审批。
-          {!space.canOpen ? '独立前台模式请先退出，再加 --single-workspace 重新启动。' : ''}
         </p>
       )}
       <div className="row wrap">
@@ -363,7 +471,7 @@ export function ProjectAccess({ target }: { target?: Space }) {
         )}
       </div>
       <p className="muted">
-        只读也会保存会话，任务材料可能发送给所选模型。
+        会话保存在本机，任务材料可能发送给所选模型。
         {space.canOpen
           ? '所有配对窗口可管理全部项目。关闭网页后后台继续运行，用 treesa --stop 停止。'
           : '仅限此项目。在终端按 Ctrl+C 停止。'}

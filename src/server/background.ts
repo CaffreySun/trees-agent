@@ -1,9 +1,11 @@
 import { fork } from 'node:child_process'
-import { dirname } from 'node:path'
+import { homedir } from 'node:os'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
 import { createWorkspaceOpener, type Profile } from '../sdk/index.ts'
+import { browserLogins } from './browser-logins.ts'
 import {
   callControl,
   failure,
@@ -14,15 +16,37 @@ import {
   ownership,
   type Result,
 } from './control.ts'
+import { macFolderPicker } from './folder-picker.ts'
 import { serve } from './http.ts'
 import { managedProjects, recentProjects } from './projects.ts'
 
 export type Credentials = { connections: Profile[]; keys: [string, string][] }
 type Bootstrap = { data: string; open: Launch; credentials: Credentials }
+export const installation = () => fingerprint(fileURLToPath(import.meta.url))
 export function profileSignature({ connections, keys }: Credentials) {
   if (connections.length || keys.length)
     return fingerprint([connections, [...keys].sort(([a], [b]) => a.localeCompare(b))])
 }
+
+// Only workspace commands get user tools. Keep missing directories in the
+// search order so the next shell can find a tool installed after startup.
+function sharedSearchPath(home?: string) {
+  const directories = [
+    dirname(process.execPath),
+    '/usr/bin',
+    '/bin',
+    '/usr/sbin',
+    '/sbin',
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ]
+  if (home) directories.push(join(home, '.local/bin'), join(home, '.cargo/bin'), join(home, 'go/bin'))
+  // An empty or relative PATH component would search inside the current project.
+  return [...new Set(directories)]
+    .filter((dir) => isAbsolute(dir) && !dir.includes(delimiter))
+    .join(delimiter)
+}
+
 export async function startService(
   { data, open, credentials }: Bootstrap,
   single: boolean,
@@ -32,29 +56,35 @@ export async function startService(
   const start = createWorkspaceOpener({
     dataDir: data,
     trusted: true,
+    commandSearchPath: single ? undefined : sharedSearchPath(homedir()),
     parallelism: open.parallelism,
     maxCalls: open.maxCalls,
     credentials: async (ref) => keys.get(ref),
     connections: credentials.connections,
   })
-  const projects = await managedProjects(start, open.target, open.access ?? 'read', {
+  const target = open.kind === 'open' ? open : undefined
+  const projects = await managedProjects(start, target?.target, target?.access ?? 'read', {
     single,
     recent: single ? undefined : recentProjects(data, verify),
+    locations: { home: homedir(), data, verify },
   })
   try {
-    const server = await serve(projects.initial.app, {
-      port: open.port ?? 0,
+    const server = await serve(projects.initial?.app, {
+      port: open.port,
+      serviceVersion: open.version,
+      logins: single ? undefined : browserLogins(join(data, 'run'), verify),
       webRoot: fileURLToPath(new URL('../public/', import.meta.url)),
       projects,
+      chooseDirectory: process.platform === 'darwin' ? macFolderPicker : undefined,
     })
     return { server, initial: projects.initial }
   } catch (error) {
-    await projects.initial.app.close()
+    await projects.initial?.app.close()
     throw error
   }
 }
 async function host({ data, open, credentials }: Bootstrap) {
-  const dir = localDirectory(data, open.target.directory)
+  const dir = localDirectory(data, open)
   requireThat(dir, 'unsafe_control_directory')
   process.umask(0o077)
   const release = ownership()
@@ -85,14 +115,23 @@ async function host({ data, open, credentials }: Bootstrap) {
     const port = Number(new URL(service.origin).port)
     async function handle(command: Operation): Promise<Result> {
       dir?.verify()
-      if (command.kind === 'stop') {
+      if (command.kind === 'stop' || command.kind === 'upgrade') {
+        if (command.kind === 'upgrade') {
+          requireThat(
+            !shutdown && process.pid === command.pid && command.installation === installation(),
+            'service_changed',
+          )
+          await service.prepareUpgrade()
+        }
         try {
           await stop()
         } catch (error) {
           setImmediate(finish)
           throw error
         }
-        return { kind: 'stopped' }
+        return command.kind === 'upgrade'
+          ? { kind: 'stopped', parallelism: open.parallelism, maxCalls: open.maxCalls }
+          : { kind: 'stopped' }
       }
       requireThat(!shutdown, 'stopping')
       if (command.kind === 'status') {
@@ -111,9 +150,17 @@ async function host({ data, open, credentials }: Bootstrap) {
         (!command.port || command.port === port) &&
           (!command.profiles || command.profiles === open.profiles) &&
           (!command.parallelism || command.parallelism === (open.parallelism ?? 4)) &&
-          (!command.maxCalls || command.maxCalls === (open.maxCalls ?? 64)),
+          (!command.maxCalls || command.maxCalls === open.maxCalls),
         'service_options_changed',
       )
+      if (command.kind === 'workbench') {
+        const switched = command.reuse ? await service.activate() : 'missing'
+        return {
+          kind: 'workbench',
+          switched,
+          url: switched === 'switched' ? undefined : service.issue(),
+        }
+      }
       const item = await service.terminal(command.target, command.access)
       const switched = command.reuse ? await service.activate(item.id) : 'missing'
       return {
@@ -127,6 +174,8 @@ async function host({ data, open, credentials }: Bootstrap) {
     endControl = await listenControl(handle, () => void finish())
     process.once('SIGTERM', () => void finish())
     process.once('SIGINT', () => void finish())
+    if (!running.initial)
+      return { kind: 'workbench', switched: 'missing', url: service.openUrl } as const
     const { view, access } = running.initial
     return {
       kind: 'opened',
@@ -147,12 +196,12 @@ export function worker() {
     clearTimeout(timeout)
     const response = await host(info as Bootstrap).catch(failure)
     if (!process.send || !process.connected) {
-      if (response.kind === 'opened') process.kill(process.pid, 'SIGTERM')
+      if (response.kind !== 'error') process.kill(process.pid, 'SIGTERM')
       return
     }
     process.send(response, (error) => {
       if (process.connected) process.disconnect()
-      if (error && response.kind === 'opened') process.kill(process.pid, 'SIGTERM')
+      if (error && response.kind !== 'error') process.kill(process.pid, 'SIGTERM')
     })
   })
 }
@@ -161,22 +210,11 @@ function spawnService(config: Bootstrap) {
     const { HOME, LANG, USER, LC_ALL, TZ } = process.env
     // Never select another project's tool or scratch directory just because
     // its terminal happened to start the shared service first.
-    const PATH = [
-      ...new Set([
-        dirname(process.execPath),
-        '/usr/bin',
-        '/bin',
-        '/usr/sbin',
-        '/sbin',
-        '/opt/homebrew/bin',
-        '/usr/local/bin',
-      ]),
-    ].join(':')
     const child = fork(fileURLToPath(import.meta.url), ['--internal-service'], {
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       detached: true,
       execArgv: [],
-      env: { HOME, LANG, USER, LC_ALL, TZ, PATH },
+      env: { HOME, LANG, USER, LC_ALL, TZ, PATH: sharedSearchPath() },
     })
     const timeout = setTimeout(() => {
       child.kill('SIGTERM')
@@ -199,14 +237,21 @@ function spawnService(config: Bootstrap) {
   })
 }
 export async function run(command: Operation, data: string, credentials?: Credentials) {
-  const dir = localDirectory(data, command.kind === 'open' ? command.target.directory : undefined)
+  const launch = command.kind === 'open' || command.kind === 'workbench' ? command : undefined
+  const dir = localDirectory(data, launch)
   if (!dir) return
   const answer = await callControl(command)
-  if (answer || command.kind !== 'open') return answer
+  if (command.kind === 'workbench' && answer?.kind === 'error' && answer.code === 'invalid_request') {
+    // Older backgrounds understand status and stop, but not an untargeted window.
+    const existing = await callControl({ kind: 'status' })
+    if (existing?.kind === 'status' && existing.version !== command.version)
+      throw new TreesError('service_version_changed')
+  }
+  if (answer || !launch) return answer
   requireThat(credentials, 'invalid_command')
   // Two first launches can race. Only the SQLite owner removes a stale socket.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const started = await spawnService({ data: dir.data, open: command, credentials })
+    const started = await spawnService({ data: dir.data, open: launch, credentials })
     if (started.kind !== 'error' || started.code !== 'starting') return started
     for (let tries = 0; tries < 100; tries++) {
       await delay(50)

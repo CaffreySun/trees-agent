@@ -7,6 +7,7 @@ import { cancelJobs, hasReplacement, manualWork } from './jobs.ts'
 import { type Draft, id, type Ledger, requireThat, TreesError } from './ledger.ts'
 import { generate } from './material.ts'
 import { referenceBody } from './queue.ts'
+import { checkRepetition, type Streak } from './repetition.ts'
 import { invoke } from './tools.ts'
 import type { Branch, Options } from './types.ts'
 
@@ -73,6 +74,7 @@ export function finish(d: Draft, key: string, error?: string) {
   writeReplacement(d, key)
   const e = d.edit('executions', key)
   e.finished = true
+  delete e.retry
   const calls = e.record ? d.get('records', e.record).calls : undefined
   if (!error && !e.record) error = 'empty_response'
   if (calls?.length && e.record) {
@@ -113,6 +115,7 @@ export function schedule(db: Ledger, options: Options) {
   const autos = new Map<string, { id: string; controller: AbortController }>()
   const controllers = new Map<string, AbortController>()
   const pending = new Map<string, Promise<void>>()
+  const streaks = new Map<string, Streak>()
   let closed = false
   const failures = new Map<string, unknown>()
   async function settle() {
@@ -171,7 +174,12 @@ export function schedule(db: Ledger, options: Options) {
             invoke(db, options, key, callId, controller.signal, textBeforeTools),
         }),
       )
-      await db.write((d) => finish(d, key))
+      const streak = await db.write((d) => {
+        finish(d, key)
+        return checkRepetition(d, key, streaks.get(branch))
+      })
+      if (streak) streaks.set(branch, streak)
+      else streaks.delete(branch)
     } catch (e) {
       await db.write((d) => finish(d, key, e instanceof TreesError ? e.code : 'execution_failed'))
     } finally {
@@ -214,9 +222,11 @@ export function schedule(db: Ledger, options: Options) {
     if (manual.failures.size) throw manual.failures.values().next().value
     if (failures.size) throw failures.values().next().value
   }
+  const saveProblem = () => db.blocked || !!failures.size || !!manual.failures.size
   return {
     idle,
-    busy: () => pending.size > 0 || controllers.size > 0 || autos.size > 0,
+    busy: (includeStorage = false) =>
+      pending.size > 0 || controllers.size > 0 || autos.size > 0 || (includeStorage && saveProblem()),
     async reconcile() {
       try {
         await db.reconcile()
@@ -227,7 +237,7 @@ export function schedule(db: Ledger, options: Options) {
       }
     },
     get saveProblem() {
-      return db.blocked || !!failures.size || !!manual.failures.size
+      return saveProblem()
     },
     interrupt(branch: string) {
       manual.abort(branch)

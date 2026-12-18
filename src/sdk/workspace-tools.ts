@@ -64,6 +64,7 @@ export type WorkspaceEffect =
   | { branch: string; kind: 'write' | 'edit'; path: string; content: string }
 interface Permissions {
   lifetime?: AbortSignal
+  commandSearchPath?: string
   approveCommand?: ApproveCommand
   allowEffect?: (effect: WorkspaceEffect) => boolean
   allowShell: boolean
@@ -167,7 +168,7 @@ export function workspaceTools(directory: string, options: Permissions) {
               signal,
               timeout: Math.min(timeout ?? 120, 1800),
               env: {
-                PATH: process.env.PATH,
+                PATH: options.commandSearchPath ?? process.env.PATH,
                 LANG: process.env.LANG ?? 'en_US.UTF-8',
                 HOME: process.env.HOME,
                 TMPDIR: process.env.TMPDIR,

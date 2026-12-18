@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import { openTrees } from '../../src/sdk/index.ts'
-import { button, click, launchBrowser } from '../support/browser.ts'
+import { button, chooseLevel, click, launchBrowser } from '../support/browser.ts'
 import { localProfile } from '../support/model.ts'
 
 test('命令行启动正式构建，工作台选择技能，真实模型按项目约定取文件，停机后无密钥回查', {
@@ -91,11 +91,7 @@ test('命令行启动正式构建，工作台选择技能，真实模型按项�
     await click(page, '创建会话')
     const input = page.getByRole('textbox', { name: '消息', exact: true })
     if (protocol === 'deepseek') {
-      const effort = page.locator('.compose').getByLabel('思考等级', { exact: true })
-      await effort.selectOption('low')
-      await page.waitForFunction(
-        () => document.querySelector<HTMLSelectElement>('.compose select')?.value === 'low',
-      )
+      await chooseLevel(page, '轻度')
     }
     await input.fill(
       '只调用一次 read 读取 ticket.txt。按项目指令和我选定的技能，只回复一行 项目代号/技能代号/文件校验值，替换为实际的值。禁止其他操作。 /核',

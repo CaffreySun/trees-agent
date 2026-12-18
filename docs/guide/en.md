@@ -2,13 +2,13 @@
 
 **English** · [简体中文](./zh-CN.md) · [Back to Trees Agent](../../README.md)
 
-This guide covers Trees Agent 0.2.1. Start from source or [install a local package](#install-the-cli). For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
+This guide covers Trees Agent 0.4.12. Start from source or [install a local package](#install-the-cli). For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
 
 [Models](#models) · [Permissions and data](#permissions-and-data) · [Development](#development)
 
 ## Quick start
 
-You'll need **Node.js 24.14.0+**, access to this repository and a model for your first conversation. The package hasn't been published to the public npm registry. The interface is in Simplified Chinese.
+You'll need **Node.js 24.14.0+**, access to this repository and a model for your first conversation. The interface is in Simplified Chinese.
 
 On macOS or Linux, start with an empty temporary project and a read-only lock. The service runs in the foreground.
 
@@ -23,7 +23,7 @@ Each run creates a new directory. To resume a chat, rerun the last command with 
 
 1. Open the one-time URL printed in your terminal. Keep it private. It expires in five minutes. Press Enter in the terminal for another link or Ctrl+C to stop the service.
 2. Select **配置模型** (Configure model), choose a [provider](#models), check the endpoint and add a model. Close Settings. For additional connections, use **设置 → 模型 → 添加模型** (Settings → Models → Add model).
-3. Pick the model and reasoning level beside the prompt. Check the project and destination before you send. To name the session first, choose **命名或新建空会话** (Name or create an empty session).
+3. Click the model name below the prompt to choose a model and reasoning level. Check the project and destination before you send. To name the session first, choose **命名或新建空会话** (Name or create an empty session).
 
 **Read-only projects can still send data to a model.** Project files, instructions and tool output may go to the selected model. Trees saves unencrypted session history under `~/.trees` by default. Use only material you can share with that provider. [Review permissions](#permissions-and-data).
 
@@ -40,11 +40,11 @@ Switch to **Implementation** and follow **查看来源 → 发送位置** (View 
 
 ### Send a summary
 
-In the test branch, choose **分支操作 → 选段发摘要** (Send a summary). Check the range and recipient, then choose **生成并投递** (Generate and send). In the implementation branch, open **查看来源 → 摘要选区原文** (View source → Original selection) to review the test cases. Sending a summary leaves the test branch's conversation intact.
+In the test branch, choose **分支操作 → 发送摘要** (Send a summary). Check the range and recipient, then choose **生成并投递** (Generate and send). In the implementation branch, open **查看来源 → 摘要选区原文** (View source → Original selection) to review the test cases. Sending a summary leaves the test branch's conversation intact.
 
 ### Fork from the original exchange
 
-In **上下文** (Context), select consecutive exchanges. Choose **压缩** (Compress), keep **摘要压缩** (Summarize) selected and click **确认压缩** (Confirm). When the summary is ready, return to **对话** (Chat). Under the summary, choose **查看原文 → 查看所在上下文** (View original → Show in context). Select the exchange you want to continue, click **从段末分叉** (Fork from here) and check the range before creating the branch. The original branch keeps its summary.
+In **上下文** (Context), select consecutive exchanges. Choose **压缩** (Compress), keep **摘要压缩** (Summarize) selected and click **确认压缩** (Confirm). When the summary is ready, return to **对话** (Chat). Under the summary, choose **查看原文 → 查看所在上下文** (View original → Show in context). Select the exchange you want to continue, click **从这里分叉** (Fork from here) and check the range before creating the branch. The original branch keeps its summary.
 
 ### Working in a session
 
@@ -52,17 +52,25 @@ In **上下文** (Context), select consecutive exchanges. Choose **压缩** (Com
 - Search individual records, summarize a long investigation or omit a detour from future requests on this branch. You can still return to the original records.
 - Read, write and edit files or run commands within the project's permissions. Use `AGENTS.md` and Skills to supply instructions. Find, archive or delete sessions from the workbench.
 
+### Follow a long task
+
+Use **+** in the composer to find files, branches, commands and skills. Type `@` for files or branches and `/` for commands or skills. Hover over the ring beside Send or focus it with Tab to see the share of the context window in use. Click it for token estimates. A dashed ring means the percentage is unknown.
+
+Expand a tool row to check files, command output and exit status. Use **…** on the row to inspect the input for that turn. Repeated identical tool failures or duplicate branch messages can pause a branch. Choose **继续原工作** to resume with the existing input for one turn, or **恢复处理队列** to include queued instructions as soon as the branch can process them. Your tasks can continue after you close the browser.
+
 ## Models
 
 You can connect a cloud provider, a local model or a custom gateway in **设置 → 模型** (Settings → Models). **测试连接** (Test connection) asks for confirmation and sends one fixed text prompt without project data, tools or history. Your provider may charge for this request. A successful reply confirms text generation only.
 
-Choose the reasoning level next to the prompt. Some models offer an on/off switch. If the model has no controls, the selector stays hidden. A fork inherits its parent's setting. Switching models selects a suggested level for the new model. Changes apply to the next request. Higher levels can take longer and use more tokens.
+Click the model name below the prompt to choose **模型** (Model) or **推理等级** (Reasoning level). You can search by provider and model ID. When the level cannot be changed, Trees shows a fixed value or **服务默认** (Service default). A fork inherits its parent's setting. Switching models selects a suggested level for the new model. Changes apply to the next request. Higher levels can take longer and use more tokens.
 
 ### Choose a provider, manage keys and set defaults
 
 - **Cloud.** Check the address, enter a key once and select models. Presets include DeepSeek, OpenAI, Anthropic, Google Gemini, Bailian (百炼), Kimi, MiniMax (China), GLM Coding Plan, Qwen Token Plan, xAI and OpenRouter. The catalog is local. Availability depends on your account. Adding a model makes no inference request. You can reuse a group's key. Updating or clearing it lists every affected model.
 - **Local.** Select [Ollama](https://docs.ollama.com/openai) or [LM Studio](https://lmstudio.ai/docs/developer/rest/quickstart). Use **获取本机模型** to list models on the default port or type the name. Uncheck **本机服务不需要密钥** if the server requires a key. Only loopback endpoints can omit authentication. Check whether the local server forwards requests to the cloud.
-- **Custom gateway.** Use a Chat Completions endpoint with streaming tool calls. Supply an HTTPS or loopback base URL, the exact model ID and a key if required. Trees appends `/v1` to a bare origin. Leave out `/chat/completions`, query strings and credentials. By default Trees omits reasoning parameters. For a model such as `team/deepseek-v4.1-flash`, choose **使用 DeepSeek Flash 选项** only if the gateway forwards native options. To change the protocol or address, use **按此配置新增**, a distinct name and a fresh key entry.
+- **Custom gateway.** Use a Chat Completions endpoint with streaming tool calls. Enter an HTTPS or loopback base URL. Trees appends `/v1` to a bare origin. Omit `/models`, `/chat/completions`, query strings and credentials. Enter a model ID or use **获取模型** (Fetch models) to request `GET /models`. This sends the key if supplied. A listing does not guarantee access. Review names, reasoning settings and window sizes before adding the selected models.
+- **Reasoning and capacity.** Trees matches the final part of a custom model ID to known reasoning options. Unrecognized names use the service default. Use **编辑模型** (Edit model) to override the match or adjust capacity while keeping the key, connection name and sessions. Choose **服务默认** if the gateway rejects reasoning options. For new custom reasoning connections, Trees suggests 16,384 output tokens when the window is unknown or at least 32,000 tokens, otherwise 4,096. The reserve includes reasoning and the answer. To change the address, use **按此配置新增** and supply the key again.
+- **Retries.** In **设置 → 模型 → 自动重试**, choose 0–100 retries and a delay of 1–300 seconds. The default is three retries with a three-second delay. A longer server delay takes precedence up to 300 seconds. Trees pauses for longer delays. Transient network or rate-limit failures can retry before output or tool execution starts. Authentication and parameter errors do not retry. Retries may incur charges.
 - **Persistence.** **记住连接地址和模型参数** saves non-secret settings and credential references. Supply the key again via **更新密钥** after a restart. Older branches remain readable if a connection is missing. When a name points to a different address, protocol or authentication method, or an older branch has no recorded destination, use **核对模型服务** to verify the destination before continuing.
 - **Defaults.** A saved connection can be the global or project default. Project defaults require write access and can revert to the global setting. A new session can override the default. Existing branches keep their selections.
 
@@ -73,60 +81,64 @@ The launching process can supply one custom connection. Set `TREES_API_KEY` via 
 | Setting | Meaning |
 | --- | --- |
 | `TREES_BASE_URL`, `TREES_MODEL`, `TREES_API_KEY` | Supply all three for a keyed service. A bare origin gets `/v1`. Use the model ID accepted by the endpoint. |
-| `TREES_REASONING` | Optional. `effort` offers low, medium and high. `deepseek` and `deepseek-pro` use the reasoning options for DeepSeek Flash and Pro respectively. `toggle` uses `thinking.type` and `qwen` uses `enable_thinking`. Verify gateway support first. |
+| `TREES_REASONING` | Omit for automatic matching. Use `default` to omit reasoning parameters. `effort`, `effort-4` and `effort-5` offer three, four and five levels respectively. `deepseek` and `deepseek-pro` select Flash and Pro options. `toggle` uses `thinking.type` and `qwen` uses `enable_thinking`. Check gateway support first. |
 | `TREES_LOCAL_NO_KEY` | Set to `1` only for loopback. Omit `TREES_API_KEY`. |
 | `TREES_MODEL_ID`, `TREES_PROVIDER` | Optional connection ID (defaults to model name) and display name. To supply a key for a saved connection, match its ID, address, model and protocol. |
 | `TREES_CONTEXT_WINDOW`, `TREES_OUTPUT_TOKENS` | Context size and output reserve (default 4096). Trees cannot check against an unknown window in advance. |
 | `TREES_BATCH_BYTES` | Optional limit on total UTF-8 message bytes per intake. If a batch is too large, choose how many messages to accept from the front of the queue. If the message at the front is an oversized agent message, you can explicitly accept a reference. The agent can read the original in pages. |
-| `--calls`, `--parallelism` | CLI flags. Each new session starts with 64 calls shared across tasks, summaries and history questions. You can add more. Each workspace allows four concurrent model requests by default. Call counts do not predict cost. |
+| `--calls`, `--parallelism` | Session calls are unlimited by default. A specified limit covers tasks, summaries and history questions across all branches of a session. You can add more calls. Each workspace allows four concurrent model requests by default. Call counts do not predict cost. |
+
+When opening older sessions, Trees removes the previous default limit of 64 calls. To keep an explicit limit of 64 from version 0.4.3 or earlier, pass `--calls 64` on the first reopen.
 
 ## Permissions and data
 
-New projects open read-only with commands disabled. Reopening an active project keeps its current permissions. Every branch and paired window shares the project's permissions. **Every paired window can manage every project on the same service.** Check version control or take a backup before enabling writes.
+**Selecting 信任并打开 (Trust and open) in the browser allows file changes and commands without individual approval.** Commands run as your OS user without a system sandbox. They can reach other projects, credentials and the network. Check backups first. For isolation, use a separate runtime environment. [Report security issues privately](../../SECURITY.md).
+
+Choose **添加项目** (Add project) and check the resolved directory. On macOS you can also use the folder picker. Declining trust leaves the project closed. Every session, branch and paired window shares the project's permissions. **Every paired window can manage every project on the same service.**
 
 | Mode | How it works |
 | --- | --- |
-| Read-only | The default for new projects. Chat, history, instructions and Skills work. Project files and settings stay read-only. |
-| Locked read-only | `treesa --read-only` prevents browser permission upgrades. To enable writes in the shared service, run `treesa --write` explicitly from the original directory. |
-| Write | Confirm **允许写入** in the workbench or use `treesa --write`. File tools can write within the project. Commands stay off. |
-| Write and approve commands | Only `treesa --allow-shell` in the terminal enables this mode. Review the project path and full command each time. Unanswered requests expire after five minutes. |
-
-**Approved commands run as your OS user, without a system sandbox.** They can reach other projects, credentials and the network. For isolation, use a separate runtime environment. [Report security issues privately](../../SECURITY.md).
+| Trusted | **信任并打开** allows writes and direct command execution. Use the permission badge to disable commands or switch to read-only. |
+| Read-only | `treesa .` opens a new directory read-only. Chat, history, instructions and Skills work. Project files and settings stay read-only. Active projects retain their current permissions. |
+| Locked read-only | `treesa . --read-only` blocks browser permission upgrades. To enable writes in the shared service, run `treesa . --write` explicitly from the original directory. |
+| Write | Confirm **允许写入** in the workbench or use `treesa . --write`. File tools can write within the project. Commands stay off. |
+| Write and approve commands | `treesa . --allow-shell` requires approval for each command. Review the path and command. Unanswered requests expire after five minutes. |
 
 ### Permission changes, file access, stored data and paired windows
 
 - Click the project's permission badge to change access, review commands or close the project. Pause work or wait for it to finish before raising access. Reducing access interrupts execution. Closing the project interrupts its tasks and keeps its sessions. Check history and queued messages before resuming. Previous edits remain on disk.
-- Closing a project or stopping the service revokes write and shell access. A restart opens only the directory you specify. Recent projects retain paths. Different names for the same directory resolve to one project. A parent directory and its child cannot be open together.
+- Closing a project ends active access. Trees remembers trust for up to 20 recent directories across restarts and upgrades. Reopening a remembered directory in the browser restores trusted access. To revoke trust, disable commands, switch to read-only or remove the closed project from recent projects. Reopening a closed project from the terminal on the shared service replaces saved trust with the requested permissions. A standalone foreground service uses separate access rules.
+- Different names for the same directory resolve to one project. A parent directory and its child cannot be open together.
 - Ordinary file tools reject common credential files, `.git`, `.trees`, files with multiple hard links and paths outside the workspace. They cannot change `AGENTS.md` or `.agents`. Filename filters can miss secrets in code, example configs and outputs. They do not constrain shell commands.
-- The shared service finds commands using the current Node directory and standard system directories. It does not inherit the launching shell's custom `PATH` or `TMPDIR`. Verify paths for project-specific tools.
+- The shared service searches the current Node directory and standard system directories first, then `~/.local/bin`, `~/.cargo/bin` and `~/go/bin`. It does not inherit the launching shell's custom `PATH` or `TMPDIR`. Verify paths for project-specific tools.
 - Sessions, settings and preferences default to `~/.trees`. Session data is unencrypted and may contain file contents and command output. Use a separate `--data-dir` outside the project to separate model connections and global instructions. Projects on one service share connections and appearance settings.
 - Global instructions come from `AGENTS.md` in the data directory. Project instructions come from the workspace root. Trees loads `.agents/skills/<name>/SKILL.md` from your home directory and the workspace. Project `.trees/settings.json` can select a configured model.
-- In **设置 → 项目与技能** (Settings → Projects and Skills), review access or disconnect the window. Disconnecting revokes that credential. Independently paired windows and background work can continue. See the [local security review](../verification/本机安全评估.md) for limitations.
+- To sign out of a shared browser, choose **退出此浏览器** under **设置 → 项目与技能** (Settings → Projects and Skills) or under **外观** (Appearance) when no project is open. This signs out the other tabs in that browser profile. Other browsers and background tasks can continue. Stopping the service alone retains the login. See the [local security review](../verification/本机安全评估.md) for limitations.
 
 ## Install the CLI
 
-Already have `trees-agent-0.2.1.tgz`? Skip `npm pack`. Otherwise run it in the checkout after `npm ci`. It builds the package. Before upgrading, wait for running tasks to finish and stop the older service. For 0.2.0, run `trees-agent --stop` with the original `--data-dir` if set. Stop foreground services with Ctrl+C. Back up the data directory after shutdown.
+If you already have `trees-agent-0.4.12.tgz`, skip `npm pack`. Otherwise run it in the checkout after `npm ci`. It builds the package.
 
 ```sh
 npm pack
-npm install -g ./trees-agent-0.2.1.tgz
+npm install -g ./trees-agent-0.4.12.tgz
 treesa --version
 ```
 
-Run `treesa .` from a trusted project. This starts or reuses a background service. Interactive macOS terminals try to open the browser. Elsewhere, use the private five-minute link printed in the terminal. **Closing a tab leaves tasks running.** Use `treesa --status` to check permissions and `treesa --stop` to stop all projects on that service. On Windows, use `--single-workspace` in the foreground.
+If the default shared service is running, the installer asks to stop and restart it. Press **y** once to confirm. Pressing **n**, Enter or Ctrl+C, or waiting 60 seconds cancels the installation. The previous service keeps running. Without an interactive terminal the prompt cannot proceed. Retry interactively with `--foreground-scripts` if needed.
+
+- Finish tasks before upgrading. Services from 0.3.3 onward block upgrades during active work, pending approvals, writes and unresolved saves. Older versions cannot check for you. Back up your data after shutdown.
+- Automatic restarts apply to the same global installation and default data directory. Stop a custom service with `treesa --stop --data-dir "/your/path"`. Stop foreground services with Ctrl+C. When using `--ignore-scripts`, stop and restart manually.
+- Sessions, settings and recent projects persist. Reopen projects and resume tasks yourself. For projects last saved by 0.4.5 or earlier, confirm trust on the first browser reopen. Restart manually to restore environment-based models or custom limits from before 0.3.3.
+- From 0.4.2 onward, signed-in tabs reconnect after upgrades. Idle tabs reload. Copy important drafts before upgrading. For earlier versions, use the new browser page or run `treesa` to sign in again.
 
 ### Open more projects, manage the service or uninstall
 
-`treesa` and `trees-agent` use the same service, projects and settings. Neither takes over `trees`. No alias or separate Pi install is needed. With nvm, select the Node version used for installation.
+`treesa` and `trees-agent` use the same service, projects and settings. Neither takes over `trees`. With nvm, select the Node version used for installation.
 
-```sh
-cd "/path/to/project-a"
-treesa
-cd "/path/to/project-b"
-treesa
-```
+Run **`treesa`** from any directory to open the workbench. Use **`treesa .`** to open the current directory. The same user and data directory share one service. On interactive macOS terminals, Trees tries to open the browser. Otherwise use the private five-minute link in the terminal. **Closing a tab leaves tasks running.** Windows requires foreground mode.
 
-The same user and data directory share one service. Opening B asks the most recent workbench to switch to B while A continues running. Browsers may leave the tab in the background. An open confirmation dialog keeps its current action and the terminal provides a fallback URL. You can also use **打开工作区** (Open workspace) in the sidebar. Check the resolved path. After closing a project, use this entry to remove its recent path.
+Switch projects in the sidebar or run `treesa "/path/to/project-b"`. Existing projects keep working and retain drafts. Browsers may leave a tab in the background. An open confirmation dialog keeps its current action.
 
 | Task | Command |
 | --- | --- |
@@ -135,11 +147,13 @@ The same user and data directory share one service. Opening B asks the most rece
 | Print a link without switching windows | `treesa --no-open` |
 | Check service version, port and permissions | `treesa --status` |
 | Stop the shared service and all its projects | `treesa --stop` |
-| Limit the foreground service to one project | `treesa --read-only --single-workspace`. Open the terminal URL. Press Enter for another or Ctrl+C to stop. |
+| Limit the foreground service to one project | `treesa . --read-only --single-workspace`. Open the terminal URL. Press Enter for another or Ctrl+C to stop. |
 
-See `treesa --help` for all options. Trees listens on `127.0.0.1` and selects a port automatically. Use `--port` on first launch to choose one. Repeat the same `--data-dir` for startup, status, permission changes and shutdown. The first launch sets environment models and request limits for the lifetime of the service.
+The shared service remembers a browser profile for 30 days. A new startup link renews the login. Use `treesa --new-window` after signing out, clearing site data or changing browsers. Foreground logins last for the current window and process, up to 12 hours.
 
-To use a trusted project from source, run `npm start -- --workspace "/path/to/project"` after `npm ci`. When rebuilding, stop the previous background service with `node dist/bin/trees-agent.js --stop` before running the new build. To uninstall, stop the service and run `npm uninstall -g trees-agent`. Sessions and settings remain.
+Trees listens on `127.0.0.1` and tries to reuse the previous port. Use `--port 0` to request an automatic selection or specify an available port. Repeat the same `--data-dir` for startup, status, permission changes and shutdown. The first launch sets environment models and request limits for the lifetime of the service.
+
+To start from source, run `npm start` after `npm ci`. When rebuilding, stop the previous background service with `node dist/bin/trees-agent.js --stop` before running the new build. To uninstall, stop the service and run `npm uninstall -g trees-agent`. Sessions and settings remain.
 
 ## Development
 
@@ -156,7 +170,7 @@ Use synthetic data. Keep keys, personal paths, pairing URLs and real sessions ou
 | `npm run test:integration` | Temporary storage, SQLite, subprocesses and the real Pi adapter with controlled replies |
 | `npm run test:service` | Authorization, commands and reconnection on temporary loopback ports |
 | `npm run test:web` | Builds the workbench, starts the local service and runs Chrome with controlled replies. Set `TREES_BROWSER` to override the executable. |
-| `npm run test:package` | Builds, packs and installs offline with an empty cache in a temporary prefix. Checks both CLI names, the existing `trees` command, permissions, crash recovery, foreground mode, assets, pairing and uninstall. Requires loopback ports. No browser or live model. |
+| `npm run test:package` | Builds, packs and installs offline with an empty cache in a temporary prefix. Checks upgrade confirmation and restart, both CLI names, the existing `trees` command, permissions, crash recovery, foreground mode, assets, pairing and uninstall. Requires the system `script` utility and loopback ports. No browser or live model. |
 | `npm run test:model`, `npm run test:model:web` | Separately authorized [live checks](../verification/首版实测.md) against an explicitly supplied loopback endpoint. They consume model quota. The SDK check runs without Chrome. The web check needs Chrome. |
 | `npm run test:design` | Design experiments, draft protocols and requirements coverage |
 

@@ -6,6 +6,100 @@ import { projectPath } from '../../src/server/projects.ts'
 import { bench, button, click, shot } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 
+test('拒绝信任不添加，确认一次即可读写和执行命令，切换不重复授权', async (t) => {
+  let selected: string | undefined
+  const { home, server, window } = await bench(
+    t,
+    (_, i) =>
+      i
+        ? frames('已检查写入')
+        : frames('', [{ name: 'bash', args: { command: 'printf example > example.txt' } }]),
+    {
+      projectAccess: 'write',
+      chooseDirectory: async () => selected,
+    },
+  )
+  const page = await window()
+  await click(page, '添加项目')
+  const input = page.getByLabel('项目目录')
+  await input.fill('~/暂存的内容')
+  await click(page, '选择文件夹')
+  await button(page, '选择文件夹').waitFor()
+  assert.equal(await input.inputValue(), '~/暂存的内容')
+  selected = join(home, '本机项目')
+  mkdirSync(selected)
+  const root = realpathSync(selected)
+  await click(page, '选择文件夹')
+  await page.getByRole('dialog').getByText(realpathSync(selected), { exact: true }).waitFor()
+  assert.equal((await server.desktop()).spaces.length, 1)
+  await page.getByRole('heading', { name: '是否信任此项目？' }).waitFor()
+  await click(page, '不信任')
+  assert.equal((await server.desktop()).spaces.length, 1)
+  assert.ok(!(await server.desktop()).recent.includes(root))
+  await click(page, '添加项目')
+  await click(page, '选择文件夹')
+  await click(page, '信任并打开')
+  await page.locator('.welcome-project').getByText('本机项目').waitFor()
+  const added = (await server.desktop()).spaces.find((s) => s.root === root)
+  assert.equal(added?.readOnly, false)
+  assert.equal(added?.allowShell, true)
+  await button(page, '已信任').waitFor()
+  await click(page, '添加项目')
+  await click(page, '选择文件夹')
+  await click(page, '切换到项目')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal((await server.desktop()).spaces.length, 2)
+  assert.equal((await server.desktop()).spaces.find((s) => s.root === root)?.grant, added?.grant)
+  await page.getByLabel('新会话任务').fill('在临时项目里写入样例文件')
+  await click(page, '开始任务')
+  await page.getByText('已检查写入', { exact: true }).waitFor()
+  assert.equal(readFileSync(join(root, 'example.txt'), 'utf8'), 'example')
+  assert.equal(await button(page, '检查待确认命令').count(), 0)
+  await shot(page, 'trusted-composer')
+})
+test('已信任项目从选择器、手输和最近列表均直接进入，移除记录后再次核对', async (t) => {
+  let folder = ''
+  const { home, window, server } = await bench(t, undefined, {
+    projectAccess: 'read',
+    chooseDirectory: async () => folder,
+  })
+  folder = join(home, '本机项目')
+  mkdirSync(folder)
+  const page = await window()
+  const picker = () => click(page, '选择文件夹')
+  await click(page, '添加项目')
+  await picker()
+  await click(page, '信任并打开')
+  const close = async () => {
+    await click(page, '已信任')
+    await click(page, '关闭项目')
+    await click(page, '确认关闭项目')
+    await button(page, '已信任').waitFor({ state: 'hidden' })
+    await click(page, '添加项目')
+  }
+  for (const source of ['picker', 'path', 'recent']) {
+    await close()
+    if (source === 'picker') await picker()
+    else if (source === 'recent') await click(page, '重新打开 本机项目')
+    else {
+      await page.getByLabel('项目目录').fill(folder)
+      await click(page, '核对目录')
+    }
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await button(page, '已信任').waitFor()
+    assert.equal(
+      (await server.desktop()).spaces.find((s) => s.root === realpathSync(folder))?.access,
+      'trusted',
+    )
+  }
+  await close()
+  await click(page, '移除最近记录 本机项目')
+  await button(page, '重新打开 本机项目').waitFor({ state: 'hidden' })
+  await picker()
+  await click(page, '不信任')
+  assert.equal((await server.desktop()).spaces.length, 1)
+})
+
 test('同名项目能辨认，在侧栏管理其他项目不会切换对话或串权限', async (t) => {
   const { home, window, server, app } = await bench(t, undefined, { projectAccess: 'locked' })
   await app.sessions.create({ name: '正在讨论' })
@@ -62,12 +156,12 @@ test('同一窗口切换目录保留原草稿，授权不串用，确认时不�
   await click(page, '关闭项目')
   await click(page, '确认关闭项目')
   await button(page, '第二个项目').waitFor({ state: 'hidden' })
-  await click(page, '打开工作区')
+  await click(page, '添加项目')
   await click(page, '重新打开 第二个项目')
-  await click(page, '信任并只读打开')
+  await click(page, '信任并打开')
   await page.locator('.welcome-project').getByText('第二个项目').waitFor()
-  await button(page, '项目只读').waitFor()
-  assert.equal((await server.desktop()).spaces.find((x) => x.id === other.id)?.readOnly, true)
+  await button(page, '已信任').waitFor()
+  assert.equal((await server.desktop()).spaces.find((x) => x.id === other.id)?.readOnly, false)
 })
 test('最后一个项目关闭后可从最近项目重开，也可核对实际路径添加，窄屏不横向滚动', async (t) => {
   const { home, window } = await bench(t, undefined, { projectAccess: 'read' })
@@ -77,20 +171,42 @@ test('最后一个项目关闭后可从最近项目重开，也可核对实际�
   await click(page, '项目只读')
   await click(page, '关闭项目')
   await click(page, '确认关闭项目')
-  await page.getByRole('heading', { name: '打开一个项目' }).waitFor()
+  await button(page, '重新打开 Atlas Web').waitFor()
+  await button(page, '切换导航').waitFor()
+  assert.equal(await page.getByRole('heading', { name: '打开一个项目' }).count(), 0)
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await shot(page, 'recent-mobile')
-  await click(page, '重新打开 Atlas Web')
-  await click(page, '信任并只读打开')
-  await button(page, '项目只读').waitFor()
   await click(page, '切换导航')
-  await click(page, '打开工作区')
+  await button(page, '收起导航').waitFor()
+  await page.keyboard.press('Escape')
+  await button(page, '收起导航').waitFor({ state: 'hidden' })
+  await click(page, '重新打开 Atlas Web')
+  await click(page, '信任并打开')
+  await button(page, '已信任').waitFor()
+  await click(page, '切换导航')
+  await click(page, '添加项目')
   await page.getByLabel('项目目录').fill(other)
   await click(page, '核对目录')
   await page.getByText(realpathSync(other), { exact: true }).waitFor()
   await shot(page, 'confirm-mobile')
-  await click(page, '信任并只读打开')
+  await click(page, '信任并打开')
   await page.locator('.welcome-project').getByText('另一个项目').waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+})
+test('首次引导不会在项目全部关闭并清空最近记录后重现', async (t) => {
+  const { window, server } = await bench(t, undefined, { projectAccess: 'read', connections: [] })
+  const page = await window()
+  await click(page, '项目只读')
+  await click(page, '关闭项目')
+  await click(page, '确认关闭项目')
+  await click(page, '移除最近记录 Atlas Web')
+  await page.getByText('暂无最近项目').waitFor()
+  await button(page, '添加项目').waitFor()
+  assert.equal(await page.getByRole('heading', { name: '打开一个项目' }).count(), 0)
+  assert.deepEqual((await server.desktop()).recent, [])
+  await page.reload()
+  await page.getByText('暂无最近项目').waitFor()
+  await button(page, '配置模型').waitFor()
 })
 test('命令逐条确认，拒绝不执行，同一命令再次发起要重新确认', async (t) => {
   const command = 'printf verified > approved.txt'

@@ -76,6 +76,10 @@
   align-items: flex-end;
   gap: 12px;
 }
+.modal .field-row.context-range {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
 .field select,
 .field input,
 .field textarea {
@@ -212,6 +216,10 @@
 }
 .segment-link {
   margin-bottom: 14px;
+}
+.segment-link[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--mint);
 }
 .canvas {
   width: 100%;

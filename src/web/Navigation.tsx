@@ -23,11 +23,11 @@ import {
   SquareArrowOutUpRight,
   Trash2,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import type { Snapshot } from '../protocol/index.ts'
 import type { SessionInfo } from '../sdk/index.ts'
 import { ControlDialog } from './Controls.tsx'
-import { describe, request, sessionPath } from './client.ts'
+import { browserLogin, describe, request, sessionPath } from './client.ts'
 import { SearchRecords } from './Dialogs.tsx'
 import { useLoad } from './live.ts'
 import { Access, CreateSession } from './Opening.tsx'
@@ -180,6 +180,42 @@ export function SessionChange({ kind, info }: { kind: Life; info: SessionInfo })
     </Modal>
   )
 }
+export function Sidebar({
+  setLeft,
+  children,
+}: {
+  setLeft: (show: boolean) => void
+  children: ReactNode
+}) {
+  useEffect(() => {
+    function esc(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]') && innerWidth < 900)
+        setLeft(false)
+    }
+    document.addEventListener('keydown', esc)
+    return () => document.removeEventListener('keydown', esc)
+  }, [setLeft])
+  return (
+    <>
+      <button
+        aria-label="关闭导航"
+        type="button"
+        className="veil nav-veil"
+        onClick={() => setLeft(false)}
+      />
+      <aside className="nav" aria-label="工作区导航">
+        <div className="nav-head">
+          <Mark />
+          <span className="grow" />
+          <Icon className="mobile-only" label="收起导航" onClick={() => setLeft(false)}>
+            <PanelLeft />
+          </Icon>
+        </div>
+        {children}
+      </aside>
+    </>
+  )
+}
 export function Navigation() {
   const {
     space,
@@ -198,14 +234,6 @@ export function Navigation() {
   const [closed, toggle] = useState<string[]>([])
   const [archive, swap] = useState(false)
   const q = query.trim().toLowerCase()
-  useEffect(() => {
-    function esc(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]') && innerWidth < 900)
-        setLeft(false)
-    }
-    document.addEventListener('keydown', esc)
-    return () => document.removeEventListener('keydown', esc)
-  }, [setLeft])
   async function another() {
     const tab = window.open('about:blank', '_blank')
     if (!tab) {
@@ -214,8 +242,9 @@ export function Navigation() {
     }
     try {
       tab.opener = null
-      const { url } = await request<{ url: string }>('', '/tickets', {})
-      const target = new URL(url)
+      const target = browserLogin()
+        ? new URL('/', location.origin)
+        : new URL((await request<{ url: string }>('', '/tickets', {})).url)
       target.searchParams.set('space', space.id)
       if (session) {
         target.searchParams.set('session', session)
@@ -228,14 +257,7 @@ export function Navigation() {
     }
   }
   return (
-    <aside className="nav" aria-label="工作区导航">
-      <div className="nav-head">
-        <Mark />
-        <span className="grow" />
-        <Icon className="mobile-only" label="收起导航" onClick={() => setLeft(false)}>
-          <PanelLeft />
-        </Icon>
-      </div>
+    <Sidebar setLeft={setLeft}>
       <label className="filter">
         <Search />
         <input
@@ -249,11 +271,22 @@ export function Navigation() {
       <header className="row">
         <strong>{archive ? '已归档' : '工作区'}</strong>
         <span className="grow" />
-        {space.canOpen && (
-          <Icon disabled={!online} label="打开工作区" onClick={() => open(<OpenProject />)}>
-            <FolderPlus />
-          </Icon>
-        )}
+        {space.canOpen &&
+          (directory.managed ? (
+            <button
+              type="button"
+              className="add-project"
+              disabled={!online}
+              onClick={() => open(<OpenProject />)}
+            >
+              <FolderPlus />
+              添加项目
+            </button>
+          ) : (
+            <Icon disabled={!online} label="打开工作区" onClick={() => open(<OpenProject />)}>
+              <FolderPlus />
+            </Icon>
+          ))}
       </header>
       <div className="nav-items">
         {directory.folders.map((f) => {
@@ -365,7 +398,7 @@ export function Navigation() {
           设置
         </button>
       </div>
-    </aside>
+    </Sidebar>
   )
 }
 
@@ -532,7 +565,7 @@ export function Topbar({
                 onClick={() => edit('sendSummary')}
               >
                 <Send />
-                选段发摘要
+                发送摘要
               </button>
               <hr />
               {action(b, 'stop') && (

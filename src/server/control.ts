@@ -8,27 +8,41 @@ import { checkDatabases, openDatabase } from '../sqlite/index.ts'
 import { directoryName, projectSchema } from './projects.ts'
 import { parse } from './validate.ts'
 
-const access = z.enum(['read', 'locked', 'write', 'shell'])
+const access = z.enum(['read', 'locked', 'write', 'shell', 'trusted'])
+const launchOptions = {
+  version: z.string().max(64),
+  port: z.number().int().min(0).max(65535).optional(),
+  maxCalls: z.number().int().positive().optional(),
+  parallelism: z.number().int().positive().optional(),
+  profiles: z.string().length(64).optional(),
+  reuse: z.boolean(),
+}
 export const operation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('stop') }),
+  z.strictObject({
+    kind: z.literal('upgrade'),
+    pid: z.number().int().positive(),
+    installation: z.string().length(64),
+  }),
   z.strictObject({ kind: z.literal('status') }),
+  z.strictObject({ kind: z.literal('workbench'), ...launchOptions }),
   z.strictObject({
     kind: z.literal('open'),
     target: projectSchema,
-    access: access.optional(),
-    version: z.string().max(64),
-    port: z.number().int().min(0).max(65535).optional(),
-    maxCalls: z.number().int().positive().optional(),
-    parallelism: z.number().int().positive().optional(),
-    profiles: z.string().length(64).optional(),
-    reuse: z.boolean(),
+    access: access.exclude(['trusted']).optional(),
+    ...launchOptions,
   }),
 ])
 export type Operation = z.infer<typeof operation>
-export type Launch = Extract<Operation, { kind: 'open' }>
+export type Launch = Extract<Operation, { kind: 'open' | 'workbench' }>
+const switched = z.enum(['switched', 'busy', 'missing'])
 const result = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('error'), code: z.string().regex(/^[a-zA-Z0-9_]+$/) }),
-  z.strictObject({ kind: z.literal('stopped') }),
+  z.strictObject({
+    kind: z.literal('stopped'),
+    parallelism: launchOptions.parallelism,
+    maxCalls: launchOptions.maxCalls,
+  }),
   z.strictObject({
     kind: z.literal('status'),
     pid: z.number().int().positive(),
@@ -38,10 +52,18 @@ const result = z.discriminatedUnion('kind', [
     unavailable: z.number().int().nonnegative(),
   }),
   z.strictObject({
+    kind: z.literal('workbench'),
+    switched,
+    url: z
+      .string()
+      .regex(/^http:\/\/127\.0\.0\.1:\d{1,5}\/#pair=[\w-]{43}$/)
+      .optional(),
+  }),
+  z.strictObject({
     kind: z.literal('opened'),
     directory: directoryName,
     access,
-    switched: z.enum(['switched', 'busy', 'missing']),
+    switched,
     url: z
       .string()
       .regex(/^http:\/\/127\.0\.0\.1:\d{1,5}\/\?space=[0-9a-f]{32}#pair=[\w-]{43}$/)
@@ -60,12 +82,15 @@ export function failure(error: unknown): Result {
 // Only the CLI changes directory, after resolving paths. A short relative socket
 // also works below long user home paths on macOS. No tokens or PID files on disk.
 const socket = './control.sock'
-export function localDirectory(dir: string, root?: string) {
+export function localDirectory(dir: string, launch?: Launch) {
   requireThat(process.platform !== 'win32', 'unsupported_platform')
-  if (!root && !existsSync(dir)) return
-  const { data, check } = dataDirectory(dir, root)
+  if (!launch && !existsSync(dir)) return
+  const { data, check } = dataDirectory(
+    dir,
+    launch?.kind === 'open' ? launch.target.directory : undefined,
+  )
   const run = join(data, 'run')
-  if (!root && !existsSync(run)) return
+  if (!launch && !existsSync(run)) return
   mkdirSync(run, { recursive: true, mode: 0o700 })
   const initial = lstatSync(run)
   function verify() {
@@ -86,14 +111,14 @@ export function localDirectory(dir: string, root?: string) {
   return { data, run, verify }
 }
 
-function privateSocket() {
-  const file = lstatSync(socket, { throwIfNoEntry: false })
+export function privateSocket() {
+  const file = lstatSync(socket, { throwIfNoEntry: false, bigint: true })
   if (file)
     requireThat(
-      file.isSocket() && file.uid === process.getuid?.() && file.nlink === 1,
+      file.isSocket() && Number(file.uid) === process.getuid?.() && file.nlink === 1n,
       'unsafe_control_socket',
     )
-  return !!file
+  return file && [file.dev, file.ino, file.birthtimeNs].join('/')
 }
 export function ownership() {
   checkDatabases('.', ['service.db'])
@@ -170,13 +195,26 @@ export async function listenControl(
     await new Promise<void>((done) => control.close(() => done()))
   }
 }
-export async function callControl(request: Operation): Promise<Result | undefined> {
+export async function callControl(
+  request: Operation,
+  expectedSocket?: string,
+): Promise<Result | undefined> {
   if (!privateSocket()) return
   return new Promise((resolve, reject) => {
     const link = createConnection(socket)
     let connected = false
     link.once('connect', () => {
       connected = true
+      // A stop approved before a prompt must never reach a replacement listener,
+      // even on legacy services without conditional stop.
+      if (expectedSocket) {
+        try {
+          requireThat(privateSocket() === expectedSocket, 'service_changed')
+        } catch {
+          link.destroy(new TreesError('service_changed'))
+          return
+        }
+      }
       link.write(JSON.stringify(request) + '\n')
     })
     link.once('error', (error) => {

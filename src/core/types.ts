@@ -66,7 +66,10 @@ export interface Operation extends Receipt {
   error?: string
 }
 export interface Rows {
-  session: { initialBranchId: Id; allowance?: { used: number; limit: number; guard: string } }
+  session: {
+    initialBranchId: Id
+    allowance?: { used: number; limit: number; guard: string; explicit?: true }
+  }
   nodes: Node
   replacements: Replacement
   records: Item
@@ -169,6 +172,7 @@ export interface Line extends Item {
   segment: Id
 }
 export interface Execution {
+  retry?: { attempt: number; count: number; seconds: number }
   id: Id
   owner: Id
   input: Id
@@ -221,6 +225,7 @@ export interface Capacity {
 }
 export type Projection = Omit<Material, 'purpose'> & { purpose: 'task' | Material['purpose'] }
 export interface Turn {
+  retry?(waiting: Execution['retry']): Promise<boolean>
   sessionId?: string
   capacity?: Capacity
   branch: string

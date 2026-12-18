@@ -1,4 +1,4 @@
-import { ChevronRight, GitFork, Search, Send } from 'lucide-react'
+import { Check, ChevronRight, GitFork, Search, Send } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Delivery, Hit, Place, ReadResult, Replacement } from '../core/index.ts'
 import { request } from './client.ts'
@@ -128,11 +128,21 @@ export function SearchRecords() {
 }
 function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
   const { read, snapshot: s, edit, writable, visit } = useTree()
+  const [segment, limitTo] = useState(q.segment)
   const [position, set] = useState<{ before?: string; after?: string; around?: string }>({
     around: q.record ?? undefined,
   })
-  const { value: page, error } = useLoad<Page>(q.source + JSON.stringify(position), (signal) =>
-    read({ kind: 'history', selection: { contextOf: q.source }, limit: 40, ...position }, signal),
+  const { value: page, error } = useLoad<Page>(JSON.stringify([q.source, segment, position]), (signal) =>
+    read(
+      {
+        kind: 'history',
+        selection: segment ? { source: q.source } : { contextOf: q.source },
+        segment,
+        limit: 40,
+        ...position,
+      },
+      signal,
+    ),
   )
   const b = s.branches.find((x) => x.id === q.branch)
   const source = page?.source ?? q.source
@@ -144,7 +154,7 @@ function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
     const row = host.current?.querySelector('.found') ?? host.current
     if (row) row.scrollIntoView({ block: 'nearest' })
   }, [page])
-  const chosen = page?.lines.find((x) => x.id === focus)
+  const chosen = segment ? page?.lines[0] : page?.lines.find((x) => x.id === focus)
   const range = { source, first: chosen?.segment }
   return (
     <Modal title={q.title ?? '记录出处'} wide>
@@ -152,9 +162,21 @@ function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
         <div className="row wrap">
           <b>{lookup(s, q.branch)}</b>
           <small>
-            {current ? '当前上下文' : '历史版本'} · {short(source)}
+            {current ? '当前上下文' : '历史版本'}
+            {segment ? page && ' · ' + page.total + ' 条记录' : ' · ' + short(source)}
           </small>
           <span className="grow" />
+          {segment && (
+            <button
+              type="button"
+              onClick={() => {
+                set({ around: q.record ?? undefined })
+                limitTo(undefined)
+              }}
+            >
+              查看所在上下文
+            </button>
+          )}
           <button type="button" className="secondary" onClick={() => visit(q.branch)}>
             打开当前分支
           </button>
@@ -162,15 +184,17 @@ function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
         {q.record === null && <p>该位置为会话起点，没有继承对话。</p>}
         {chosen && b && writable && (
           <div className="row wrap">
-            <small>所选记录 {short(chosen.id)} · 按所在整段操作</small>
+            {!segment && (chosen.kind === 'message' || chosen.kind === 'response') && (
+              <small>相关的消息、回复和工具结果会一起选中</small>
+            )}
             <button type="button" onClick={() => edit('fork', range, b)}>
               <GitFork />
-              从段末分叉
+              从这里分叉
             </button>
             {s.branches.length > 1 && (
               <button type="button" onClick={() => edit('sendSummary', range, b)}>
                 <Send />
-                选段发摘要
+                发送摘要
               </button>
             )}
             {current && (
@@ -188,12 +212,24 @@ function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
         ) : (
           page.lines.map((r, i) => (
             <div key={r.id}>
-              {r.segment !== page.lines[i - 1]?.segment && (
-                <button type="button" className="segment-link" onClick={() => select(r.id)}>
-                  选择所在段 · {short(r.segment)}
+              {!segment && r.segment !== page.lines[i - 1]?.segment && (
+                <button
+                  type="button"
+                  className="segment-link"
+                  aria-pressed={r.segment === chosen?.segment}
+                  onClick={() => select(r.id)}
+                >
+                  {r.segment === chosen?.segment ? (
+                    <>
+                      <Check />
+                      已选中
+                    </>
+                  ) : (
+                    '选择这里'
+                  )}
                 </button>
               )}
-              <RecordView line={r} highlight={r.id === focus} expanded={r.id === focus} />
+              <RecordView line={r} highlight={!segment && r.id === focus} expanded={r.id === focus} />
             </div>
           ))
         )}

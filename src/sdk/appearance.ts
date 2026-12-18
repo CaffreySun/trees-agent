@@ -1,5 +1,5 @@
 import { requireThat } from '../core/ledger.ts'
-import type { openCatalog } from './catalog.ts'
+import type { openCatalogDatabase } from './catalog.ts'
 export interface Appearance {
   theme: 'auto' | 'light' | 'dark'
   text: { font: 'system' | 'sans' | 'serif'; px: number }
@@ -22,7 +22,11 @@ function validated(input: Appearance) {
   )
   return { theme, text: { font: text.font, px: text.px }, code: { font: code.font, px: code.px } }
 }
-export function preferences(catalog: ReturnType<typeof openCatalog>, notify: () => void) {
+export function preferences(
+  catalog: ReturnType<typeof openCatalogDatabase>,
+  notify: () => void,
+  verify: () => void,
+) {
   const read = () => {
     const item = catalog.db.prepare("SELECT value,revision FROM settings WHERE key='appearance'").get()
     return item
@@ -31,9 +35,11 @@ export function preferences(catalog: ReturnType<typeof openCatalog>, notify: () 
   }
   return {
     async appearance() {
+      verify()
       return read()
     },
     async setAppearance(input: { value: Appearance | 'reset'; revision: number }) {
+      verify()
       const value = input.value === 'reset' ? defaults : validated(input.value)
       const result = catalog.atomic(() => {
         requireThat(read().revision === input.revision, 'revision_conflict')

@@ -1,9 +1,11 @@
 import { requireThat } from '../core/ledger.ts'
-import { loopback } from './local-models.ts'
+import { loopback, modelEndpoint } from './local-models.ts'
+import { customLevels, type Protocol } from './reasoning.ts'
+import { maxInterval, maxRetries, type RetrySettings } from './retry.ts'
 
-export const reasoningProtocols = ['effort', 'deepseek', 'deepseek-pro', 'qwen', 'toggle'] as const
+export const reasoningProtocols = [...Object.keys(customLevels), 'default'] as (Protocol | 'default')[]
 export interface Connection {
-  reasoning?: (typeof reasoningProtocols)[number]
+  reasoning?: Protocol | 'default'
   preset?: string
   keyless?: true
   provider: string
@@ -21,17 +23,9 @@ export type Profile = Omit<Connection, 'apiKey'> & {
 }
 
 export function endpoint(value: string) {
-  const url = typeof value === 'string' && URL.parse(value)
-  requireThat(
-    url &&
-      (url.protocol === 'https:' || (url.protocol === 'http:' && loopback(url))) &&
-      !url.username &&
-      !url.password &&
-      /^https?:\/\//i.test(value) &&
-      !/[?#\\\s]/.test(value),
-    'invalid_endpoint',
-  )
-  return url.href.replace(/\/+$/, '')
+  const address = modelEndpoint(value)
+  requireThat(address, 'invalid_endpoint')
+  return address
 }
 
 export function validateProfile(p: Profile) {
@@ -139,4 +133,20 @@ export function selectDefault(
     model,
     missingDefault: value !== undefined && (model === undefined || !known.has(model)),
   } as const
+}
+
+export function checkedRetry(input: unknown): RetrySettings {
+  const { count, interval } = (input ?? {}) as Partial<RetrySettings>
+  requireThat(
+    typeof count === 'number' &&
+      Number.isInteger(count) &&
+      count >= 0 &&
+      count <= maxRetries &&
+      typeof interval === 'number' &&
+      Number.isInteger(interval) &&
+      interval >= 1 &&
+      interval <= maxInterval,
+    'invalid_retry',
+  )
+  return { count, interval }
 }

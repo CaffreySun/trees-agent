@@ -232,7 +232,37 @@ test('预设目录逐模型逐等级经 Pi 生成不同参数，非推理模型�
   }
 })
 
-test('兼容服务忽略供应商名称推断，只有显式选用的思考协议才增加参数', async () => {
+test('网关按完整的末级模型名自动匹配，保留原路由、手动覆盖和明确的服务默认', async () => {
+  const base = {
+    ...deepseek,
+    preset: undefined,
+    provider: 'DemoGW',
+    baseUrl: 'http://127.0.0.1:1234/v1',
+  }
+  const sent: unknown[] = []
+  const capture: typeof fetch = async (_, init) => {
+    const m = JSON.parse(String(init?.body))
+    sent.push([m.model, m.thinking?.type, m.reasoning_effort])
+    return frames('ok')
+  }
+  const flash = 'demo-lab/deepseek-v4.1-flash'
+  for (const model of [flash, 'x/deepseek-v4-pro', 'codex/gpt-6.3-astra', 'codex/gpt-6-luna'])
+    await run({ ...base, model }, 'max', capture)
+  await run({ ...base, model: flash, reasoning: 'default' }, undefined, capture)
+  await run({ ...base, model: flash, reasoning: 'effort' }, 'medium', capture)
+  await run({ ...base, model: flash + '-test' }, undefined, capture)
+  assert.deepEqual(sent, [
+    [flash, 'enabled', 'max'],
+    ['x/deepseek-v4-pro', 'enabled', 'max'],
+    ['codex/gpt-6.3-astra', undefined, 'max'],
+    ['codex/gpt-6-luna', undefined, 'max'],
+    [flash, undefined, undefined],
+    [flash, undefined, 'medium'],
+    [flash + '-test', undefined, undefined],
+  ])
+})
+
+test('兼容服务不根据供应商名称猜测未知模型的思考方式', async () => {
   const base = {
     ...deepseek,
     preset: undefined,
@@ -263,6 +293,42 @@ test('兼容服务忽略供应商名称推断，只有显式选用的思考协�
   )
   assert.equal((await run(base, 'low', capture)).branch.stopped, 'unsupported_thinking')
   assert.equal(sent.length, 5)
+})
+
+test('同一网关的五档模型原样发送每档力度，三档模型拒绝越界且不发请求', async () => {
+  const gateway = {
+    ...deepseek,
+    preset: undefined,
+    provider: 'DemoGW',
+    baseUrl: 'http://127.0.0.1:1234/v1',
+  }
+  const five: Connection = { ...gateway, model: 'demogw', reasoning: 'effort-5' }
+  const three: Connection = { ...gateway, model: 'other', reasoning: 'effort' }
+  const sent: unknown[] = []
+  const capture: typeof fetch = async (url, init) => {
+    const body = JSON.parse(String(init?.body))
+    assert.equal(String(url), gateway.baseUrl + '/chat/completions')
+    assert.ok(body.tools.length)
+    for (const key of ['thinking', 'enable_thinking', 'reasoning']) assert.ok(!(key in body))
+    sent.push([body.model, body.reasoning_effort])
+    return frames('完成')
+  }
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+  for (const level of levels) {
+    const result = await run(five, level, capture)
+    assert.equal(result.lines.at(-1)?.text, '完成', level)
+  }
+  await run(five, undefined, capture)
+  await run(three, 'high', capture)
+  for (const level of ['xhigh', 'max'] as const)
+    assert.equal((await run(three, level, capture)).branch.stopped, 'unsupported_thinking')
+  for (const level of ['off', 'minimal', 'on'] as const)
+    assert.equal((await run(five, level, capture)).branch.stopped, 'unsupported_thinking')
+  assert.deepEqual(sent, [
+    ...levels.map((level) => ['demogw', level]),
+    ['demogw', 'medium'],
+    ['other', 'high'],
+  ])
 })
 
 test('带工具的思考续接只给原分支原连接，不进入历史，也不会随分叉、换密钥带走', async () => {

@@ -2,6 +2,11 @@ import type { Line } from '../core/index.ts'
 import type { Access } from '../policy/project-access.ts'
 import type { Snapshot } from '../protocol/index.ts'
 import type { App, Session, SessionInfo } from '../sdk/index.ts'
+import type { ServiceSettings } from '../sdk/settings.ts'
+export type GlobalSettings = ReturnType<ServiceSettings['view']> & {
+  grant: string
+  appearance: Appearance
+}
 export type Space = Awaited<ReturnType<App['workspace']>> & {
   canOpen: boolean
   label?: string
@@ -19,14 +24,7 @@ export type TurnInput = Awaited<ReturnType<Session['turn']>>
 export type Branch = Snapshot['branches'][number]
 export type Relation = Snapshot['relations'][number]
 export type Listing = Awaited<ReturnType<App['sessions']['list']>>
-export type Segment = {
-  id: string
-  first: string
-  last: string
-  preview: string
-  count: number
-  running: boolean
-}
+export type { Segment } from '../protocol/index.ts'
 export type Page = {
   source: string
   lines: Line[]
@@ -36,6 +34,6 @@ export type Page = {
   version: number
 }
 export type LocalFolder = { space: Space; active: SessionInfo[]; archive: SessionInfo[] }
-export type Position = { workspace: string; session: string; branch: string }
+export type Position = { workspace: string; session?: string; branch: string }
 export type EditTarget = 'fork' | 'blank' | 'replace' | 'direct' | 'sendSummary'
 export type PickRange = { source: string; first?: string; last?: string }

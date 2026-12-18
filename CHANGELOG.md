@@ -2,6 +2,14 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## 0.4.13-preview.3 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.3`
+
+- test(web): identify the active branch by its main heading in attachment tests
+- feat(web): paste screenshots and drop files into chat messages
+- fix(ci): retry npm installs while the registry index catches up
+
 ## 0.4.13-preview.2 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.2`

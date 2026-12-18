@@ -2,7 +2,7 @@
 
 **English** · [简体中文](./zh-CN.md) · [Back to Trees Agent](../../README.md)
 
-This guide covers Trees Agent 0.4.13-preview.2. [Install the preview with npm](#install-the-cli) or start from source. For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
+This guide covers Trees Agent 0.4.13-preview.3. [Install the preview with npm](#install-the-cli) or start from source. For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
 
 [Models](#models) · [Permissions and data](#permissions-and-data) · [Development](#development)
 
@@ -128,7 +128,7 @@ npm install -g trees-agent@preview
 trees --version
 ```
 
-To install this exact build, use `npm install -g trees-agent@0.4.13-preview.2`. To build your own, run `npm ci` and `npm pack` in the checkout, then `npm install -g ./trees-agent-0.4.13-preview.2.tgz`.
+To install this exact build, use `npm install -g trees-agent@0.4.13-preview.3`. To build your own, run `npm ci` and `npm pack` in the checkout, then `npm install -g ./trees-agent-0.4.13-preview.3.tgz`.
 
 If the default shared service is running, the installer asks to stop and restart it. Press **y** once to confirm. Pressing **n**, Enter or Ctrl+C, or waiting 60 seconds cancels the installation. The previous service keeps running. Without an interactive terminal the prompt cannot proceed. Retry interactively with `--foreground-scripts` if needed.
 

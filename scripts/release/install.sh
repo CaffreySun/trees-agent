@@ -14,7 +14,21 @@ else
   bin=prefix/bin
 fi
 if [[ "${1:-}" == public ]]; then
-  npm install --global --prefix ./prefix --no-audit --no-fund "trees-agent@$VERSION"
+  # npm's install index can lag behind the version endpoint and tarball.
+  for ((attempt=1; ; attempt++)); do
+    if npm install --global --prefix ./prefix --no-audit --no-fund --prefer-online "trees-agent@$VERSION" 2>npm-install.log; then
+      cat npm-install.log >&2
+      break
+    else
+      status=$?
+    fi
+    if (( attempt > 20 )) || ! grep -Eq '^npm (error|ERR!) code ETARGET$' npm-install.log; then
+      cat npm-install.log >&2
+      exit "$status"
+    fi
+    echo "Waiting for the npm install index ($attempt/20)"
+    sleep 15
+  done
 else
   npm install --global --prefix ./prefix --offline --no-audit --no-fund ./package.tgz
 fi

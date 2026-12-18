@@ -4,6 +4,8 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 
 ## Unreleased · 未发布
 
+- Trees now uses English for its built-in prompts and tool descriptions. It asks the agent to follow the language of your request unless you specify a language for a reply or deliverable. The workbench remains in Simplified Chinese. Trees 内置提示词和工具说明统一使用英文。Agent 默认跟随当前请求的语言，也可以分别指定回复和交付内容的语言。工作台仍为简体中文。
+
 - Trees distinguishes conversation branches from Git branches. Update any explicit tool names in custom instructions. Trees 在提示词中区分会话分支和 Git 分支。自定义指令若直接点名工具，请按下表更新。旧会话可直接继续使用。
 
   | Previous name · 原名 | Current name · 新名 |

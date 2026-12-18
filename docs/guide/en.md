@@ -10,6 +10,8 @@ This guide covers Trees Agent 0.4.13-preview.3. [Install the preview with npm](#
 
 You'll need **Node.js 24.14.0+**, access to this repository and a model for your first conversation. The interface is in Simplified Chinese.
 
+**Choosing a language in the source build.** By default, Trees asks the agent to reply and create content in the language of your current request, even if your sources are in another language. You can choose a different language for each, as in “Write the invitation in Japanese and confirm the date in French.” The result depends on the model’s language support.
+
 On macOS or Linux, start with an empty temporary project and a read-only lock. The service runs in the foreground.
 
 ```sh

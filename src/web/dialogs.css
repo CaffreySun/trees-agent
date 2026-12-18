@@ -90,6 +90,19 @@
 .field textarea {
   min-height: 72px;
 }
+.field.attachment-field {
+  gap: 8px;
+  padding: 4px;
+  margin: -4px;
+  border-radius: 10px;
+}
+.field.attachment-field.dragging {
+  outline: 2px dashed var(--green);
+  outline-offset: 2px;
+}
+.field.attachment-field > .attachments {
+  margin-top: 0;
+}
 .field-row select {
   min-width: 0;
   max-width: 100%;

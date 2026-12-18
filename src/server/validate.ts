@@ -7,8 +7,19 @@ const num = z.number().int().nonnegative()
 const common = { branch: key, guard: key }
 const range = z.strictObject({ view: key, firstSegment: key, lastSegment: key })
 const focus = z.string().optional()
+const attachment = z.strictObject({
+  id: key,
+  name: z.string().min(1).max(300),
+  mime: z.string().min(1).max(128),
+  size: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(16 * 1024 * 1024),
+  kind: z.enum(['image', 'text', 'binary']),
+})
 const message = {
-  text: content,
+  text: z.string(),
   skills: z.array(key).optional(),
   mentions: z
     .array(
@@ -19,6 +30,7 @@ const message = {
       }),
     )
     .optional(),
+  attachments: z.array(attachment).max(20).optional(),
 }
 export const command = z.strictObject({
   sessionId: key,

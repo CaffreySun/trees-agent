@@ -1,6 +1,7 @@
 import { ChevronDown, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { Delivery } from '../core/index.ts'
+import type { Attachment, Delivery } from '../core/index.ts'
+import { AttachmentItems } from './Attachments.tsx'
 import { describe, request } from './client.ts'
 import { useLoad } from './live.ts'
 import type { Branch } from './types.ts'
@@ -19,6 +20,12 @@ import {
 
 function sender(b: Delivery, name: (id: string) => string) {
   return (b.actor === 'agent' ? 'Agent' : '你') + (b.from ? ' · ' + name(b.from) : '')
+}
+function previewText(value: { text: string; attachments?: Attachment[] }) {
+  return (
+    value.text ||
+    (value.attachments?.length ? '附件：' + value.attachments.map((x) => x.name).join('、') : '')
+  )
 }
 function ConfirmBatch({ target: b, items }: { target: Branch; items: Delivery[] }) {
   const { snapshot: s, control, writable } = useTree()
@@ -78,10 +85,11 @@ function ConfirmBatch({ target: b, items }: { target: Branch; items: Delivery[] 
                 {i + 1}. {i < count ? '本轮' : '留在队列'} · {sender(m, (id) => lookup(s, id))} ·{' '}
                 {Array.from(m.text).length} 字
               </small>
-              <b className="cut">{m.text.slice(0, 100)}</b>
+              <b className="cut">{previewText(m).slice(0, 100)}</b>
             </span>
           </summary>
           <p className="raw">{m.text}</p>
+          {!!m.attachments?.length && <AttachmentItems attachments={m.attachments} label="排队附件" />}
         </details>
       ))}
       {stale && (
@@ -134,7 +142,7 @@ function Pending({ operationId }: { operationId: string }) {
             : error
               ? '未查到回执，请核对历史'
               : '正在核对'}{' '}
-        · {item.draft.text}
+        · {previewText(item.draft)}
       </span>
       <CopyText text={item.draft.text} />
       {code === 'not_found' && item.state === 'checking' && (
@@ -237,9 +245,10 @@ export function Queue() {
             <summary>
               <ChevronDown />
               {i + 1} · {sender(m, (id) => lookup(s, id))}
-              <span className="cut">{m.text}</span>
+              <span className="cut">{previewText(m)}</span>
             </summary>
             <p className="raw">{m.text}</p>
+            {!!m.attachments?.length && <AttachmentItems attachments={m.attachments} label="排队附件" />}
             {m.from && (
               <button
                 type="button"

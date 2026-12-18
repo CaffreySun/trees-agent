@@ -52,6 +52,10 @@ In **上下文** (Context), select consecutive exchanges. Choose **压缩** (Com
 - Search individual records, summarize a long investigation or omit a detour from future requests on this branch. You can still return to the original records.
 - Read, write and edit files or run commands within the project's permissions. Use `AGENTS.md` and Skills to supply instructions. Find, archive or delete sessions from the workbench.
 
+**Send screenshots and files.** Paste a screenshot or drop files into the composer in a new session or an existing branch. Click a thumbnail to see the full image. You can remove individual attachments before sending. Each message accepts up to 20 files of up to 16 MiB each. If an upload fails, Trees keeps your draft. Retry the upload or remove the file before sending. You can send attachments alone or with a question. Pasted links stay as text.
+
+Trees saves a local copy in its data directory when you add a file. The copy may remain after you remove the file from a draft. Check that your model provider can receive the contents before sending. Choose a model that supports images for screenshots. Trees sends only the beginning of very long text files. Convert PDF and Office documents to text or screenshots first.
+
 ### Follow a long task
 
 Use **+** in the composer to find files, branches, commands and skills. Type `@` for files or branches and `/` for commands or skills. Hover over the ring beside Send or focus it with Tab to see the share of the context window in use. Click it for token estimates. A dashed ring means the percentage is unknown.

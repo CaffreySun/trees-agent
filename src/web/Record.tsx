@@ -1,5 +1,6 @@
 import { Ellipsis, GitBranch, GitFork, Layers, Link2, MapPin, Minimize2 } from 'lucide-react'
 import type { Line } from '../core/index.ts'
+import { AttachmentItems } from './Attachments.tsx'
 import { Rich } from './Rich.tsx'
 import { ToolCalls } from './ToolCalls.tsx'
 import { CopyText, lookup, Mark, Menu, Meta, short, useTree } from './ui.tsx'
@@ -110,10 +111,15 @@ export function RecordView({
               <Link2 />
               原文引用 · {r.attachment.characters} 字
             </button>
-          ) : r.kind === 'response' || r.kind === 'summary' ? (
-            r.text && <Rich text={r.text} />
           ) : (
-            <div className="raw">{r.text}</div>
+            <>
+              {r.kind === 'response' || r.kind === 'summary'
+                ? r.text && <Rich text={r.text} />
+                : r.text && <div className="raw">{r.text}</div>}
+              {!!r.attachments?.length && (
+                <AttachmentItems attachments={r.attachments} label="消息附件" />
+              )}
+            </>
           )}
           {hasTools && (
             <ToolCalls line={r} expanded={expanded}>

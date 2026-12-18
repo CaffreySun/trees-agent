@@ -1,3 +1,4 @@
+import type { Attachment } from '../core/index.ts'
 import type { Accepted, CommandBody, Snapshot } from '../protocol/index.ts'
 
 type Target = string | { id: string; grant?: string } | { scope: 'global'; grant: string }
@@ -76,6 +77,22 @@ async function signIn(ticket: string, manual: boolean) {
     if (manual || !previous || (!expired(error) && !uncertain(error))) throw error
   }
 }
+function target(workspace: Target) {
+  const global = typeof workspace !== 'string' && 'scope' in workspace
+  const id = typeof workspace === 'string' ? workspace : global ? undefined : workspace.id
+  return {
+    global,
+    headers: {
+      ...(access
+        ? { Authorization: 'Bearer ' + access }
+        : browser
+          ? { 'X-Trees-Browser': browser }
+          : {}),
+      ...(id ? { 'X-Trees-Workspace': id } : {}),
+      ...(typeof workspace !== 'string' && workspace.grant ? { 'X-Trees-Grant': workspace.grant } : {}),
+    },
+  }
+}
 async function call(
   workspace: Target,
   path: string,
@@ -85,23 +102,11 @@ async function call(
 ) {
   let response: Response
   try {
-    const global = typeof workspace !== 'string' && 'scope' in workspace
-    const id = typeof workspace === 'string' ? workspace : global ? undefined : workspace.id
+    const { global, headers } = target(workspace)
     response = await fetch((global ? '/v1/global' : '/v1') + path, {
       mode: 'same-origin',
       method: method ?? (body === undefined ? 'GET' : 'POST'),
-      headers: {
-        'Content-Type': 'application/json',
-        ...(access
-          ? { Authorization: 'Bearer ' + access }
-          : browser
-            ? { 'X-Trees-Browser': browser }
-            : {}),
-        ...(id ? { 'X-Trees-Workspace': id } : {}),
-        ...(typeof workspace !== 'string' && workspace.grant
-          ? { 'X-Trees-Grant': workspace.grant }
-          : {}),
-      },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: 'error',
       cache: 'no-store',
@@ -116,6 +121,52 @@ async function call(
     throw new Fault(problem.code ?? 'network_error', response.status)
   }
   return response
+}
+export async function uploadAttachment(space: Target, file: File): Promise<Attachment> {
+  let response: Response
+  const { global, headers } = target(space)
+  const query = new URLSearchParams({
+    name: file.name || '附件',
+    mime: file.type || 'application/octet-stream',
+  })
+  try {
+    response = await fetch((global ? '/v1/global' : '/v1') + '/attachments?' + query, {
+      mode: 'same-origin',
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: file,
+      redirect: 'error',
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Fault('offline')
+  }
+  if (!response.ok) {
+    const problem = await response.json().catch(() => ({ code: 'network_error' }))
+    throw new Fault(problem.code ?? 'network_error', response.status)
+  }
+  try {
+    return (await response.json()) as Attachment
+  } catch {
+    throw new Fault('incomplete_reply')
+  }
+}
+export async function attachmentBlob(space: Target, id: string): Promise<Blob> {
+  const response = await call(
+    space,
+    '/attachments/' + encodeURIComponent(id),
+    undefined,
+    undefined,
+    'GET',
+  )
+  try {
+    return await response.blob()
+  } catch {
+    throw new Fault('incomplete_reply')
+  }
 }
 export async function request<T>(
   workspace: Target,
@@ -210,6 +261,14 @@ export const codeText: Record<string, string> = {
   settings_changed: '配置已改变，请重新核对。',
   skill_changed: '技能文件有更新，请重新选择。',
   missing_path: '所选路径已不存在，请重新选择。',
+  missing_attachment: '附件已不存在，请移除后重新添加。',
+  invalid_attachment: '附件信息有误，请重新添加。',
+  attachment_too_large: '附件超过 16 MiB，请选择较小的文件。',
+  corrupt_attachment: '附件内容已损坏，请重新添加。',
+  empty_message: '请输入消息或添加附件。',
+  attachment_uploading: '正在上传附件，请稍候。',
+  attachment_failed: '有附件上传失败，请重试或移除后再发送。',
+  unsupported_file: '文件格式或大小不受支持。',
   revision_conflict: '另一窗口修改了设置，请核对后再试。',
   page_expired: '续读材料已失效，请回到工具记录查看已返回的片段。',
   stale_action: '当前操作已过期，请核对最新状态后再试。',

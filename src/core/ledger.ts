@@ -30,6 +30,34 @@ export class TreesError extends Error {
     this.code = code
   }
 }
+export function checkAttachments(
+  value: unknown,
+): asserts value is import('./types.ts').Attachment[] | undefined {
+  if (value === undefined) return
+  requireThat(Array.isArray(value) && value.length <= 20, 'invalid_attachment')
+  const seen = new Set<string>()
+  for (const item of value) {
+    requireThat(
+      item &&
+        typeof item === 'object' &&
+        typeof item.id === 'string' &&
+        item.id.length > 0 &&
+        item.id.length <= 128 &&
+        !seen.has(item.id) &&
+        typeof item.name === 'string' &&
+        item.name.length > 0 &&
+        item.name.length <= 300 &&
+        typeof item.mime === 'string' &&
+        item.mime.length > 0 &&
+        item.mime.length <= 128 &&
+        Number.isSafeInteger(item.size) &&
+        item.size >= 0 &&
+        ['image', 'text', 'binary'].includes(item.kind),
+      'invalid_attachment',
+    )
+    seen.add(item.id)
+  }
+}
 export function requireThat(condition: unknown, code: string, detail?: string): asserts condition {
   if (!condition) throw new TreesError(code, detail)
 }
@@ -337,12 +365,25 @@ function validate(s: Draft) {
       )
     }
   }
+  for (const r of s.all('records')) {
+    try {
+      checkAttachments(r.attachments)
+    } catch {
+      throw new TreesError('corrupt_attachment')
+    }
+    requireThat(!(r.attachment && r.attachments?.length), 'corrupt_reference')
+  }
   for (const m of s.all('deliveries')) {
     requireThat(
       s.find('branches', m.to) && pending.has(m.messageId) === (m.state === 'queued'),
       'corrupt_delivery',
     )
     requireThat(['written', 'queued', 'cancelled'].includes(m.state), 'corrupt_delivery_state')
+    try {
+      checkAttachments(m.attachments)
+    } catch {
+      throw new TreesError('corrupt_attachment')
+    }
     checkReference(m.reference, m.from)
     if (m.receivedAs === 'reference') {
       requireThat(

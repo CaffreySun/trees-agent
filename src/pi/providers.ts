@@ -192,7 +192,10 @@ export function resolveModel(c: Omit<Connection, 'apiKey'>, level?: Thinking) {
       name: c.model,
       baseUrl,
       api: 'openai-completions',
-      input: ['text'],
+      // A custom gateway may expose vision models. Pass image blocks through so
+      // the provider can enforce its own model capability instead of silently
+      // replacing screenshots with a text placeholder.
+      input: ['text', 'image'],
       reasoning: !!protocol,
       // Pi clamps unlisted xhigh/max to a nearby level before building the request.
       thinkingLevelMap:

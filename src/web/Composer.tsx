@@ -20,13 +20,23 @@ import {
   useState,
 } from 'react'
 import type { Input } from '../core/index.ts'
+import { AttachmentItems, useAttachmentInput } from './Attachments.tsx'
 import { ContextUsage } from './ContextUsage.tsx'
 import { ControlDialog } from './Controls.tsx'
 import { describe, request, uncertain } from './client.ts'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Queue } from './Queue.tsx'
-import { edit, replaceToken, type Token, trigger } from './state/input.ts'
+import {
+  edit,
+  failedFiles,
+  hasDraft,
+  outgoing,
+  replaceToken,
+  type Token,
+  trigger,
+  uploadingFiles,
+} from './state/input.ts'
 import { candidates, type Option } from './state/menu.ts'
 import type { EditTarget, Folder as Entries } from './types.ts'
 import { action, Icon, lookup, useDialogs, useSite, useTree } from './ui.tsx'
@@ -42,6 +52,7 @@ export function Composer() {
   const { dispatch, local, notify } = useSite()
   const { open } = useDialogs()
   const draft = local.drafts[b.id] ?? { text: '' }
+  const attach = useAttachmentInput({ branch: b.id }, draft)
   const ref = useRef<HTMLTextAreaElement>(null),
     list = useRef<HTMLDivElement>(null)
   const [parent, folder] = useState('.'),
@@ -170,20 +181,29 @@ export function Composer() {
         ?.scrollIntoView({ block: 'nearest' })
   }, [selected])
   async function send() {
-    if (!draft.text.trim() || !writable || switching || token || composing.current) return
+    if (!hasDraft(draft) || !writable || switching || token || composing.current) return
+    if (failedFiles(draft)) {
+      notify('有附件上传失败，请重试或移除后再发送。')
+      return
+    }
+    if (uploadingFiles(draft)) {
+      notify('正在上传附件，请稍候。')
+      return
+    }
     if (!hasModel) {
       open(<ControlDialog target={b} kind="model" />)
       return
     }
     if (sending.current === draft.text && ref.current?.value === '') return
+    const input = outgoing(draft)
     const op = crypto.randomUUID()
     const branch = b.id
     sending.current = draft.text
-    dispatch({ type: 'begin', branch, operationId: op })
+    dispatch({ type: 'begin', branch, operationId: op, draft: input })
     close()
     ref.current?.focus()
     try {
-      await command({ ...draft, kind: 'send', to: branch }, op)
+      await command({ ...input, kind: 'send', to: branch }, op)
       dispatch({ type: 'ack', operationId: op })
     } catch (e) {
       dispatch({ type: uncertain(e) ? 'uncertain' : 'failed', operationId: op })
@@ -225,7 +245,12 @@ export function Composer() {
     <div className="compose-wrap">
       <div className="content-width">
         <Queue />
-        <div className="compose">
+        <div className={'compose' + (attach.dragging ? ' dragging' : '')} {...attach.pass}>
+          {attach.dragging && (
+            <div className="compose-drop" aria-hidden="true">
+              松开以添加附件
+            </div>
+          )}
           {token && (
             <div className="suggestions" ref={list} id={menuId}>
               {shortcut && (
@@ -327,23 +352,37 @@ export function Composer() {
               </div>
             </div>
           )}
-          {(!!draft.skills?.length || !!draft.mentions?.length) && (
-            <div className="chips">
-              {draft.skills?.map((key) => (
-                <button
-                  type="button"
-                  key={key}
-                  onClick={() => set({ ...draft, skills: draft.skills?.filter((s) => s !== key) })}
-                >
-                  / {space.skills.find((s) => s.id === key)?.name ?? '已变更的技能'}
-                  <X />
-                </button>
-              ))}
-              {draft.mentions?.map((m) => (
-                <span key={m.id + '/' + m.span?.[0]} title={m.id}>
-                  @ {m.kind === 'branch' ? lookup(s, m.id) : m.id}
-                </span>
-              ))}
+          {(!!draft.files?.length ||
+            !!draft.attachments?.length ||
+            !!draft.skills?.length ||
+            !!draft.mentions?.length) && (
+            <div className="compose-top">
+              <AttachmentItems
+                files={draft.files}
+                attachments={draft.attachments}
+                onRetry={attach.retry}
+                onRemove={attach.remove}
+                onRemoveAttachment={attach.removeAttachment}
+              />
+              {(!!draft.skills?.length || !!draft.mentions?.length) && (
+                <div className="chips">
+                  {draft.skills?.map((key) => (
+                    <button
+                      type="button"
+                      key={key}
+                      onClick={() => set({ ...draft, skills: draft.skills?.filter((s) => s !== key) })}
+                    >
+                      / {space.skills.find((s) => s.id === key)?.name ?? '已变更的技能'}
+                      <X />
+                    </button>
+                  ))}
+                  {draft.mentions?.map((m) => (
+                    <span key={m.id + '/' + m.span?.[0]} title={m.id}>
+                      @ {m.kind === 'branch' ? lookup(s, m.id) : m.id}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
           <textarea
@@ -426,7 +465,7 @@ export function Composer() {
             )}
             <Icon
               label="发送消息"
-              disabled={!draft.text.trim() || !writable || switching || !!token}
+              disabled={!hasDraft(draft) || !writable || switching || !!token}
               onClick={send}
               className="send"
             >

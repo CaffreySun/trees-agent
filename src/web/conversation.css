@@ -464,12 +464,129 @@
   max-height: min(25dvh, 220px);
   background: transparent;
 }
-.compose > .chips {
+.compose > .compose-top {
   grid-column: 1 / -1;
   grid-row: 1;
-  max-height: min(14dvh, 120px);
+  max-height: min(30dvh, 190px);
   overflow: auto;
   padding: 0 4px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.compose-top .chips {
+  padding: 0;
+}
+.compose.dragging,
+.starter.dragging {
+  border-color: var(--green);
+}
+.compose-drop {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  border-radius: inherit;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 550;
+  pointer-events: none;
+  z-index: 2;
+}
+.attachments {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+.attachment-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 260px;
+  border: 1px solid var(--line);
+  background: var(--nav);
+  border-radius: 10px;
+  padding: 5px 6px;
+}
+.attachment-item.failed {
+  border-color: var(--red);
+  background: color-mix(in srgb, var(--red) 8%, var(--bg));
+}
+.attachment-thumb {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 7px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+  color: var(--muted);
+  padding: 0;
+}
+button.attachment-thumb:hover:enabled {
+  background: var(--hover);
+}
+.attachment-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.attachment-thumb.file svg {
+  width: 19px;
+  height: 19px;
+}
+.attachment-thumb.failed {
+  color: var(--red);
+}
+.attachment-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.attachment-meta b {
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 150px;
+}
+.attachment-meta small {
+  font-size: 11px;
+  line-height: 1.35;
+}
+.attachment-item > button.icon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+.attachment-item > button.icon svg {
+  width: 14px;
+  height: 14px;
+}
+.reading > .attachments {
+  margin-top: 8px;
+}
+.reading > .attachments:first-child {
+  margin-top: 0;
+}
+:where(.user-entry) .attachment-item {
+  background: var(--bg);
+}
+.attachment-full {
+  display: block;
+  max-width: 100%;
+  max-height: 72dvh;
+  margin: 0 auto;
+  object-fit: contain;
+  border-radius: 8px;
 }
 .compose .compose-actions {
   grid-column: 2;

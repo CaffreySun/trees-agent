@@ -14,6 +14,7 @@ import { createPi, type PiOptions } from '../pi/index.ts'
 import { resolveModel } from '../pi/providers.ts'
 import type { ApproveCommand } from '../policy/project-access.ts'
 import { openSessionStore, type SessionStore } from '../sqlite/index.ts'
+import { attachmentStore, maxAttachments } from './attachments.ts'
 import { type Checked, describe, type Listing, openCatalog } from './catalog.ts'
 import { type Configuration, connectionScope, openConfiguration } from './configuration.ts'
 import { lifecycle } from './lifecycle.ts'
@@ -90,11 +91,13 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     requireThat(trusted, 'untrusted_workspace')
     files.checkRoot()
   }
+  const uploads = attachmentStore(data, workspaceId, config.checkData)
   const adapter = createPi({
     parallelism: options.parallelism,
     responseLimits: options.responseLimits,
     retry: config.retry,
     connection: (model) => config.connection(model),
+    attachment: (id) => uploads.prompt(id),
     toolSchemas: files.toolSchemas,
     instructions: (io) => {
       verify()
@@ -179,6 +182,25 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         for (const m of body.mentions) {
           if (m.kind === 'branch') requireThat(ids.has(m.id), 'missing_branches')
           else requireThat(m.kind === 'path' && existsSync(files.allowedPath(m.id)), 'missing_path')
+        }
+      }
+      if (body.attachments) {
+        requireThat(
+          Array.isArray(body.attachments) && body.attachments.length <= maxAttachments,
+          'invalid_attachment',
+        )
+        const seen = new Set<string>()
+        for (const item of body.attachments) {
+          requireThat(item && typeof item.id === 'string' && !seen.has(item.id), 'invalid_attachment')
+          seen.add(item.id)
+          const meta = uploads.lookup(item.id)
+          requireThat(
+            item.name === meta.name &&
+              item.mime === meta.mime &&
+              item.size === meta.size &&
+              item.kind === meta.kind,
+            'invalid_attachment',
+          )
         }
       }
     }
@@ -343,6 +365,16 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       signal: stopChecks.signal,
       fetcher: options.fetch,
     }),
+    attachments: {
+      create(input: unknown) {
+        verify()
+        return uploads.create(input as { name?: unknown; mime?: unknown; data?: unknown })
+      },
+      content(id: string) {
+        verify()
+        return uploads.content(id)
+      },
+    },
     sessions: {
       ...life.methods,
       async create({

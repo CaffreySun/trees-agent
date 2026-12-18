@@ -115,7 +115,11 @@ export async function read(session: Session, request: unknown) {
       for (const r of lines) {
         const previous = segments.at(-1)
         if (!previous || previous.id !== r.segment) {
-          const text = r.text.trim() || r.calls?.[0]?.name || '响应'
+          const text =
+            r.text.trim() ||
+            (r.attachments?.length ? '附件：' + r.attachments.map((x) => x.name).join('、') : '') ||
+            r.calls?.[0]?.name ||
+            '响应'
           const preview = Array.from(text.slice(0, previewLimit * 2))
           segments.push({
             id: r.segment,

@@ -1,10 +1,11 @@
 import { ArrowUp, FilePenLine, Folder, PenLine, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { Snapshot } from '../protocol/index.ts'
+import { AttachmentItems, useAttachmentInput } from './Attachments.tsx'
 import { command, describe, Fault, request, sessionPath, uncertain } from './client.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
-import type { Opening } from './state/input.ts'
+import { failedFiles, type Opening, uploadingFiles } from './state/input.ts'
 import type { Space } from './types.ts'
 import { Icon, Modal, useDialogs, useSite } from './ui.tsx'
 
@@ -51,14 +52,20 @@ function useOpening(target: Space) {
   const selected = space.connections.find((m) => m.id === model)
   const prepare = (change: Partial<Opening>) =>
     dispatch({ type: 'prepare', workspace, value: { ...draft, model, ...change } })
-  const first = !!task.trim()
-  const title = name.trim() || Array.from(task.trim().split(/\r?\n/)[0]).slice(0, 28).join('')
+  const first = !!(task.trim() || draft.files?.length || draft.attachments?.length)
+  const fallback =
+    draft.attachments?.[0]?.name ??
+    draft.files?.[0]?.name ??
+    Array.from(task.trim().split(/\r?\n/)[0]).slice(0, 28).join('')
+  const title = name.trim() || Array.from(fallback).slice(0, 28).join('')
   const disabled =
     !title ||
     !online ||
     (!operationId &&
       ((!selected && (space.missingDefault || !!draft.model)) || (first && !selected?.available)))
   async function create() {
+    if (failedFiles(draft)) throw new Fault('attachment_failed', 409)
+    if (uploadingFiles(draft)) throw new Fault('attachment_uploading', 409)
     const op = operationId ?? crypto.randomUUID()
     prepare({ operationId: op })
     let snapshot: Snapshot
@@ -101,7 +108,13 @@ function useOpening(target: Space) {
       return
     }
     try {
-      await command(space, snapshot, { kind: 'send', to: branch, text: task }, child)
+      const input = {
+        kind: 'send' as const,
+        to: branch,
+        text: task,
+        ...(draft.attachments?.length ? { attachments: draft.attachments } : {}),
+      }
+      await command(space, snapshot, input, child)
       dispatch({ type: 'ack', operationId: child })
     } catch (e) {
       dispatch({ type: uncertain(e) ? 'uncertain' : 'failed', operationId: child })
@@ -161,6 +174,7 @@ export function CreateSession({ space }: { space: Space }) {
     create,
     first,
   } = state
+  const attach = useAttachmentInput({ workspace: space.id }, state.draft)
   return (
     <Modal
       title="新建会话"
@@ -183,16 +197,25 @@ export function CreateSession({ space }: { space: Space }) {
           placeholder="留空用任务开头命名"
         />
       </label>
-      <label className="field">
-        首条任务（可选）
-        <textarea
-          rows={3}
-          readOnly={!!operationId}
-          value={task}
-          onChange={(e) => prepare({ task: e.target.value })}
-          placeholder="留空只创建会话，稍后再发送任务"
+      <div className={'field attachment-field' + (attach.dragging ? ' dragging' : '')} {...attach.pass}>
+        <label className="field">
+          首条任务（可选）
+          <textarea
+            rows={3}
+            readOnly={!!operationId}
+            value={task}
+            onChange={(e) => prepare({ task: e.target.value })}
+            placeholder="留空只创建会话，稍后再发送任务"
+          />
+        </label>
+        <AttachmentItems
+          files={state.draft.files}
+          attachments={state.draft.attachments}
+          onRetry={attach.retry}
+          onRemove={attach.remove}
+          onRemoveAttachment={attach.removeAttachment}
         />
-      </label>
+      </div>
       <div className="row start-choices">
         <Choice state={state} />
       </div>
@@ -214,6 +237,7 @@ export function QuickStart() {
   } = state
   const [busy, setBusy] = useState(false)
   const taskInput = useRef<HTMLTextAreaElement>(null)
+  const attach = useAttachmentInput({ workspace: space.id }, state.draft)
   function review() {
     open(<CreateSession space={space} />)
   }
@@ -234,7 +258,19 @@ export function QuickStart() {
       {!selected?.available && !operationId && (
         <p>当前模型不可用，请选择其他模型或调整设置。草稿会保留。</p>
       )}
-      <div className="starter">
+      <div className={'starter' + (attach.dragging ? ' dragging' : '')} {...attach.pass}>
+        {attach.dragging && (
+          <div className="compose-drop" aria-hidden="true">
+            松开以添加附件
+          </div>
+        )}
+        <AttachmentItems
+          files={state.draft.files}
+          attachments={state.draft.attachments}
+          onRetry={attach.retry}
+          onRemove={attach.remove}
+          onRemoveAttachment={attach.removeAttachment}
+        />
         <textarea
           ref={taskInput}
           rows={3}

@@ -25,7 +25,10 @@ export function referenceBody(text: string) {
 }
 export function messages(s: View, b: Branch, keys: string[], asReference = false): Line[] {
   return keys.map((key) => {
-    const { actor, from, text, mentions, skills, messageId, reference } = s.get('deliveries', key)
+    const { actor, from, text, mentions, skills, messageId, reference, attachments } = s.get(
+      'deliveries',
+      key,
+    )
     return {
       id: key,
       branch: b.id,
@@ -36,6 +39,7 @@ export function messages(s: View, b: Branch, keys: string[], asReference = false
       actor,
       from,
       ...(asReference ? referenceBody(text) : { text }),
+      ...(!asReference && attachments?.length ? { attachments } : {}),
       mentions,
       skills,
       messageId,

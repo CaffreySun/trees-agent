@@ -10,7 +10,7 @@ import { limiter } from './limits.ts'
 import { requestURL, resolveModel, stream } from './providers.ts'
 import { type ResponseLimits, responseGuard } from './response.ts'
 import { attempts } from './retry.ts'
-import { materialMessages, transcript } from './transcript.ts'
+import { type AttachmentReader, materialMessages, transcript } from './transcript.ts'
 
 export type { Connection } from '../policy/connections.ts'
 export interface PiOptions {
@@ -22,6 +22,7 @@ export interface PiOptions {
   toolSchemas?: { name: string; description: string; parameters: object }[]
   tools?(io: Turn): AgentTool[]
   fetch?: typeof fetch
+  attachment?: AttachmentReader
 }
 function connect(options: PiOptions, id: string, thinking?: Thinking, estimate = false) {
   const c = options.connection(id)
@@ -178,6 +179,7 @@ export function createPi(options: PiOptions) {
               model,
               options.instructions?.(p) ?? '',
               replay.scopeFor({ ...p, thinking: level }, model, settings.apiKey).previous,
+              options.attachment,
             )
           : materialMessages(p as Material)
       const tools = p.purpose === 'task' ? [...treeTools, ...(options.toolSchemas ?? [])] : []
@@ -240,7 +242,13 @@ export function createPi(options: PiOptions) {
     async execute(io: Turn) {
       const { model, settings, problem, run, published } = connect(options, io.model, io.thinking)
       const round = replay.scopeFor(io, model, settings.apiKey)
-      const messages = transcript(io, model, options.instructions?.(io) ?? '', round.previous)
+      const messages = transcript(
+        io,
+        model,
+        options.instructions?.(io) ?? '',
+        round.previous,
+        options.attachment,
+      )
       let textBeforeTools: string | undefined
       let written = '',
         failure: string | undefined

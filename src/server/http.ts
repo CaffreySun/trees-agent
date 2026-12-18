@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { requireThat, TreesError } from '../core/ledger.ts'
+import { maxAttachmentBytes } from '../sdk/attachments.ts'
 import type { App } from '../sdk/index.ts'
 import { readRegular } from '../sdk/regular-file.ts'
 import type { BrowserLogins } from './browser-logins.ts'
@@ -55,6 +56,20 @@ async function input(req: IncomingMessage) {
   } catch {
     throw new TreesError('invalid_request')
   }
+}
+async function rawInput(req: IncomingMessage, limit: number) {
+  requireThat(
+    req.headers['content-type']?.split(';')[0] === 'application/octet-stream',
+    'invalid_request',
+  )
+  const parts: Buffer[] = []
+  let total = 0
+  for await (const piece of req) {
+    total += piece.length
+    requireThat(total <= limit, 'attachment_too_large')
+    parts.push(piece)
+  }
+  return Buffer.concat(parts)
 }
 // A workspace may contain this application itself. Loading assets before listening
 // keeps later edits or rebuilds from changing scripts in an already paired window.
@@ -198,7 +213,7 @@ export async function serve<Primary extends App | undefined>(
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()')
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
     )
     requireThat(
       !closed &&
@@ -260,6 +275,36 @@ export async function serve<Primary extends App | undefined>(
     method: string,
     client: string,
   ) {
+    const selected = req.headers['x-trees-workspace']
+    requireThat(!Array.isArray(selected), 'invalid_workspace')
+    const grant = req.headers['x-trees-grant']
+    if (method === 'POST' && url.pathname === '/v1/attachments') {
+      const data = await rawInput(req, maxAttachmentBytes)
+      const result = await spaces.uploadAttachment(selected, grant, {
+        name: url.searchParams.get('name') ?? '',
+        mime: url.searchParams.get('mime') ?? '',
+        data,
+      })
+      requireThat(active(client), 'access_denied')
+      return reply(res, 200, result)
+    }
+    if (method === 'GET' && /^\/v1\/attachments\/[^/]+$/.test(url.pathname)) {
+      let id = ''
+      try {
+        id = decodeURIComponent(url.pathname.slice('/v1/attachments/'.length))
+      } catch {
+        throw new TreesError('missing_attachment')
+      }
+      const item = await spaces.attachment(selected, grant, id)
+      requireThat(active(client), 'access_denied')
+      res.writeHead(200, {
+        'Content-Type': item.info.mime,
+        'Content-Length': item.data.length,
+        'Content-Disposition': "inline; filename*=UTF-8''" + encodeURIComponent(item.info.name),
+      })
+      res.end(item.data)
+      return
+    }
     const body = method === 'GET' ? undefined : await input(req)
     // The window can expire or be disconnected while a request body is arriving.
     requireThat(active(client), 'access_denied')
@@ -269,9 +314,6 @@ export async function serve<Primary extends App | undefined>(
       for (const [stream, id] of streams) if (id === client) stream.end()
       return reply(res, 200, { ok: true })
     }
-    const selected = req.headers['x-trees-workspace']
-    requireThat(!Array.isArray(selected), 'invalid_workspace')
-    const grant = req.headers['x-trees-grant']
     if (method === 'GET' && url.pathname === '/v1/desktop') return reply(res, 200, await desktop())
     if (method === 'POST') {
       switch (url.pathname) {

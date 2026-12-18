@@ -7,7 +7,7 @@ const requirements=read('../product/产品需求文档.md');
 const source=requirements.split('## 六　首版验收')[1].split('## 后续待办')[0].trim();
 const plan=read('../plans/首版验收与实施顺序.md');
 const digest=createHash('sha256').update(source).digest('hex');
-assert.equal(digest,'bc48e801296bcd6f66a6fe5de32389126ea5e90208fb4281cdb9d8e03533fbf3',
+assert.equal(digest,'f2ea77c82f7a3b7670709a506ba9de79f95eb4ac7ab1fbb74d4e807f248f5563',
   '验收原文变化，请先按实际内容重核分组与位置。');
 const plain=s=>s.replace(/\[([^\]]+)\]\([^)]+\)/gu,'$1').replace(/\*\*|\x60/g,'').trim();
 const sections=['6.1 基础 Agent','6.2 用户管理会话树','6.3 Agent 使用会话树'];
@@ -31,7 +31,7 @@ for (const [ix,heading] of sections.entries()) {
       cases.at(-1).extra.push(plain(line.slice(6))); subcases++;
     }
   }
-  assert.equal(cases.length,[15,52,36][ix]);
+  assert.equal(cases.length,[17,52,36][ix]);
   for (const line of block(plan,heading).split('\n').filter(l=>/^\| \d/.test(l))) {
     const [,positions,topic,example,remaining]=line.split('|').map(plain);
     assert(topic && example && remaining);
@@ -53,7 +53,7 @@ for (const [ix,heading] of sections.entries()) {
 }
 assert.equal(subcases,43);
 if (!process.argv.includes('--html')) {
-  console.log('v0.42: 15 + 45 + 7 + 36 = '+all.length+' entries mapped once. Nested bullets: '+subcases+'. Coverage only.');
+  console.log('v0.42: 17 + 45 + 7 + 36 = '+all.length+' entries mapped once. Nested bullets: '+subcases+'. Coverage only.');
 } else {
   const payload=JSON.stringify(all).replaceAll('<','\\u003c');
   console.log(`<!doctype html>

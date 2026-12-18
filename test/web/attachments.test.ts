@@ -1,0 +1,330 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Locator } from 'playwright-core'
+import { bench, button, click, shot } from '../support/browser.ts'
+
+const pngBase64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+type FakeFile = { name: string; mime: string; base64: string }
+function file(name: string, mime: string, content: string | Buffer): FakeFile {
+  return {
+    name,
+    mime,
+    base64: (typeof content === 'string' ? Buffer.from(content, 'utf8') : content).toString('base64'),
+  }
+}
+async function paste(target: Locator, files: FakeFile[]) {
+  await target.evaluate((el, files) => {
+    const dt = new DataTransfer()
+    for (const f of files) {
+      const bytes = Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0))
+      dt.items.add(new File([bytes], f.name, { type: f.mime }))
+    }
+    el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }))
+  }, files)
+}
+async function drop(target: Locator, files: FakeFile[]) {
+  await target.evaluate((el, files) => {
+    const dt = new DataTransfer()
+    for (const f of files) {
+      const bytes = Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0))
+      dt.items.add(new File([bytes], f.name, { type: f.mime }))
+    }
+    for (const type of ['dragenter', 'dragover', 'drop'])
+      el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }))
+  }, files)
+}
+function contentParts(packet: any) {
+  const user = packet.messages.find((m: any) => typeof m.content !== 'string' && m.role === 'user')
+  return {
+    parts: (user?.content ?? []) as { type: string; text?: string; image_url?: { url: string } }[],
+    text: ((user?.content ?? []) as { type: string; text?: string }[])
+      .filter((p) => p.type === 'text')
+      .map((p) => p.text ?? '')
+      .join('\n'),
+  }
+}
+
+test('已有分支可粘贴截图、拖入文件并移除，发送后清空且模型读取保留附件', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '附件输入' })
+  const a = session.initialBranchId
+  const page = await window()
+  const composer = page.getByRole('textbox', { name: '消息', exact: true })
+  await composer.waitFor()
+  await paste(composer, [{ name: '报错截图.png', mime: 'image/png', base64: pngBase64 }])
+  const compose = page.locator('.compose')
+  await compose.getByText('报错截图.png', { exact: true }).waitFor()
+  await compose.locator('img[alt="报错截图.png"]').waitFor()
+  await shot(page, 'attachment-preview')
+  await compose.getByRole('button', { name: '查看原图 报错截图.png' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('img.attachment-full').waitFor()
+  await dialog.getByRole('button', { name: '关闭' }).click()
+  await drop(composer, [
+    file('排期.txt', 'text/plain', '5 月 17 日试营业，林舟负责。'),
+    file('旧版.txt', 'text/plain', '旧版内容不应出现'),
+  ])
+  await compose.getByText('排期.txt', { exact: true }).waitFor()
+  await compose.getByText('旧版.txt', { exact: true }).waitFor()
+  await compose.getByRole('button', { name: '移除 旧版.txt' }).click()
+  await compose.getByText('旧版.txt', { exact: true }).waitFor({ state: 'detached' })
+  // Wait for all uploads to finish before sending.
+  await compose.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
+  await composer.fill('哪天试营业，谁负责？')
+  await click(page, '发送消息')
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  assert.equal(await composer.inputValue(), '')
+  assert.equal(await compose.locator('.attachment-item').count(), 0)
+  assert.equal(provider.packets.length, 1)
+  const { parts, text } = contentParts(provider.packets[0])
+  assert.ok(
+    parts.some((p) => p.type === 'image_url' && p.image_url?.url.startsWith('data:image/png;base64,')),
+  )
+  assert.match(text, /5 月 17 日试营业，林舟负责。/)
+  assert.doesNotMatch(text, /旧版内容不应出现/)
+  const rows = await session.history({ current: a })
+  const sent = rows.find((r) => r.text === '哪天试营业，谁负责？')
+  assert.equal(sent?.attachments?.length, 2)
+  assert.ok(sent?.attachments?.some((x) => x.name === '报错截图.png'))
+  assert.ok(sent?.attachments?.some((x) => x.name === '排期.txt'))
+  // The next message does not inherit the attachments.
+  await composer.fill('继续')
+  await composer.press('Enter')
+  await page.getByText('收到，已完成复核。', { exact: true }).nth(1).waitFor()
+  const next = (await session.history({ current: a })).find((r) => r.text === '继续')
+  assert.equal(next?.attachments, undefined)
+  assert.equal(await compose.locator('.attachment-item').count(), 0)
+  // Sent attachments remain viewable from history after a reload.
+  await page.reload()
+  await page.locator('.entry').getByText('哪天试营业，谁负责？', { exact: true }).waitFor()
+  await page.locator('.entry').getByRole('button', { name: '查看原图 报错截图.png' }).waitFor()
+})
+
+test('粘贴和拖入的草稿按分支各自保留，切换回来仍可继续编辑和移除', async (t) => {
+  const { app, window } = await bench(t)
+  const session = await app.sessions.create({ name: '分支草稿' })
+  const a = session.initialBranchId
+  await session.fork({ from: { start: a }, name: '回归验证' })
+  const page = await window()
+  const composer = page.getByRole('textbox', { name: '消息', exact: true })
+  await composer.waitFor()
+  await composer.fill('分支 A 草稿')
+  await paste(composer, [{ name: 'A 截图.png', mime: 'image/png', base64: pngBase64 }])
+  await page.locator('.compose').getByText('A 截图.png', { exact: true }).waitFor()
+  await page.locator('.compose .attachment-item[data-status]').waitFor({ state: 'detached' })
+  await click(page, '回归验证')
+  await page.getByRole('heading', { name: '回归验证', exact: true }).waitFor()
+  assert.equal(await composer.inputValue(), '')
+  assert.equal(await page.locator('.compose .attachment-item').count(), 0)
+  await composer.fill('分支 B 草稿')
+  await drop(composer, [file('B 排期.txt', 'text/plain', 'B 内容')])
+  await page.locator('.compose').getByText('B 排期.txt', { exact: true }).waitFor()
+  await page.locator('.compose .attachment-item[data-status]').waitFor({ state: 'detached' })
+  await click(page, '起始分支')
+  assert.equal(await composer.inputValue(), '分支 A 草稿')
+  await page.locator('.compose').getByText('A 截图.png', { exact: true }).waitFor()
+  assert.equal(await page.locator('.compose').getByText('B 排期.txt', { exact: true }).count(), 0)
+  await click(page, '回归验证')
+  assert.equal(await composer.inputValue(), '分支 B 草稿')
+  await page.locator('.compose').getByText('B 排期.txt', { exact: true }).waitFor()
+  assert.equal(await page.locator('.compose').getByText('A 截图.png', { exact: true }).count(), 0)
+})
+
+test('上传部分失败时保留整条草稿并阻止发送，重试补齐后才发出全部附件', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '上传失败' })
+  const page = await window()
+  const composer = page.getByRole('textbox', { name: '消息', exact: true })
+  await composer.waitFor()
+  let failed = false
+  await page.route('**/v1/attachments**', async (route) => {
+    const name = new URL(route.request().url()).searchParams.get('name')
+    if (name === '失败排期.txt' && !failed) {
+      failed = true
+      return route.abort()
+    }
+    return route.continue()
+  })
+  await drop(composer, [
+    file('保留排期.txt', 'text/plain', '5 月 17 日试营业，林舟负责。'),
+    file('失败排期.txt', 'text/plain', '5 月 18 日彩排，周野负责。'),
+  ])
+  const compose = page.locator('.compose')
+  await compose.getByText(/上传失败/).waitFor()
+  // The other file in the same drop is still attached and not lost.
+  assert.equal(await compose.locator('.attachment-item[data-status]').count(), 1)
+  await composer.fill('哪天试营业，谁负责？')
+  await click(page, '发送消息')
+  await page.getByText('有附件上传失败，请重试或移除后再发送。', { exact: true }).waitFor()
+  assert.equal(provider.packets.length, 0)
+  assert.equal(await composer.inputValue(), '哪天试营业，谁负责？')
+  assert.equal(await compose.getByText('失败排期.txt', { exact: true }).count(), 1)
+  await compose.getByRole('button', { name: '重试上传 失败排期.txt' }).click()
+  await compose.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
+  assert.equal(await compose.getByText('保留排期.txt', { exact: true }).count(), 1)
+  assert.equal(await compose.getByText('失败排期.txt', { exact: true }).count(), 1)
+  await click(page, '发送消息')
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  assert.equal(provider.packets.length, 1)
+  const { text } = contentParts(provider.packets[0])
+  assert.match(text, /5 月 17 日试营业，林舟负责。/)
+  assert.match(text, /5 月 18 日彩排，周野负责。/)
+  const rows = await session.history({ current: session.initialBranchId })
+  assert.equal(rows.find((r) => r.text === '哪天试营业，谁负责？')?.attachments?.length, 2)
+})
+
+test('发送回执丢失时保留待核对状态，核对原投递后不重复发送', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '回执丢失' })
+  const a = session.initialBranchId
+  const page = await window()
+  const composer = page.getByRole('textbox', { name: '消息', exact: true })
+  await composer.waitFor()
+  await paste(composer, [{ name: '报错截图.png', mime: 'image/png', base64: pngBase64 }])
+  await page.locator('.compose .attachment-item[data-status]').waitFor({ state: 'detached' })
+  await composer.fill('为什么提交失败？')
+  let posts = 0,
+    checks = 0
+  await page.route('**/commands', async (route) => {
+    posts++
+    await route.fetch()
+    await route.abort()
+  })
+  await page.route('**/operations/*', async (route) => {
+    checks++
+    if (checks <= 2) return route.abort()
+    return route.continue()
+  })
+  await click(page, '发送消息')
+  await page.getByText('正在核对原投递，不会自动重发。', { exact: true }).waitFor()
+  await page.getByText('未查到回执，请核对历史').waitFor()
+  assert.equal(provider.packets.length, 1)
+  await click(page, '核对回执')
+  await page.getByText('已核对原投递，无需重发。', { exact: true }).waitFor()
+  await page.locator('.queue').waitFor({ state: 'hidden' })
+  assert.equal(posts, 1)
+  assert.equal(provider.packets.length, 1)
+  const rows = await session.history({ current: a })
+  const sent = rows.find((r) => r.text === '为什么提交失败？')
+  assert.equal(sent?.attachments?.length, 1)
+  assert.equal(rows.filter((r) => r.text === '为什么提交失败？').length, 1)
+})
+
+test('新会话首页和新建会话窗口都能粘贴或拖入附件，首条消息一起发送', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const page = await window()
+  const task = page.getByLabel('新会话任务')
+  await task.waitFor()
+  await paste(task, [{ name: '新会话截图.png', mime: 'image/png', base64: pngBase64 }])
+  await drop(task, [file('新排期.txt', 'text/plain', '新会话排期内容')])
+  await page.locator('.starter').getByText('新会话截图.png', { exact: true }).waitFor()
+  await page.locator('.starter').getByText('新排期.txt', { exact: true }).waitFor()
+  await page.locator('.starter .attachment-item[data-status]').waitFor({ state: 'detached' })
+  await task.fill('请读附件')
+  await click(page, '开始任务')
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  assert.equal(provider.packets.length, 1)
+  const first = contentParts(provider.packets[0])
+  assert.ok(first.parts.some((p) => p.type === 'image_url'))
+  assert.match(first.text, /新会话排期内容/)
+  const listed = await app.sessions.list()
+  assert.equal(listed.items.length, 1)
+  const created = await app.sessions.open(listed.items[0].id)
+  const rows = await created.history({ current: created.initialBranchId })
+  assert.equal(rows[0].attachments?.length, 2)
+
+  // Create-session dialog shares the same workspace opening draft.
+  await click(page, '新建会话')
+  const dialog = page.getByRole('dialog')
+  const name = dialog.getByLabel('会话名称')
+  const firstTask = dialog.getByLabel('首条任务（可选）')
+  await name.fill('第二个附件会话')
+  await drop(firstTask, [file('对话排期.txt', 'text/plain', '对话框排期内容')])
+  await dialog.getByText('对话排期.txt', { exact: true }).waitFor()
+  await dialog.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
+  await firstTask.fill('核对对话框附件')
+  await dialog.getByRole('button', { name: '创建并发送' }).click()
+  await page.locator('.entry').getByText('核对对话框附件', { exact: true }).waitFor()
+  await page.locator('.entry').getByText('收到，已完成复核。', { exact: true }).waitFor()
+  assert.equal(provider.packets.length, 2)
+  const second = contentParts(provider.packets[1])
+  assert.match(second.text, /对话框排期内容/)
+})
+
+test('只发附件可以发送，新会话仅附件时用文件名命名且不带上旧附件', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '仅附件' })
+  const a = session.initialBranchId
+  const page = await window()
+  const composer = page.getByRole('textbox', { name: '消息', exact: true })
+  await composer.waitFor()
+  await drop(composer, [file('排期.txt', 'text/plain', '5 月 17 日试营业，林舟负责。')])
+  await page.locator('.compose .attachment-item[data-status]').waitFor({ state: 'detached' })
+  assert.equal(await button(page, '发送消息').isDisabled(), false)
+  await click(page, '发送消息')
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  const { text } = contentParts(provider.packets[0])
+  assert.match(text, /5 月 17 日试营业，林舟负责。/)
+  const rows = await session.history({ current: a })
+  assert.equal(rows.find((r) => r.attachments?.length)?.text, '')
+  assert.equal(await page.locator('.compose .attachment-item').count(), 0)
+
+  await click(page, '新建会话')
+  const dialog = page.getByRole('dialog')
+  const firstTask = dialog.getByLabel('首条任务（可选）')
+  await drop(firstTask, [file('新排期.txt', 'text/plain', '新会话排期内容')])
+  await dialog.getByText('新排期.txt', { exact: true }).waitFor()
+  await dialog.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
+  await dialog.getByRole('button', { name: '创建并发送' }).click()
+  await dialog.waitFor({ state: 'detached' })
+  await page.locator('.entry').getByText('新排期.txt', { exact: true }).waitFor()
+  await page.locator('.entry').getByText('收到，已完成复核。', { exact: true }).waitFor()
+  assert.equal(provider.packets.length, 2)
+  const second = contentParts(provider.packets[1])
+  assert.match(second.text, /新会话排期内容/)
+  const listed = await app.sessions.list()
+  assert.equal(listed.items.length, 2)
+  assert.ok(listed.items.some((x) => x.name.startsWith('新排期.txt')))
+})
+
+test('确定发送失败时恢复文字和附件草稿，再次发送只提交一条', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '发送失败' })
+  const page = await window()
+  const composer = page.getByRole('textbox', { name: '消息', exact: true })
+  await composer.waitFor()
+  await paste(composer, [
+    { name: '排期.txt', mime: 'text/plain', base64: Buffer.from('排期内容').toString('base64') },
+  ])
+  await page.locator('.compose .attachment-item[data-status]').waitFor({ state: 'detached' })
+  await composer.fill('请核对排期')
+  let rejected = false
+  await page.route('**/commands', async (route) => {
+    if (!rejected) {
+      rejected = true
+      return route.fulfill({
+        status: 422,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 'invalid_request' }),
+      })
+    }
+    return route.continue()
+  })
+  await click(page, '发送消息')
+  await page.getByText('输入不完整或格式不正确。', { exact: true }).waitFor()
+  assert.equal(provider.packets.length, 0)
+  assert.equal(await composer.inputValue(), '请核对排期')
+  assert.equal(
+    await page.locator('.compose .attachment-item').getByText('排期.txt', { exact: true }).count(),
+    1,
+  )
+  await click(page, '发送消息')
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  assert.equal(provider.packets.length, 1)
+  const { text } = contentParts(provider.packets[0])
+  assert.match(text, /排期内容/)
+  const rows = await session.history({ current: session.initialBranchId })
+  assert.equal(rows.filter((r) => r.text === '请核对排期').length, 1)
+  assert.equal(rows.find((r) => r.text === '请核对排期')?.attachments?.length, 1)
+})

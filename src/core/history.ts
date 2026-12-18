@@ -1,4 +1,4 @@
-import { type Draft, id, requireThat, type View } from './ledger.ts'
+import { checkAttachments, type Draft, id, requireThat, type View } from './ledger.ts'
 import type {
   Branch,
   Delivery,
@@ -23,13 +23,15 @@ export function enqueue(
     reference?: import('./types.ts').Interval
   },
 ) {
-  const { to, text, skills, mentions } = message
-  requireThat(typeof text === 'string' && text.trim(), 'empty_message')
+  const { to, text, skills, mentions, attachments } = message
+  checkAttachments(attachments)
+  requireThat(typeof text === 'string' && (text.trim() || !!attachments?.length), 'empty_message')
   const messageId = id()
   const delivery: Delivery = { messageId, actor: 'user', to, text, state: 'queued', ...source }
   if (delivery.reference) delivery.reference = restrict(d, delivery.reference)
   if (skills) delivery.skills = structuredClone(skills)
   if (mentions) delivery.mentions = structuredClone(mentions)
+  if (attachments?.length) delivery.attachments = structuredClone(attachments)
   d.put('deliveries', messageId, delivery)
   const b = d.edit('branches', to)
   b.queue.push(messageId)

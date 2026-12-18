@@ -330,6 +330,21 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
     terminal(path: ProjectPath, mode?: Access) {
       return exclusive(() => activate(path, 'terminal', mode))
     },
+    async uploadAttachment(name: string | undefined, grant: unknown, input: unknown) {
+      const item = checked(name, grant)
+      if (item.project) checkProject(item.project.path)
+      item.writes++
+      try {
+        return item.app.attachments.create(input)
+      } finally {
+        item.writes--
+      }
+    },
+    async attachment(name: string | undefined, _grant: unknown, id: string) {
+      const item = get(name)
+      if (item.project) checkProject(item.project.path)
+      return item.app.attachments.content(id)
+    },
     change(name: string | undefined, grant: unknown, input: unknown) {
       return exclusive(async () => {
         const item = checked(name, grant)

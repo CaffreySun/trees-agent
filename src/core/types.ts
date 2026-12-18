@@ -1,8 +1,17 @@
 export type Id = string
+export type AttachmentKind = 'image' | 'text' | 'binary'
+export interface Attachment {
+  id: Id
+  name: string
+  mime: string
+  size: number
+  kind: AttachmentKind
+}
 export interface Input {
   text: string
   skills?: string[]
   mentions?: { kind: 'branch' | 'path'; id: string; span?: [number, number] }[]
+  attachments?: Attachment[]
 }
 export interface Message extends Input {
   to: Id

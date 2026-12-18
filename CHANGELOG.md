@@ -2,6 +2,12 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## 0.4.13-preview.2 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.2`
+
+- ci: automate verified preview, RC and stable releases for Trees Agent
+
 ## 0.4.13-preview.1 · Preview · 预览版
 
 - The npm preview uses the `preview` tag. 通过 `npm install -g trees-agent@preview` 安装预览版。

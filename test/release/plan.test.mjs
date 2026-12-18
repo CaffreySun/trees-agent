@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { nextRelease, releaseNotes } from '../../scripts/release/plan.mjs'
+
+test('preview and RC advance independently before an explicit stable promotion', () => {
+  assert.deepEqual(nextRelease('0.4.13-preview.1', 'preview'), {
+    version: '0.4.13-preview.2',
+    tag: 'preview',
+  })
+  assert.deepEqual(nextRelease('0.4.13-preview.2', 'rc'), { version: '0.4.13-rc.1', tag: 'rc' })
+  assert.equal(nextRelease('1.0.0-rc.9', 'rc').version, '1.0.0-rc.10')
+  assert.deepEqual(nextRelease('1.0.0-rc.2', 'stable'), { version: '1.0.0', tag: 'latest' })
+  assert.equal(nextRelease('1.0.0', 'preview').version, '1.0.1-preview.1')
+})
+
+test('explicit increments start a fresh series', () => {
+  assert.equal(nextRelease('0.4.13-preview.2', 'preview', 'minor').version, '0.5.0-preview.1')
+  assert.equal(nextRelease('0.4.13-preview.2', 'rc', 'major').version, '1.0.0-rc.1')
+  assert.equal(nextRelease('1.0.0-rc.2', 'preview', 'patch').version, '1.0.1-preview.1')
+})
+
+test('reject unintended versions, unstable promotions and unknown inputs', () => {
+  assert.throws(() => nextRelease('1.0.0-preview.1', 'stable'))
+  assert.throws(() => nextRelease('1.0.0-rc.1', 'stable', 'patch'))
+  assert.throws(() => nextRelease('1.0.0-rc.1', 'preview'))
+  assert.throws(() => nextRelease('1.0.0', 'preview', 'auto', '2.0.0-preview.1'))
+  assert.throws(() => nextRelease('1.0.0', 'latest'))
+  assert.throws(() => nextRelease('0.1.2', 'preview', 'unexpected'))
+  assert.throws(() => nextRelease('0.1.2-next.1', 'preview'))
+})
+
+test('notes pin the exact version, preserve changes and avoid user mentions', () => {
+  const text = releaseNotes('preview', '0.4.13-preview.2', ['fix: keep @user settings'])
+  assert.match(text, /trees-agent@0\.4\.13-preview\.2/)
+  assert.match(text, /fix: keep/)
+  assert(!text.includes('@user'))
+})
+
+test('privacy checks fail closed without configuration and do not echo matches', async () => {
+  const { scanner } = await import('../../scripts/release/privacy.mjs')
+  const { hash } = await import('node:crypto')
+  assert.throws(() => scanner([]))
+  const check = scanner([[6, hash('sha256', 'sample')]])
+  assert.throws(() => check('xSaMpleTest'), /^Error: Private identifier$/)
+  assert.throws(() => check('ＳＡＭＰＬＥ'), /Private identifier/)
+  assert.throws(() => check('sk-' + 'x'.repeat(36)), /credential/)
+  check('Trees Agent')
+})

@@ -3,6 +3,30 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+      bump:
+        type: string
+        required: true
+      expected_version:
+        type: string
+      expected_sha256:
+        type: string
+    secrets:
+      RELEASE_DENY_HASHES:
+        required: true
+    outputs:
+      version:
+        value: ${{ jobs.verify.outputs.version }}
+      tag:
+        value: ${{ jobs.verify.outputs.tag }}
+      latest:
+        value: ${{ jobs.verify.outputs.latest }}
+      digest:
+        value: ${{ jobs.verify.outputs.digest }}
 
 permissions:
   contents: read
@@ -11,14 +35,31 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      latest: ${{ steps.plan.outputs.latest }}
+      digest: ${{ steps.scan.outputs.digest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.x'
           package-manager-cache: false
+      - run: node --test test/release/*.test.mjs
+      - name: Prepare candidate before all tests
+        id: plan
+        if: inputs.channel
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          BUMP: ${{ inputs.bump }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          node scripts/release/plan.mjs
+          echo "TREES_TESTED_PACKAGE=$RUNNER_TEMP/release/package.tgz" >> "$GITHUB_ENV"
       - name: Test business rules without dependencies
         run: npm test
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -31,3 +72,26 @@ jobs:
       - run: npm run test:package
       - name: Audit dependencies included at build time
         run: npm audit --include=dev --audit-level=high
+      - name: Check privacy, package identity and generated notes
+        if: inputs.channel
+        id: scan
+        env:
+          RELEASE_DENY_HASHES: ${{ secrets.RELEASE_DENY_HASHES }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: node scripts/release/privacy.mjs
+      - name: Rehearse npm publish and release commit
+        if: inputs.channel
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          git diff --check
+          git apply --reverse --check "$RUNNER_TEMP/release/release.patch"
+          npm publish "$TREES_TESTED_PACKAGE" --tag "$TAG" --access public --dry-run --ignore-scripts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.channel
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true

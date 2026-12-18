@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   linkSync,
   lstatSync,
@@ -113,18 +114,20 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
   assert.equal(lock.name, manifest.name)
   assert.equal(lock.version, manifest.version)
   assert.equal(lock.packages[''].version, manifest.version)
-  if (manifest.version.includes('-preview.')) {
-    assert.notEqual(manifest.private, true)
-    assert.deepEqual(manifest.publishConfig, {
-      registry: 'https://registry.npmjs.org/',
-      access: 'public',
-      tag: 'preview',
-    })
-  }
+  assert.match(manifest.version, /^\d+\.\d+\.\d+(?:-(?:preview|rc)\.\d+)?$/)
+  assert.notEqual(manifest.private, true)
+  assert.deepEqual(manifest.publishConfig, {
+    registry: 'https://registry.npmjs.org/',
+    access: 'public',
+    tag: manifest.version.split('-')[1]?.split('.')[0] ?? 'latest',
+  })
   assert.equal(lock.packages[''].license, manifest.license)
   assert.deepEqual(Object.keys(manifest.bin).sort(), ['trees', 'trees-agent'])
   assert.deepEqual(lock.packages[''].bin, manifest.bin)
   const [packed] = JSON.parse(npm(resolve('.'), 'pack', '--json', '--pack-destination', home))
+  // Release CI keeps the exact tarball used below. No second build before publishing.
+  if (process.env.TREES_TESTED_PACKAGE)
+    copyFileSync(join(home, packed.filename), process.env.TREES_TESTED_PACKAGE)
   const files = packed.files.map((f: { path: string }) => f.path).sort()
   assert.ok(files.includes('dist/bin/trees-agent.js'), 'npm 包缺少可执行入口')
   assert.deepEqual(files, [

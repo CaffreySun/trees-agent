@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { directions, geometry } from '../../src/web/state/graph.ts'
 import { edit, initial, input, replaceToken, trigger } from '../../src/web/state/input.ts'
+import { candidates } from '../../src/web/state/menu.ts'
 import { projectLabels } from '../../src/web/state/projects.ts'
 
 test('项目同名时显示足以区分的上级目录，普通项目仍显示短名', () => {
@@ -125,4 +126,39 @@ test('首条任务按工作区暂存，只有同一次创建能接走草稿，�
   })
   assert.equal(input(state, created), state)
   assert.equal(input(state, { type: 'ack', operationId: '甲.first' }).openings.甲.task, '新要求')
+})
+
+test('压缩与自定义压缩相邻显示，说明发送后的行为并可搜索', () => {
+  const token = { symbol: '/' as const, query: '压缩', start: 0, end: 3 }
+  const space = { skills: [] } as never
+  const snapshot = { branches: [] } as never
+  const list = candidates(token, space, snapshot, undefined)
+  assert.deepEqual(
+    list.map((x) => [x.id, x.label, x.hint]),
+    [
+      ['replace', '压缩', '发送后直接压缩全部对话'],
+      ['customReplace', '自定义压缩', '发送后弹窗选择范围和方式'],
+    ],
+  )
+  assert.deepEqual(
+    candidates({ ...token, query: '自定义' }, space, snapshot, undefined).map((x) => x.id),
+    ['customReplace'],
+  )
+})
+
+test('待发送的压缩命令随分支草稿保留，不写入普通消息输入字段', () => {
+  let state = input(initial, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '保留', command: 'replace' },
+  })
+  state = input(state, { type: 'edit', branch: 'b', draft: { text: '另一个分支' } })
+  assert.deepEqual(state.drafts.a, { text: '保留', command: 'replace' })
+  assert.equal(state.drafts.b.command, undefined)
+  state = input(state, {
+    type: 'edit',
+    branch: 'a',
+    draft: { ...state.drafts.a, command: undefined },
+  })
+  assert.deepEqual(state.drafts.a, { text: '保留', command: undefined })
 })

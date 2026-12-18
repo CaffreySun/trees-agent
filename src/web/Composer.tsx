@@ -19,16 +19,22 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { Input } from '../core/index.ts'
 import { ContextUsage } from './ContextUsage.tsx'
 import { ControlDialog } from './Controls.tsx'
 import { describe, request, uncertain } from './client.ts'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Queue } from './Queue.tsx'
-import { edit, replaceToken, type Token, trigger } from './state/input.ts'
-import { candidates, type Option } from './state/menu.ts'
-import type { EditTarget, Folder as Entries } from './types.ts'
+import {
+  type Draft,
+  edit,
+  type PendingCommand,
+  replaceToken,
+  type Token,
+  trigger,
+} from './state/input.ts'
+import { candidates, compression, type Option } from './state/menu.ts'
+import type { EditTarget, Folder as Entries, Segment } from './types.ts'
 import { action, Icon, lookup, useDialogs, useSite, useTree } from './ui.tsx'
 
 const filters = [
@@ -38,7 +44,7 @@ const filters = [
 ] as const
 
 export function Composer() {
-  const { branch: b, space, snapshot: s, edit: launch, command, writable, control } = useTree()
+  const { branch: b, space, snapshot: s, edit: launch, command, writable, control, read } = useTree()
   const { dispatch, local, notify } = useSite()
   const { open } = useDialogs()
   const draft = local.drafts[b.id] ?? { text: '' }
@@ -68,7 +74,11 @@ export function Composer() {
     (b.executionModel !== b.model || b.executionThinking !== (b.thinking ?? model?.recommended))
   const selected = Math.min(index, options.length - 1)
   const sending = useRef<string | undefined>(undefined)
-  const set = (draft: Input) => dispatch({ type: 'edit', branch: b.id, draft })
+  const submitting = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const latest = useRef(draft)
+  latest.current = draft
+  const set = (draft: Draft) => dispatch({ type: 'edit', branch: b.id, draft })
   const close = useCallback(() => {
     choose(undefined)
     hide(true)
@@ -134,7 +144,10 @@ export function Composer() {
     if (!token) return
     if (item.kind === 'command') {
       if (!writable) return
-      if ((item.id === 'fork' || item.id === 'replace') && !b.tip.record) {
+      if (
+        (item.id === 'fork' || item.id === 'replace' || item.id === 'customReplace') &&
+        !b.tip.record
+      ) {
         notify('当前分支还没有可选内容，请先发送消息。')
         return
       }
@@ -146,6 +159,13 @@ export function Composer() {
     const next = replaceToken(draft, token, item)
     const caret = token.end + next.text.length - draft.text.length
     close()
+    if (item.kind === 'command' && (item.id === 'replace' || item.id === 'customReplace')) {
+      set({ ...next, command: item.id as PendingCommand })
+      selection.current = caret
+      move(caret)
+      ref.current?.focus()
+      return
+    }
     set(next)
     selection.current = caret
     move(caret)
@@ -169,8 +189,59 @@ export function Composer() {
         ?.querySelector<HTMLElement>('[data-active="true"]')
         ?.scrollIntoView({ block: 'nearest' })
   }, [selected])
+  async function compressAll() {
+    if (submitting.current) return
+    if (!b.tip.record) {
+      notify('当前分支还没有可选内容，请先发送消息。')
+      return
+    }
+    submitting.current = true
+    setBusy(true)
+    try {
+      const data = await read<{ source: string; segments: Segment[] }>({
+        kind: 'segments',
+        source: b.source,
+      })
+      const first = data.segments[0],
+        last = data.segments.at(-1)
+      if (!first || !last) {
+        notify('当前分支还没有可选内容，请先发送消息。')
+        return
+      }
+      await control(
+        {
+          kind: 'replace',
+          range: { view: data.source, firstSegment: first.id, lastSegment: last.id },
+          mode: 'summary',
+        },
+        b,
+      )
+      set({ ...latest.current, command: undefined })
+      notify('已提交摘要压缩，原文可从替换历史查看。')
+    } catch (e) {
+      notify(describe(e))
+    } finally {
+      submitting.current = false
+      setBusy(false)
+    }
+  }
   async function send() {
-    if (!draft.text.trim() || !writable || switching || token || composing.current) return
+    if (!writable || switching || token || composing.current || submitting.current) return
+    if (!draft.command && !draft.text.trim()) return
+    if (draft.command === 'customReplace') {
+      if (!b.tip.record) {
+        notify('当前分支还没有可选内容，请先发送消息。')
+        return
+      }
+      set({ ...draft, command: undefined })
+      launch('replace', { source: b.source })
+      ref.current?.focus()
+      return
+    }
+    if (draft.command === 'replace') {
+      await compressAll()
+      return
+    }
     if (!hasModel) {
       open(<ControlDialog target={b} kind="model" />)
       return
@@ -327,8 +398,21 @@ export function Composer() {
               </div>
             </div>
           )}
-          {(!!draft.skills?.length || !!draft.mentions?.length) && (
+          {(!!draft.skills?.length || !!draft.mentions?.length || !!draft.command) && (
             <div className="chips">
+              {draft.command && (
+                <button
+                  type="button"
+                  className="command-tag"
+                  aria-label={'移除命令 ' + compression[draft.command].label}
+                  title="点击移除命令"
+                  onClick={() => set({ ...draft, command: undefined })}
+                >
+                  / {compression[draft.command].label}
+                  <span>{compression[draft.command].hint}</span>
+                  <X />
+                </button>
+              )}
               {draft.skills?.map((key) => (
                 <button
                   type="button"
@@ -426,7 +510,9 @@ export function Composer() {
             )}
             <Icon
               label="发送消息"
-              disabled={!draft.text.trim() || !writable || switching || !!token}
+              disabled={
+                (!draft.text.trim() && !draft.command) || !writable || switching || !!token || busy
+              }
               onClick={send}
               className="send"
             >

@@ -219,8 +219,10 @@ export function EditDialog({
   const rows = data?.segments ?? []
   const [first, setFirst] = useState(range.first),
     [last, setLast] = useState(range.last ?? range.first)
-  const i = first ? rows.findIndex((r) => r.id === first) : rows.length - 1
-  const j = last ? rows.findIndex((r) => r.id === last) : i
+  // Compression without an explicit range starts with the whole context.
+  const whole = mode === 'replace' && !first && !last
+  const i = first ? rows.findIndex((r) => r.id === first) : whole ? 0 : rows.length - 1
+  const j = last ? rows.findIndex((r) => r.id === last) : whole ? rows.length - 1 : i
   const start = rows[i],
     end = rows[j]
   const chosen = rows.slice(forking ? 0 : i, j + 1)

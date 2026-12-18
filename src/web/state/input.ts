@@ -1,5 +1,7 @@
 import type { Input, Thinking } from '../../core/index.ts'
 
+export type PendingCommand = 'replace' | 'customReplace'
+export type Draft = Input & { command?: PendingCommand }
 type Outgoing = { branch: string; draft: Input; state: 'posting' | 'checking' | 'failed' }
 export type Opening = {
   name: string
@@ -10,14 +12,14 @@ export type Opening = {
 }
 interface Local {
   openings: Record<string, Opening>
-  drafts: Record<string, Input>
+  drafts: Record<string, Draft>
   outbox: Record<string, Outgoing>
 }
 export const initial: Local = { openings: {}, drafts: {}, outbox: {} }
 type Event =
   | { type: 'prepare'; workspace: string; value: Opening }
   | { type: 'created'; workspace: string; branch: string; operationId: string; check: boolean }
-  | { type: 'edit'; branch: string; draft: Input }
+  | { type: 'edit'; branch: string; draft: Draft }
   | { type: 'begin'; branch: string; operationId: string }
   | { type: 'ack' | 'uncertain' | 'failed'; operationId: string }
 export function input(prev: Local, event: Event): Local {
@@ -75,7 +77,7 @@ export function trigger(draft: Input, caret: number): Token | undefined {
   return { symbol: found[1] as Token['symbol'], query: found[2], start, end: caret }
 }
 // Textarea selection positions are UTF-16 offsets. Keep a reference only when its entire text survives.
-function patch(draft: Input, start: number, end: number, insert: string): Input {
+function patch(draft: Draft, start: number, end: number, insert: string): Draft {
   const text = draft.text.slice(0, start) + insert + draft.text.slice(end)
   const delta = insert.length - (end - start)
   const mentions: Input['mentions'] = []
@@ -87,7 +89,7 @@ function patch(draft: Input, start: number, end: number, insert: string): Input 
   }
   return { ...draft, text, mentions }
 }
-export function edit(draft: Input, text: string): Input {
+export function edit(draft: Draft, text: string): Draft {
   const old = draft.text
   if (text === old) return draft
   let start = 0,
@@ -98,7 +100,7 @@ export function edit(draft: Input, text: string): Input {
   return patch(draft, start, old.length - tail, text.slice(start, text.length - tail))
 }
 export type Choice = { kind: 'path' | 'branch' | 'skill' | 'command'; id: string; label: string }
-export function replaceToken(draft: Input, token: Token, choice?: Choice) {
+export function replaceToken(draft: Draft, token: Token, choice?: Choice): Draft {
   const target = choice?.kind === 'path' || choice?.kind === 'branch'
   const insert = target ? '@' + choice.label + ' ' : ''
   const next = patch(draft, token.start, token.end, insert)

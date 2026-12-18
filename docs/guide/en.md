@@ -2,7 +2,7 @@
 
 **English** · [简体中文](./zh-CN.md) · [Back to Trees Agent](../../README.md)
 
-This guide covers Trees Agent 0.4.12. Start from source or [install a local package](#install-the-cli). For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
+This guide covers Trees Agent 0.4.13. Start from source or [install a local package](#install-the-cli). For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
 
 [Models](#models) · [Permissions and data](#permissions-and-data) · [Development](#development)
 
@@ -99,10 +99,10 @@ Choose **添加项目** (Add project) and check the resolved directory. On macOS
 | Mode | How it works |
 | --- | --- |
 | Trusted | **信任并打开** allows writes and direct command execution. Use the permission badge to disable commands or switch to read-only. |
-| Read-only | `treesa .` opens a new directory read-only. Chat, history, instructions and Skills work. Project files and settings stay read-only. Active projects retain their current permissions. |
-| Locked read-only | `treesa . --read-only` blocks browser permission upgrades. To enable writes in the shared service, run `treesa . --write` explicitly from the original directory. |
-| Write | Confirm **允许写入** in the workbench or use `treesa . --write`. File tools can write within the project. Commands stay off. |
-| Write and approve commands | `treesa . --allow-shell` requires approval for each command. Review the path and command. Unanswered requests expire after five minutes. |
+| Read-only | `trees .` opens a new directory read-only. Chat, history, instructions and Skills work. Project files and settings stay read-only. Active projects retain their current permissions. |
+| Locked read-only | `trees . --read-only` blocks browser permission upgrades. To enable writes in the shared service, run `trees . --write` explicitly from the original directory. |
+| Write | Confirm **允许写入** in the workbench or use `trees . --write`. File tools can write within the project. Commands stay off. |
+| Write and approve commands | `trees . --allow-shell` requires approval for each command. Review the path and command. Unanswered requests expire after five minutes. |
 
 ### Permission changes, file access, stored data and paired windows
 
@@ -117,39 +117,41 @@ Choose **添加项目** (Add project) and check the resolved directory. On macOS
 
 ## Install the CLI
 
-If you already have `trees-agent-0.4.12.tgz`, skip `npm pack`. Otherwise run it in the checkout after `npm ci`. It builds the package.
+Starting with 0.4.13, the short command is `trees`. Update any scripts that use `treesa`. The full command `trees-agent` still works.
+
+If you already have `trees-agent-0.4.13.tgz`, skip `npm pack`. Otherwise run it in the checkout after `npm ci`. It builds the package.
 
 ```sh
 npm pack
-npm install -g ./trees-agent-0.4.12.tgz
-treesa --version
+npm install -g ./trees-agent-0.4.13.tgz
+trees --version
 ```
 
 If the default shared service is running, the installer asks to stop and restart it. Press **y** once to confirm. Pressing **n**, Enter or Ctrl+C, or waiting 60 seconds cancels the installation. The previous service keeps running. Without an interactive terminal the prompt cannot proceed. Retry interactively with `--foreground-scripts` if needed.
 
 - Finish tasks before upgrading. Services from 0.3.3 onward block upgrades during active work, pending approvals, writes and unresolved saves. Older versions cannot check for you. Back up your data after shutdown.
-- Automatic restarts apply to the same global installation and default data directory. Stop a custom service with `treesa --stop --data-dir "/your/path"`. Stop foreground services with Ctrl+C. When using `--ignore-scripts`, stop and restart manually.
+- Automatic restarts apply to the same global installation and default data directory. Stop a custom service with `trees-agent --stop --data-dir "/your/path"`. Stop foreground services with Ctrl+C. When using `--ignore-scripts`, stop and restart manually.
 - Sessions, settings and recent projects persist. Reopen projects and resume tasks yourself. For projects last saved by 0.4.5 or earlier, confirm trust on the first browser reopen. Restart manually to restore environment-based models or custom limits from before 0.3.3.
-- From 0.4.2 onward, signed-in tabs reconnect after upgrades. Idle tabs reload. Copy important drafts before upgrading. For earlier versions, use the new browser page or run `treesa` to sign in again.
+- From 0.4.2 onward, signed-in tabs reconnect after upgrades. Idle tabs reload. Copy important drafts before upgrading. For earlier versions, use the new browser page or run `trees` to sign in again.
 
 ### Open more projects, manage the service or uninstall
 
-`treesa` and `trees-agent` use the same service, projects and settings. Neither takes over `trees`. With nvm, select the Node version used for installation.
+`trees` and `trees-agent` use the same service, projects and settings. With nvm, select the Node version used for installation.
 
-Run **`treesa`** from any directory to open the workbench. Use **`treesa .`** to open the current directory. The same user and data directory share one service. On interactive macOS terminals, Trees tries to open the browser. Otherwise use the private five-minute link in the terminal. **Closing a tab leaves tasks running.** Windows requires foreground mode.
+Run **`trees`** from any directory to open the workbench. Use **`trees .`** to open the current directory. The same user and data directory share one service. On interactive macOS terminals, Trees tries to open the browser. Otherwise use the private five-minute link in the terminal. **Closing a tab leaves tasks running.** Windows requires foreground mode.
 
-Switch projects in the sidebar or run `treesa "/path/to/project-b"`. Existing projects keep working and retain drafts. Browsers may leave a tab in the background. An open confirmation dialog keeps its current action.
+Switch projects in the sidebar or run `trees "/path/to/project-b"`. Existing projects keep working and retain drafts. Browsers may leave a tab in the background. An open confirmation dialog keeps its current action.
 
 | Task | Command |
 | --- | --- |
-| Specify a directory | `treesa "/path/to/project"` or `treesa --workspace "/path/to/project"` |
-| Open a separate window or tab | `treesa --new-window` or **在新窗口打开** in the sidebar |
-| Print a link without switching windows | `treesa --no-open` |
-| Check service version, port and permissions | `treesa --status` |
-| Stop the shared service and all its projects | `treesa --stop` |
-| Limit the foreground service to one project | `treesa . --read-only --single-workspace`. Open the terminal URL. Press Enter for another or Ctrl+C to stop. |
+| Specify a directory | `trees "/path/to/project"` or `trees --workspace "/path/to/project"` |
+| Open a separate window or tab | `trees --new-window` or **在新窗口打开** in the sidebar |
+| Print a link without switching windows | `trees --no-open` |
+| Check service version, port and permissions | `trees --status` |
+| Stop the shared service and all its projects | `trees --stop` |
+| Limit the foreground service to one project | `trees . --read-only --single-workspace`. Open the terminal URL. Press Enter for another or Ctrl+C to stop. |
 
-The shared service remembers a browser profile for 30 days. A new startup link renews the login. Use `treesa --new-window` after signing out, clearing site data or changing browsers. Foreground logins last for the current window and process, up to 12 hours.
+The shared service remembers a browser profile for 30 days. A new startup link renews the login. Use `trees --new-window` after signing out, clearing site data or changing browsers. Foreground logins last for the current window and process, up to 12 hours.
 
 Trees listens on `127.0.0.1` and tries to reuse the previous port. Use `--port 0` to request an automatic selection or specify an available port. Repeat the same `--data-dir` for startup, status, permission changes and shutdown. The first launch sets environment models and request limits for the lifetime of the service.
 
@@ -170,7 +172,7 @@ Use synthetic data. Keep keys, personal paths, pairing URLs and real sessions ou
 | `npm run test:integration` | Temporary storage, SQLite, subprocesses and the real Pi adapter with controlled replies |
 | `npm run test:service` | Authorization, commands and reconnection on temporary loopback ports |
 | `npm run test:web` | Builds the workbench, starts the local service and runs Chrome with controlled replies. Set `TREES_BROWSER` to override the executable. |
-| `npm run test:package` | Builds, packs and installs offline with an empty cache in a temporary prefix. Checks upgrade confirmation and restart, both CLI names, the existing `trees` command, permissions, crash recovery, foreground mode, assets, pairing and uninstall. Requires the system `script` utility and loopback ports. No browser or live model. |
+| `npm run test:package` | Builds, packs and installs offline with an empty cache in a temporary prefix. Checks upgrade confirmation and restart, both CLI names, conflicts with an existing `trees` file, permissions, crash recovery, foreground mode, assets, pairing and uninstall. Requires the system `script` utility and loopback ports. No browser or live model. |
 | `npm run test:model`, `npm run test:model:web` | Separately authorized [live checks](../verification/首版实测.md) against an explicitly supplied loopback endpoint. They consume model quota. The SDK check runs without Chrome. The web check needs Chrome. |
 | `npm run test:design` | Design experiments, draft protocols and requirements coverage |
 

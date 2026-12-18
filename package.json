@@ -1,6 +1,6 @@
 {
   "name": "trees-agent",
-  "version": "0.4.12",
+  "version": "0.4.13",
   "private": true,
   "description": "本机运行的 Agent 工作台，在一棵会话树中并行处理任务、分叉对话和追溯历史。",
   "license": "Apache-2.0",
@@ -17,7 +17,7 @@
     "node": ">=24.14.0"
   },
   "bin": {
-    "treesa": "dist/bin/trees-agent.js",
+    "trees": "dist/bin/trees-agent.js",
     "trees-agent": "dist/bin/trees-agent.js"
   },
   "files": [

@@ -10,7 +10,7 @@ body:
     id: environment
     attributes:
       label: Version, OS and Node.js · 版本与环境
-      description: Use treesa --version or a source commit. 可填源码提交号。
+      description: Use trees --version or a source commit. 可填源码提交号。
     validations:
       required: true
   - type: dropdown

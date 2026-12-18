@@ -39,7 +39,7 @@ Trees 保存整棵会话树的历史。每条分支有自己的上下文，需�
 
 ## 安装
 
-需要 **Node.js 24.14.0 或更高版本**。下面的命令从源码启动 Trees Agent 0.4.12。在 macOS 或 Linux 上，可以先用只读的临时空目录试试上面的例子。
+需要 **Node.js 24.14.0 或更高版本**。下面的命令从源码启动 Trees Agent 0.4.13。在 macOS 或 Linux 上，可以先用只读的临时空目录试试上面的例子。
 
 ```sh
 git clone https://github.com/CaffreySun/trees-agent.git

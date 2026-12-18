@@ -200,7 +200,7 @@ function Disconnect() {
     return (
       <Modal title="退出此浏览器" danger submit="确认退出" onSubmit={disconnect}>
         <p>此浏览器中连接这个工作台的所有标签页都会退出，未发送的草稿将丢失。</p>
-        <p className="muted">其他浏览器和后台任务不受影响。下次运行 treesa --new-window 可重新登录。</p>
+        <p className="muted">其他浏览器和后台任务不受影响。下次运行 trees --new-window 可重新登录。</p>
       </Modal>
     )
   return (

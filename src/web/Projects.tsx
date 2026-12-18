@@ -426,7 +426,7 @@ export function ProjectAccess({ target }: { target?: Space }) {
         <p>
           {locked ? (
             <>
-              网页无法解除锁定。在此目录运行 <code>treesa . --write</code> 可允许写入。
+              网页无法解除锁定。在此目录运行 <code>trees . --write</code> 可允许写入。
             </>
           ) : space.canOpen ? (
             '要允许 Agent 直接运行本机命令，请先关闭项目，再从最近项目中重新打开并确认信任。'
@@ -473,7 +473,7 @@ export function ProjectAccess({ target }: { target?: Space }) {
       <p className="muted">
         会话保存在本机，任务材料可能发送给所选模型。
         {space.canOpen
-          ? '所有配对窗口可管理全部项目。关闭网页后后台继续运行，用 treesa --stop 停止。'
+          ? '所有配对窗口可管理全部项目。关闭网页后后台继续运行，用 trees --stop 停止。'
           : '仅限此项目。在终端按 Ctrl+C 停止。'}
       </p>
     </div>

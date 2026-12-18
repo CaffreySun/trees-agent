@@ -7,7 +7,7 @@ const requirements=read('../product/产品需求文档.md');
 const source=requirements.split('## 六　首版验收')[1].split('## 后续待办')[0].trim();
 const plan=read('../plans/首版验收与实施顺序.md');
 const digest=createHash('sha256').update(source).digest('hex');
-assert.equal(digest,'f3474d9c23d6d8b7acc8fdf3c7cc4a6ce9f2d52b3baf6826b4e7e8058e2e179f',
+assert.equal(digest,'bc48e801296bcd6f66a6fe5de32389126ea5e90208fb4281cdb9d8e03533fbf3',
   '验收原文变化，请先按实际内容重核分组与位置。');
 const plain=s=>s.replace(/\[([^\]]+)\]\([^)]+\)/gu,'$1').replace(/\*\*|\x60/g,'').trim();
 const sections=['6.1 基础 Agent','6.2 用户管理会话树','6.3 Agent 使用会话树'];

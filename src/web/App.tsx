@@ -53,8 +53,8 @@ function Gate({
             <h1>连接本地工作台</h1>
             <p className="muted">{error}</p>
             <p>
-              在本机终端运行 <code>treesa --new-window</code> 打开工作台。也可用{' '}
-              <code>treesa --no-open</code> 获取一次性链接。独立前台服务请在原终端按回车。
+              在本机终端运行 <code>trees --new-window</code> 打开工作台。也可用{' '}
+              <code>trees --no-open</code> 获取一次性链接。独立前台服务请在原终端按回车。
             </p>
             <form
               className="row"

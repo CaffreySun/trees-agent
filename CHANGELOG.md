@@ -4,6 +4,7 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 
 ## Unreleased · 待发布
 
+- Renamed `treesa` to `trees`. Update scripts that use the short command. `trees-agent` still works. 短命令由 `treesa` 改为 `trees`，请同步修改脚本。完整命令 `trees-agent` 仍可用。
 - Adopted [Apache-2.0](./LICENSE) and added a package check for the license. 项目采用 Apache-2.0，安装测试会核对许可证。
 - Retained license notices while stripping ordinary comments from the CLI bundle. 命令行安装包移除普通源码注释，保留许可声明。
 - Added [feedback forms](https://github.com/CaffreySun/trees-agent/issues/new/choose) and [contribution guidelines](./CONTRIBUTING.md). 新增问题、建议与体验反馈表单和贡献指南。

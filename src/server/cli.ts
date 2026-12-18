@@ -34,12 +34,12 @@ function argumentsForCli() {
   })
 }
 function help() {
-  console.log('treesa [项目目录] [--read-only | --write | --allow-shell] [--new-window | --no-open]')
+  console.log('trees [项目目录] [--read-only | --write | --allow-shell] [--new-window | --no-open]')
   console.log('原命令 trees-agent 仍可使用，两个命令的参数和后台相同。')
-  console.log('treesa 启动或复用本机工作台，在网页添加项目、创建会话。不会自动打开当前目录。')
+  console.log('trees 启动或复用本机工作台，在网页添加项目、创建会话。不会自动打开当前目录。')
   console.log('网页会记住已信任的项目。打开后允许读写和直接执行本机命令。命令可访问项目外文件和网络。')
   console.log(
-    'treesa . 打开当前目录，treesa <目录> 打开指定项目。终端新开项目默认只读，已打开的沿用当前权限。',
+    'trees . 打开当前目录，trees <目录> 打开指定项目。终端新开项目默认只读，已打开的沿用当前权限。',
   )
   console.log('单独使用项目权限参数或 --single-workspace 时，默认项目仍为当前目录。')
   console.log('仅打开可信项目。只读也会保存会话，允许读取项目指令、技能并将内容发送给模型。')
@@ -165,9 +165,9 @@ async function show(result: Result | undefined, noOpen = false) {
       !(await openBrowser(result.url))
     )
       link(result.url)
-    else console.log('已请求浏览器打开工作台。如未打开，请运行 treesa --no-open 获取链接。')
+    else console.log('已请求浏览器打开工作台。如未打开，请运行 trees --no-open 获取链接。')
   }
-  console.log('后台继续运行。用 treesa --status 查看状态，treesa --stop 停止全部项目。')
+  console.log('后台继续运行。用 trees --status 查看状态，trees --stop 停止全部项目。')
 }
 async function main() {
   if (process.argv.length === 3 && process.argv[2] === '--internal-service') {
@@ -292,19 +292,17 @@ function report(error: unknown) {
     workspace_busy: '请先等待该项目执行完毕或暂停任务，再提高权限。',
     workspace_changed: '项目目录已被替换。请先关闭旧项目，核对路径后重新打开。',
     service_version_changed:
-      '后台版本不同。等任务结束后运行 treesa --stop，再重新启动。指定过 --data-dir 时请带上原参数。',
+      '后台版本不同。等任务结束后运行 trees --stop，再重新启动。指定过 --data-dir 时请带上原参数。',
     service_options_changed:
       '端口、模型或额度与后台不同。请沿用原配置，或停止后台后再启动。独立配置可另指定 --data-dir。',
     unsupported_platform: '此平台请使用 --single-workspace 在前台运行。',
     control_failed: '未收到完整的后台响应，请用 --status 核对服务和项目状态。',
     multiple_workspaces: '一次只能指定一个项目目录。',
     data_in_workspace:
-      '项目与 Trees 数据目录不能互相包含。可单独运行 treesa，在网页添加具体的项目子目录。',
+      '项目与 Trees 数据目录不能互相包含。可单独运行 trees，在网页添加具体的项目子目录。',
     unsafe_data_permissions: '请使用仅当前用户能访问的独立数据目录。',
     incomplete_environment: '请检查 TREES_MODEL、TREES_BASE_URL 和密钥设置。',
   }
-  console.error(
-    'Trees 无法启动。' + (hints[code] ?? '运行 treesa --help 查看用法。') + ' (' + code + ')',
-  )
+  console.error('Trees 无法启动。' + (hints[code] ?? '运行 trees --help 查看用法。') + ' (' + code + ')')
   process.exitCode = 1
 }

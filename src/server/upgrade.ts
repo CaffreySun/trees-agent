@@ -118,9 +118,10 @@ export async function upgrade(
       )
     }
     fd = terminal()
+    // npm can roll back to a version without the trees command if installation fails.
     if (fd === undefined) {
       console.error(
-        'Trees 后台正在运行。请在交互终端加 --foreground-scripts 重试，或确认任务结束后运行 treesa --stop 再安装。',
+        'Trees 后台正在运行。请在交互终端加 --foreground-scripts 重试，或确认任务结束后运行 trees-agent --stop 再安装。',
       )
       process.exitCode = 1
       return
@@ -183,7 +184,7 @@ export async function upgrade(
     // browser a fresh ticket once, without ever accepting an unverifiable token.
     let notice = '已登录的工作台会自动重连。'
     if (firstLogin) {
-      notice = '运行 treesa 打开新版工作台。'
+      notice = '运行 trees 打开新版工作台。'
       if (started.url) {
         const target = new URL(started.url)
         // A fragment alone doesn't reload the old JavaScript in a reused tab.
@@ -199,11 +200,11 @@ export async function upgrade(
       console.error('Trees 有未完成的任务、审批或保存操作。后台未停止，请处理后重新安装。')
     else if (stopped)
       console.error(
-        'Trees 已停止，无法确认重启成功。请用 treesa --status 检查，未运行时用 treesa 启动。',
+        'Trees 已停止，无法确认重启成功。请用 trees-agent --status 检查，未运行时用 trees-agent 启动。',
       )
     else if (code === 'service_changed')
-      console.error('Trees 后台已更换或来自其他安装目录。已取消安装，请用 treesa --status 核对。')
-    else console.error('Trees 无法完成升级。请运行 treesa --status 核对后台，再重试安装。')
+      console.error('Trees 后台已更换或来自其他安装目录。已取消安装，请用 trees-agent --status 核对。')
+    else console.error('Trees 无法完成升级。请运行 trees-agent --status 核对后台，再重试安装。')
     process.exitCode = 1
   } finally {
     if (fd !== undefined) closeSync(fd)

@@ -90,7 +90,7 @@ async function workbench(
   assert.equal(service.exitCode, 0, diagnostic)
 }
 
-test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 90_000 }, async (t) => {
+test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据', { timeout: 90_000 }, async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'trees-package-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const prefix = join(home, 'npm prefix')
@@ -103,6 +103,7 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
         cwd,
         env,
         encoding: 'utf8',
+        stdio: 'pipe',
         timeout: 45_000,
       },
     )
@@ -110,6 +111,8 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
   assert.equal(manifest.license, 'Apache-2.0')
   const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'))
   assert.equal(lock.packages[''].license, manifest.license)
+  assert.deepEqual(Object.keys(manifest.bin).sort(), ['trees', 'trees-agent'])
+  assert.deepEqual(lock.packages[''].bin, manifest.bin)
   const [packed] = JSON.parse(npm(resolve('.'), 'pack', '--json', '--pack-destination', home))
   const files = packed.files.map((f: { path: string }) => f.path).sort()
   assert.ok(files.includes('dist/bin/trees-agent.js'), 'npm 包缺少可执行入口')
@@ -125,26 +128,34 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
     'package.json',
     'scripts/postinstall.mjs',
   ])
-  const bin = join(prefix, 'bin', 'treesa')
+  const bin = join(prefix, 'bin', 'trees')
   const original = join(prefix, 'bin', 'trees-agent')
-  const unrelated = join(prefix, 'bin', 'trees')
-  mkdirSync(dirname(unrelated), { recursive: true })
-  writeFileSync(unrelated, 'other cli', { mode: 0o755 })
+  await t.test('全局安装遇到已有的其他 trees 命令时保留原文件', () => {
+    const otherPrefix = join(home, 'other cli')
+    const other = join(otherPrefix, 'bin', 'trees')
+    mkdirSync(dirname(other), { recursive: true })
+    writeFileSync(other, 'other cli', { mode: 0o755 })
+    assert.throws(
+      () => npm(home, 'install', '--global', '--prefix', otherPrefix, join(home, packed.filename)),
+      /EEXIST/,
+    )
+    assert.equal(readFileSync(other, 'utf8'), 'other cli')
+  })
   npm(home, 'install', '--global', '--prefix', prefix, join(home, packed.filename))
+  assert.ok(existsSync(bin), '全局安装后应能直接运行 trees')
+  assert.equal(lstatSync(join(prefix, 'bin', 'treesa'), { throwIfNoEntry: false }), undefined)
   const installed = join(dirname(realpathSync(bin)), '../..')
   assert.equal(readFileSync(join(installed, 'LICENSE'), 'utf8'), readFileSync('LICENSE', 'utf8'))
   assert.equal(
     JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).license,
     manifest.license,
   )
-  assert.equal(readFileSync(unrelated, 'utf8'), 'other cli')
-  assert.ok(existsSync(bin), '全局安装后应能直接运行 treesa')
   const run = (...args: string[]) => execFileSync(bin, args, { cwd: home, env, encoding: 'utf8' })
   const legacy = (...args: string[]) =>
     execFileSync(original, args, { cwd: home, env, encoding: 'utf8' })
   assert.equal(run('--version').trim(), manifest.version)
   assert.equal(legacy('--version').trim(), manifest.version)
-  assert.match(run('--help'), /^treesa .*--read-only/)
+  assert.match(run('--help'), /^trees .*--read-only/)
   assert.match(run('--status'), /未运行/)
   for (const args of [['.'], ['.', '--workspace', 'other'], ['.', '--read-only', '--allow-shell']]) {
     const invalid = spawnSync(bin, args, { cwd: home, env, timeout: 3000 })
@@ -251,7 +262,7 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
         },
       )
       assert.equal(result.status, 1)
-      assert.match(result.stderr, /treesa --stop/)
+      assert.match(result.stderr, /trees-agent --stop/)
       assert.equal(run('--status'), before)
     } finally {
       run('--stop')
@@ -567,6 +578,5 @@ test('离线安装双命令共用后台，卸载保留原有 trees', { timeout: 
   npm(home, 'uninstall', '--global', '--prefix', prefix, manifest.name)
   for (const executable of [bin, original])
     assert.equal(lstatSync(executable, { throwIfNoEntry: false }), undefined)
-  assert.equal(readFileSync(unrelated, 'utf8'), 'other cli')
   assert.ok(existsSync(join(home, '.trees')))
 })

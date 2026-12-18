@@ -29,6 +29,7 @@ import {
   type Draft,
   edit,
   type PendingCommand,
+  pendingCompression,
   replaceToken,
   type Token,
   trigger,
@@ -76,10 +77,8 @@ export function Composer() {
   const sending = useRef<string | undefined>(undefined)
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
-  const pending = local.compressions[b.id]
-  const samePending =
-    !!pending &&
-    (pending.commandId === draft.commandId || (!draft.commandId && pending.command === draft.command))
+  const pending = pendingCompression(local, b.id, draft)
+  const samePending = !!pending
   const locked = busy || samePending
   const set = (draft: Draft) => dispatch({ type: 'edit', branch: b.id, draft })
   const close = useCallback(() => {
@@ -209,6 +208,7 @@ export function Composer() {
       operationId,
       command: draft.command ?? 'replace',
       commandId,
+      epoch: s.epoch,
     })
     try {
       const data = await read<{ source: string; segments: Segment[] }>({
@@ -229,9 +229,13 @@ export function Composer() {
       })
       dispatch({ type: 'compressSubmit', branch: b.id, operationId, body })
       submitted = true
-      await command(body, operationId)
+      const receipt = await command(body, operationId)
       dispatch({ type: 'compressAck', branch: b.id, operationId })
-      notify('已提交摘要压缩，原文可从替换历史查看。')
+      notify(
+        receipt.current?.phase === 'done'
+          ? '已提交摘要压缩，原文可从替换历史查看。'
+          : '已提交摘要压缩，正在生成摘要。',
+      )
     } catch (e) {
       dispatch({
         type: submitted && uncertain(e) ? 'compressCheck' : 'compressFail',
@@ -428,7 +432,9 @@ export function Composer() {
                   onClick={() => set({ ...draft, command: undefined, commandId: undefined })}
                 >
                   / {compression[draft.command].label}
-                  <span>{compression[draft.command].hint}</span>
+                  <span>
+                    {pending?.state === 'unknown' ? '压缩结果待确认' : compression[draft.command].hint}
+                  </span>
                   <X />
                 </button>
               )}

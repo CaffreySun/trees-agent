@@ -1,10 +1,12 @@
 import { useState } from 'react'
+import { uncertain } from './client.ts'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
 import type { Branch, EditTarget, Impact, PickRange, Segment } from './types.ts'
 import {
   contextLabels,
+  guarded,
   Load,
   lookup,
   Modal,
@@ -200,8 +202,11 @@ export function EditDialog({
   from: Branch
   range: PickRange
 }) {
-  const { snapshot: s, space, writable, read, control, visit, inspect } = useTree(),
-    { notify } = useSite()
+  const { snapshot: s, space, writable, read, control, visit, inspect, command } = useTree(),
+    { notify, dispatch, local } = useSite()
+  // 同一次确认只绑定一个操作 ID：回执不明时重复确认复用原请求，由服务端去重。
+  const [attempt, setAttempt] = useState<{ key: string; id: string }>()
+  const [commandId] = useState(() => crypto.randomUUID())
   const root = mode === 'blank',
     forking = root || mode === 'fork',
     sending = mode === 'sendSummary'
@@ -250,21 +255,62 @@ export function EditDialog({
           { kind: 'sendSummary', range: selection, to, focus: focus.trim() || undefined },
           from,
         )
-      else
-        await control(
-          {
-            kind: 'replace',
-            range: selection,
-            mode: omit ? 'omit' : 'summary',
-            focus: omit ? undefined : focus.trim() || undefined,
-          },
-          from,
+      else {
+        const body = guarded(live, {
+          kind: 'replace',
+          range: selection,
+          mode: omit ? 'omit' : 'summary',
+          focus: omit ? undefined : focus.trim() || undefined,
+        })
+        const key = JSON.stringify(body)
+        // 重新打开弹窗后以相同内容确认，也沿用本实例尚未确认结果的原操作。
+        const open = Object.values(local.compressions).find(
+          (entry) =>
+            entry.branch === from.id &&
+            entry.state === 'unknown' &&
+            entry.epoch === s.epoch &&
+            entry.body &&
+            JSON.stringify(entry.body) === key,
         )
-      notify(
-        sending
-          ? '已提交摘要，生成后可在分支关系中核对投递。'
-          : '已提交' + (omit ? '主动省略' : '摘要压缩') + '，原文可从替换历史查看。',
-      )
+        const same = attempt?.key === key
+        const operationId = same ? attempt.id : (open?.operationId ?? crypto.randomUUID())
+        if (!same) setAttempt({ key, id: operationId })
+        const branch = from.id
+        dispatch({
+          type: 'compressBegin',
+          branch,
+          operationId,
+          command: open?.command ?? 'customReplace',
+          commandId: open?.commandId ?? commandId,
+          epoch: s.epoch,
+        })
+        let submitted = false
+        try {
+          dispatch({ type: 'compressSubmit', branch, operationId, body })
+          submitted = true
+          const receipt = await command(body, operationId)
+          const phase = receipt.current?.phase
+          dispatch({ type: 'compressAck', branch, operationId })
+          notify(
+            phase === 'done'
+              ? omit
+                ? '已提交主动省略，原文可从替换历史查看。'
+                : '已提交摘要压缩，原文可从替换历史查看。'
+              : omit
+                ? '已提交主动省略，正在处理。'
+                : '已提交摘要压缩，正在生成摘要。',
+          )
+          return
+        } catch (e) {
+          dispatch({
+            type: submitted && uncertain(e) ? 'compressCheck' : 'compressFail',
+            branch,
+            operationId,
+          })
+          throw e
+        }
+      }
+      notify('已提交摘要，生成后可在分支关系中核对投递。')
     }
   }
   const invalid = !writable || (!root && (!start || !end || j < i)) || (sending && !to)

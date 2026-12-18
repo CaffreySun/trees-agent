@@ -4,13 +4,18 @@ import type { CommandBody } from '../../protocol/index.ts'
 export type PendingCommand = 'replace' | 'customReplace'
 export type Draft = Input & { command?: PendingCommand; commandId?: string }
 type Outgoing = { branch: string; draft: Input; state: 'posting' | 'checking' | 'failed' }
+export type CompressionFinding = 'running' | 'absent' | 'foreign' | 'stale'
 export type Compression = {
   branch: string
   operationId: string
   command: PendingCommand
   commandId: string
-  state: 'reading' | 'posting' | 'checking'
+  epoch: string
+  state: 'reading' | 'posting' | 'unknown'
   body?: CommandBody
+  finding?: CompressionFinding
+  querying?: boolean
+  problem?: string
 }
 export type Opening = {
   name: string
@@ -38,10 +43,14 @@ type Event =
       operationId: string
       command: PendingCommand
       commandId: string
+      epoch: string
     }
   | { type: 'compressSubmit'; branch: string; operationId: string; body: CommandBody }
   | { type: 'compressCheck'; branch: string; operationId: string }
-  | { type: 'compressAck' | 'compressFail'; branch: string; operationId: string }
+  | { type: 'compressQueryStart' | 'compressResend'; branch: string; operationId: string }
+  | { type: 'compressFinding'; branch: string; operationId: string; finding: CompressionFinding }
+  | { type: 'compressProblem'; branch: string; operationId: string; problem: string }
+  | { type: 'compressAck' | 'compressFail' | 'compressDrop'; branch: string; operationId: string }
 export function input(prev: Local, event: Event): Local {
   if (event.type === 'prepare')
     return { ...prev, openings: { ...prev.openings, [event.workspace]: event.value } }
@@ -60,49 +69,124 @@ export function input(prev: Local, event: Event): Local {
     return { ...prev, openings, outbox }
   }
   if (event.type === 'edit') return { ...prev, drafts: { ...prev.drafts, [event.branch]: event.draft } }
-  if (event.type === 'compressBegin')
-    return {
-      ...prev,
-      compressions: {
-        ...prev.compressions,
-        [event.branch]: {
-          branch: event.branch,
-          operationId: event.operationId,
-          command: event.command,
-          commandId: event.commandId,
-          state: 'reading',
-        },
-      },
-    }
-  if (event.type === 'compressSubmit' || event.type === 'compressCheck') {
-    const current = prev.compressions[event.branch]
-    if (!current || current.operationId !== event.operationId) return prev
-    return {
-      ...prev,
-      compressions: {
-        ...prev.compressions,
-        [event.branch]: {
-          ...current,
-          state: event.type === 'compressSubmit' ? 'posting' : 'checking',
-          ...(event.type === 'compressSubmit' ? { body: event.body } : {}),
-        },
-      },
-    }
-  }
-  if (event.type === 'compressAck' || event.type === 'compressFail') {
-    const current = prev.compressions[event.branch]
-    if (!current || current.operationId !== event.operationId) return prev
+  if (event.type === 'compressBegin') {
     const compressions = { ...prev.compressions }
-    delete compressions[event.branch]
-    if (event.type === 'compressFail') return { ...prev, compressions }
-    const draft = prev.drafts[event.branch]
-    const clears =
-      draft &&
-      (draft.commandId === current.commandId || (!draft.commandId && draft.command === current.command))
-    const drafts = clears
-      ? { ...prev.drafts, [event.branch]: { ...draft, command: undefined, commandId: undefined } }
-      : prev.drafts
-    return { ...prev, compressions, drafts }
+    // 用户重新发出同一条命令标签时，只清理已经确定无法执行的原记录。
+    for (const [key, entry] of Object.entries(compressions)) {
+      const dead = entry.finding === 'absent' || entry.finding === 'foreign' || entry.finding === 'stale'
+      if (entry.branch === event.branch && entry.commandId === event.commandId && dead)
+        delete compressions[key]
+    }
+    compressions[event.operationId] = {
+      branch: event.branch,
+      operationId: event.operationId,
+      command: event.command,
+      commandId: event.commandId,
+      epoch: event.epoch,
+      state: 'reading',
+    }
+    return { ...prev, compressions }
+  }
+  if (
+    event.type === 'compressSubmit' ||
+    event.type === 'compressCheck' ||
+    event.type === 'compressQueryStart' ||
+    event.type === 'compressResend' ||
+    event.type === 'compressFinding' ||
+    event.type === 'compressProblem' ||
+    event.type === 'compressAck' ||
+    event.type === 'compressFail' ||
+    event.type === 'compressDrop'
+  ) {
+    const current = prev.compressions[event.operationId]
+    if (!current || current.branch !== event.branch) return prev
+    if (event.type === 'compressSubmit' || event.type === 'compressCheck') {
+      const reset =
+        event.type === 'compressSubmit'
+          ? { state: 'posting' as const, body: event.body }
+          : { state: 'unknown' as const }
+      return {
+        ...prev,
+        compressions: {
+          ...prev.compressions,
+          [event.operationId]: {
+            ...current,
+            ...reset,
+            finding: undefined,
+            querying: false,
+            problem: undefined,
+          },
+        },
+      }
+    }
+    if (event.type === 'compressQueryStart') {
+      return {
+        ...prev,
+        compressions: {
+          ...prev.compressions,
+          [event.operationId]: { ...current, querying: true, problem: undefined },
+        },
+      }
+    }
+    if (event.type === 'compressResend') {
+      return {
+        ...prev,
+        compressions: {
+          ...prev.compressions,
+          [event.operationId]: {
+            ...current,
+            state: 'posting',
+            querying: false,
+            finding: undefined,
+            problem: undefined,
+          },
+        },
+      }
+    }
+    if (event.type === 'compressFinding') {
+      return {
+        ...prev,
+        compressions: {
+          ...prev.compressions,
+          [event.operationId]: {
+            ...current,
+            state: 'unknown',
+            querying: false,
+            problem: undefined,
+            finding: event.finding,
+          },
+        },
+      }
+    }
+    if (event.type === 'compressProblem') {
+      return {
+        ...prev,
+        compressions: {
+          ...prev.compressions,
+          [event.operationId]: {
+            ...current,
+            state: 'unknown',
+            querying: false,
+            finding: undefined,
+            problem: event.problem,
+          },
+        },
+      }
+    }
+    if (event.type === 'compressAck' || event.type === 'compressFail' || event.type === 'compressDrop') {
+      const compressions = { ...prev.compressions }
+      delete compressions[event.operationId]
+      if (event.type === 'compressFail') return { ...prev, compressions }
+      const draft = prev.drafts[event.branch]
+      const clears =
+        draft &&
+        (draft.commandId === current.commandId ||
+          (!draft.commandId && draft.command === current.command))
+      const drafts = clears
+        ? { ...prev.drafts, [event.branch]: { ...draft, command: undefined, commandId: undefined } }
+        : prev.drafts
+      return { ...prev, compressions, drafts }
+    }
   }
   const key = event.operationId,
     outbox = { ...prev.outbox },
@@ -124,6 +208,20 @@ export function input(prev: Local, event: Event): Local {
     outbox[key] = { ...sent, state: 'failed' }
   } else outbox[key] = { ...sent, state: 'checking' }
   return { ...prev, outbox }
+}
+
+export function compressionsOf(local: Local, branch: string) {
+  return Object.values(local.compressions).filter((entry) => entry.branch === branch)
+}
+// 命令标签与哪次压缩提交绑定，用于禁用重复发送并显示待确认说明。
+export function pendingCompression(local: Local, branch: string, draft: Draft) {
+  return Object.values(local.compressions).find(
+    (entry) =>
+      entry.branch === branch &&
+      (draft.commandId
+        ? entry.commandId === draft.commandId
+        : !!draft.command && entry.command === draft.command),
+  )
 }
 
 export interface Token {

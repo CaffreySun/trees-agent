@@ -156,52 +156,143 @@ function Pending({ operationId }: { operationId: string }) {
   )
 }
 function PendingCompression({ operationId }: { operationId: string }) {
-  const { branch: b, space, base, writable, command } = useTree()
+  const { snapshot: s, space, base, writable, command, edit } = useTree()
   const { local, dispatch, notify } = useSite()
-  const [trying, check] = useState(false)
-  const [problem, report] = useState('')
-  const entry = local.compressions[b.id]
-  if (!entry || entry.operationId !== operationId) return null
-  async function verify() {
-    if (trying || !writable || !entry) return
-    check(true)
-    report('')
+  const entry = local.compressions[operationId]
+  if (!entry) return null
+  const querying = !!entry.querying
+  const omit = entry.body?.kind === 'replace' && entry.body.mode === 'omit'
+  const drop = () => dispatch({ type: 'compressDrop', branch: entry.branch, operationId })
+  async function query() {
+    if (querying || !writable || !entry) return
+    const branch = entry.branch
+    dispatch({ type: 'compressQueryStart', branch, operationId })
     try {
-      const found = await request<{ operationId?: string }>(
+      // 查询只读：只按原操作 ID 读取阶段，绝不提交新请求。
+      const found = await request<{ operationId?: string; phase?: string; error?: string }>(
         space.id,
-        base + '/operations/' + entry.operationId,
+        base + '/operations/' + operationId,
       )
-      if (found?.operationId === entry.operationId) {
-        dispatch({ type: 'compressAck', branch: b.id, operationId: entry.operationId })
-        notify('已提交摘要压缩，原文可从替换历史查看。')
-        return
-      }
-      throw new Fault('not_found', 404)
-    } catch (e) {
-      if (e instanceof Fault && e.message === 'not_found' && entry.body) {
-        try {
-          await command(entry.body, entry.operationId)
-          dispatch({ type: 'compressAck', branch: b.id, operationId: entry.operationId })
-          notify('已提交摘要压缩，原文可从替换历史查看。')
-        } catch (err) {
-          if (!uncertain(err))
-            dispatch({ type: 'compressFail', branch: b.id, operationId: entry.operationId })
-          notify(describe(err))
-        }
+      if (found?.operationId !== operationId) throw new Fault('not_found', 404)
+      if (found.phase === 'running') {
+        dispatch({ type: 'compressFinding', branch, operationId, finding: 'running' })
+        notify('正在生成摘要，可稍后重新查询。')
+      } else if (found.phase === 'done') {
+        dispatch({ type: 'compressAck', branch, operationId })
+        notify(
+          omit ? '已提交主动省略，原文可从替换历史查看。' : '已提交摘要压缩，原文可从替换历史查看。',
+        )
+      } else if (found.phase === 'failed') {
+        dispatch({ type: 'compressAck', branch, operationId })
+        notify('压缩失败，原对话未变。' + (found.error ? '（' + describe(found.error) + '）' : ''))
+      } else if (found.phase === 'cancelled') {
+        dispatch({ type: 'compressAck', branch, operationId })
+        notify('已取消压缩，原对话未变。')
       } else {
-        report(describe(e))
+        dispatch({ type: 'compressFinding', branch, operationId, finding: 'running' })
+      }
+    } catch (e) {
+      if (e instanceof Fault && e.message === 'not_found') {
+        const same = entry.epoch === s.epoch
+        dispatch({
+          type: 'compressFinding',
+          branch,
+          operationId,
+          finding: same ? 'absent' : 'foreign',
+        })
+        notify(same ? '未查到这次压缩，原对话未变。' : '服务已重启，这次压缩未受理，请重新确认。')
+      } else {
+        dispatch({ type: 'compressProblem', branch, operationId, problem: describe(e) })
         notify(describe(e))
       }
-    } finally {
-      check(false)
     }
   }
+  async function resubmit() {
+    if (querying || !writable || !entry?.body) return
+    const branch = entry.branch
+    const body = entry.body
+    dispatch({ type: 'compressResend', branch, operationId })
+    try {
+      // 同一服务实例确认未受理后，用户明确选择才复用原操作 ID 和原请求。
+      const receipt = await command(body, operationId)
+      const phase = receipt.current?.phase
+      dispatch({ type: 'compressAck', branch, operationId })
+      if (phase === 'failed') notify('压缩失败，原对话未变。')
+      else if (phase === 'cancelled') notify('已取消压缩，原对话未变。')
+      else if (phase === 'done')
+        notify(
+          omit ? '已提交主动省略，原文可从替换历史查看。' : '已提交摘要压缩，原文可从替换历史查看。',
+        )
+      else notify(omit ? '已提交主动省略，正在处理。' : '已提交摘要压缩，正在生成摘要。')
+    } catch (e) {
+      const stale = e instanceof Fault && e.message === 'stale_range'
+      const foreign = e instanceof Fault && e.message === 'stale_epoch'
+      if (stale || foreign) {
+        dispatch({
+          type: 'compressFinding',
+          branch,
+          operationId,
+          finding: stale ? 'stale' : 'foreign',
+        })
+        notify(describe(e))
+      } else if (uncertain(e)) {
+        dispatch({ type: 'compressCheck', branch, operationId })
+        notify(describe(e))
+      } else {
+        dispatch({ type: 'compressFail', branch, operationId })
+        notify(describe(e))
+      }
+    }
+  }
+  function reconfirm() {
+    drop()
+    edit('replace')
+  }
+  const note = entry.problem
+    ? '暂时查不到压缩结果 · ' + entry.problem
+    : entry.finding === 'running'
+      ? '正在生成摘要'
+      : entry.finding === 'absent'
+        ? '未查到这次压缩，原对话未变'
+        : entry.finding === 'foreign'
+          ? '服务已重启，这次压缩未受理，请重新确认'
+          : entry.finding === 'stale'
+            ? '原选区已被替换，请重新确认范围'
+            : '摘要压缩待核对'
+  const busy = querying || !writable
   return (
-    <div className="queue-row">
-      <span className="cut">摘要压缩待核对{problem ? ' · ' + problem : ''}</span>
-      <button type="button" disabled={trying || !writable} onClick={() => void verify()}>
-        {trying ? '正在核对' : '核对回执'}
-      </button>
+    <div className="queue-row compress-row">
+      <span className="compress-note">{note}</span>
+      {(entry.finding === 'running' || entry.problem) && (
+        <button type="button" disabled={busy} onClick={() => void query()}>
+          {querying ? '正在查询' : '重新查询'}
+        </button>
+      )}
+      {!entry.finding && !entry.problem && (
+        <button type="button" disabled={busy} onClick={() => void query()}>
+          {querying ? '正在查询' : '查询压缩结果'}
+        </button>
+      )}
+      {entry.finding === 'absent' && (
+        <>
+          <button type="button" disabled={busy} onClick={() => void resubmit()}>
+            按原范围重新提交
+          </button>
+          <button type="button" onClick={drop}>
+            暂不提交
+          </button>
+        </>
+      )}
+      {(entry.finding === 'foreign' || entry.finding === 'stale') && (
+        <>
+          <button type="button" onClick={reconfirm}>
+            重新确认
+          </button>
+          <button type="button" onClick={drop}>
+            暂不提交
+          </button>
+        </>
+      )}
     </div>
   )
 }
@@ -216,7 +307,7 @@ export function Queue() {
   const items = value?.items
   const pending = Object.keys(local.outbox).filter((key) => local.outbox[key].branch === b.id)
   const checking = Object.values(local.compressions)
-    .filter((entry) => entry.branch === b.id && entry.state === 'checking')
+    .filter((entry) => entry.branch === b.id && entry.state === 'unknown')
     .map((entry) => entry.operationId)
   const waiting = b.initiator && b.initiator !== b.id
   const resume = action(b, 'resume'),

@@ -2,6 +2,13 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## 0.4.13-preview.4 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.4`
+
+- docs: define workbench recovery and record restart and upgrade verification
+- feat(workbench): restore open projects and the last branch after restart or upgrade
+
 ## 0.4.13-preview.3 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.3`

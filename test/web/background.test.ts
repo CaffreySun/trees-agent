@@ -69,12 +69,12 @@ async function desktopTest(t: TestContext) {
     await button(page, '管理模型').waitFor()
     assert.match(await cli(home, '--status'), /0 个项目/)
   }
-  async function upgrade() {
+  async function upgrade(target = page) {
     await cli(home, '--stop')
     // Control only the announced version. The new process must still accept
     // the saved login and serve the real directory data.
     const ready = Promise.withResolvers<void>()
-    await page.route('**/v1/desktop', async (route) => {
+    await target.route('**/v1/desktop', async (route) => {
       await ready.promise
       const response = await route.fetch()
       await route.fulfill({
@@ -166,7 +166,7 @@ test('只配过模型，没有项目或临时密钥也进入常规工作台', as
   assert.deepEqual(errors, [])
 })
 
-test('网页只信任一次，重启和升级后从首页或最近项目直接找回原会话', async (t) => {
+test('网页只信任一次，重启和升级后自动回到原会话，保留当前窗口草稿', async (t) => {
   const { home, page, cli, launch, saveModel, errors, upgrade } = await desktopTest(t)
   const project = join(home, '我的项目')
   const other = join(home, '不应被打开')
@@ -225,6 +225,10 @@ test('网页只信任一次，重启和升级后从首页或最近项目直接�
   assert.doesNotMatch(output, /pair=/)
   assert.match(await cli(home, '--status'), /1 个项目\s+.*我的项目.*已信任/)
   assert.doesNotMatch(readFileSync(join(home, '.trees', 'recent.json'), 'utf8'), /不应被打开/)
+  await click(page, '已信任')
+  await click(page, '关闭项目')
+  await click(page, '确认关闭项目')
+  await button(page, '重新打开 我的项目').waitFor()
   await cli(home, '--stop')
   await cli(home, '--no-open')
   await page.waitForSelector('html[data-theme=dark]')
@@ -255,12 +259,75 @@ test('网页只信任一次，重启和升级后从首页或最近项目直接�
   await otherTab.locator('.top').getByText('第一棵会话树').waitFor({ timeout: 5000 })
   assert.ok(otherTab.url() === new URL('/', page.url()).href)
   await otherTab.close()
-  await upgrade()
-  await click(page, '重新打开 我的项目')
+  await Promise.all([page.waitForResponse((r) => r.url().endsWith('/snapshot') && r.ok()), upgrade()])
   await button(page, '已信任').waitFor()
   assert.equal(await button(page, '信任并打开').count(), 0)
   await editor.waitFor()
   assert.equal(await editor.inputValue(), '只保留草稿，不发送')
+  assert.deepEqual(errors, [])
+})
+
+test('后台重启后新窗口恢复项目顺序及非最新会话的子分支，升级重连后仍选中它', async (t) => {
+  const { home, page, cli, launch, errors, upgrade } = await desktopTest(t)
+  await launch(true)
+  const address = page.url()
+  for (const name of ['项目甲', '项目乙', '项目丙']) {
+    const root = join(home, name)
+    mkdirSync(root)
+    await click(page, '添加项目')
+    await page.getByLabel('项目目录').fill(root)
+    await click(page, '核对目录')
+    await click(page, '信任并打开')
+    await button(page, name).waitFor()
+  }
+  await click(page, '项目乙')
+  const create = async (name: string) => {
+    await page
+      .locator('aside section')
+      .filter({ has: button(page, '项目乙') })
+      .getByRole('button', { name: '新建会话' })
+      .click()
+    await page.getByLabel('会话名称').fill(name)
+    await click(page, '创建会话')
+    await page.locator('.top').getByText(name, { exact: true }).waitFor()
+  }
+  await create('原会话')
+  await click(page, '分支操作')
+  await click(page, '新建分支')
+  await page.getByLabel('分支名称').fill('上次核对的位置')
+  await click(page, '创建分支')
+  const heading = { name: '上次核对的位置', exact: true, level: 1 }
+  await page.getByRole('heading', heading).waitFor()
+  await create('更新的会话')
+  await click(page, '项目甲')
+  await page.locator('.welcome-project').getByText('项目甲').waitFor()
+  const stored = page.waitForResponse(
+    (r) => r.url().endsWith('/workspaces/location') && r.ok() && !!r.request().postDataJSON().branch,
+  )
+  await click(page, '原会话')
+  await page.getByRole('heading', heading).waitFor()
+  await stored
+  const context = page.context()
+  await page.close()
+  await cli(home, '--stop')
+  await cli(home, '--no-open')
+  const tab = await context.newPage()
+  tab.setDefaultTimeout(6000)
+  await tab.goto(address)
+  const verify = async () => {
+    await tab.getByRole('heading', heading).waitFor()
+    await tab.locator('.top').getByText('原会话', { exact: true }).waitFor()
+    assert.deepEqual(await tab.locator('aside .project button.grow').allTextContents(), [
+      '项目甲',
+      '项目乙',
+      '项目丙',
+    ])
+    assert.equal(await tab.locator('aside .project.here button.grow').textContent(), '项目乙')
+    assert.equal(await button(tab, '信任并打开').count(), 0)
+  }
+  await verify()
+  await Promise.all([tab.waitForEvent('domcontentloaded'), upgrade(tab)])
+  await verify()
   assert.deepEqual(errors, [])
 })
 

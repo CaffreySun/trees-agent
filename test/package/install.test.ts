@@ -363,7 +363,7 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
   } finally {
     run('--stop')
   }
-  await t.test('覆盖安装沿用登录和已确认的信任，项目不自动打开，旧授权与旧链接失效', async () => {
+  await t.test('覆盖安装自动按原顺序恢复项目和信任，旧授权、临时写权限与旧链接失效', async () => {
     const options = ['--parallelism', '2', '--calls', '9', '--no-open']
     const url = new URL(run(project, '--write', ...options).match(/^http:.*$/m)?.[0] ?? '')
     try {
@@ -406,6 +406,9 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
         confirmed: true,
       })
       assert.equal(web.access, 'trusted')
+      // Simulate a running pre-restore release, which exposes status but
+      // has no workbench file. The second installation uses the new format.
+      rmSync(join(home, '.trees', 'workbench.json'))
       const unused = new URL(run('--no-open').match(/^http:.*$/m)?.[0] ?? '')
       const result = await interactive(() => 'y')
       assert.equal(result.code, 0, result.output)
@@ -414,8 +417,11 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
       assert.doesNotMatch(result.output, /重新打开工作台|打开新版工作台/)
       const after = run('--status')
       assert.ok(after.includes(url.host))
-      assert.match(after, /0 个项目/)
-      assert.deepEqual((await desktop()).spaces, [])
+      assert.match(after, /2 个项目/)
+      const [terminal, opened] = (await desktop()).spaces
+      assert.equal(terminal.root, realpathSync(project))
+      assert.equal(terminal.access, 'read')
+      assert.equal(opened.root, realpathSync(directory))
       assert.notEqual(after.match(/PID \d+/)?.[0], before.match(/PID \d+/)?.[0])
       const pair = await fetch(url.origin + '/v1/pair', {
         method: 'POST',
@@ -424,16 +430,33 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
       })
       assert.equal(pair.status, 403)
       assert.equal((await post('/inspect', { directory: project })).reuse, undefined)
-      const saved = await post('/inspect', { directory })
-      assert.ok(saved.reuse)
-      const opened = await post('', { ...saved, confirmed: true })
       assert.equal(opened.id, web.id)
       assert.equal(opened.access, 'trusted')
       assert.notEqual(opened.grant, web.grant)
       assert.match(run(...options), /已就绪/)
+      const locate = (grant: string) =>
+        fetch(url.origin + '/v1/workspaces/location', {
+          method: 'POST',
+          headers: { ...headers, cookie, 'x-trees-workspace': web.id, 'x-trees-grant': grant },
+          body: JSON.stringify({ session: '', branch: '' }),
+        })
+      assert.equal((await locate(web.grant)).status, 409)
+      assert.equal((await locate(opened.grant)).status, 200)
+      const installedAgain = await interactive(() => 'y')
+      assert.equal(installedAgain.code, 0, installedAgain.output)
+      assert.deepEqual((await desktop()).workbench.location, {
+        workspace: web.id,
+        session: '',
+        branch: '',
+      })
       run('--stop')
       assert.ok(run('--no-open').includes(url.origin + '/#pair='))
-      assert.deepEqual((await desktop()).spaces, [])
+      const again = (await desktop()).spaces
+      assert.deepEqual(
+        again.map((s: { id: string }) => s.id),
+        [terminal.id, opened.id],
+      )
+      assert.notEqual(again[1].grant, opened.grant)
     } finally {
       run('--stop')
     }
@@ -558,8 +581,9 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     assert.match(run('--status'), /未运行/)
     await launch(second, '.')
     const restored = run('--status')
-    assert.doesNotMatch(restored, /试用 项目|逐条确认|锁定/)
-    assert.match(restored, /另一个项目.*只读/)
+    assert.doesNotMatch(restored, /逐条确认/)
+    assert.match(restored, /试用 项目.*只读/)
+    assert.match(restored, /另一个项目.*锁定/)
     assert.ok(!existsSync(join(second, '.trees')))
     const pid = Number(/PID (\d+)/.exec(restored)?.[1])
     assert.ok(Number.isInteger(pid) && pid > 1)
@@ -570,6 +594,7 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     const recovered = run('--status')
     assert.ok(!recovered.includes('PID ' + pid + ' '))
     assert.match(recovered, /试用 项目.*只读/)
+    assert.match(recovered, /另一个项目.*锁定/)
   } finally {
     run('--stop')
   }

@@ -16,7 +16,12 @@ import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { dataDirectory } from '../../src/sdk/configuration.ts'
 import { createWorkspaceOpener } from '../../src/sdk/index.ts'
-import { managedProjects, projectPath, recentProjects } from '../../src/server/projects.ts'
+import {
+  managedProjects,
+  projectPath,
+  recentProjects,
+  workbenchState,
+} from '../../src/server/projects.ts'
 import { manage } from '../../src/server/workspaces.ts'
 import { capture, fixture, frames, pauseStream } from '../support/completions.ts'
 
@@ -30,12 +35,16 @@ async function setup(t: TestContext, provider?: ReturnType<typeof capture>) {
   for (const dir of [a, b, c, data]) mkdirSync(dir)
   symlinkSync(b, alias)
   const recent = recentProjects(data, () => {})
-  const open = createWorkspaceOpener({
-    home,
-    trusted: true,
-    ...(provider ? { connections: [{ id: 'A', ...fixture }], fetch: provider.fetch } : {}),
+  const opener = () =>
+    createWorkspaceOpener({
+      home,
+      trusted: true,
+      ...(provider ? { connections: [{ id: 'A', ...fixture }], fetch: provider.fetch } : {}),
+    })
+  const host = await managedProjects(opener(), projectPath(a), 'write', {
+    recent,
+    workbench: workbenchState(data, () => {}),
   })
-  const host = await managedProjects(open, projectPath(a), 'write', { recent })
   assert.ok(host.initial)
   const spaces = await manage(host.initial.app, undefined, host)
   let active = spaces
@@ -43,23 +52,19 @@ async function setup(t: TestContext, provider?: ReturnType<typeof capture>) {
     await active.close()
     rmSync(home, { recursive: true, force: true })
   })
-  async function restart() {
+  async function restart(target?: string) {
     await active.close()
-    const next = await managedProjects(
-      createWorkspaceOpener({ home, trusted: true }),
-      undefined,
-      'read',
-      {
-        recent: recentProjects(data, () => {}),
-      },
-    )
-    active = await manage(undefined, undefined, next)
+    const next = await managedProjects(opener(), target ? projectPath(target) : undefined, undefined, {
+      recent: recentProjects(data, () => {}),
+      workbench: workbenchState(data, () => {}),
+    })
+    active = await manage(next.initial?.app, undefined, next)
     return active
   }
   return { home, a, b, c, data, alias, spaces, recent, restart }
 }
-test('后台重启不自动打开项目，用户重开已信任的实际目录时沿用选择并签发新授权', async (t) => {
-  const { b, alias, spaces, restart } = await setup(t)
+test('后台重启按工作区顺序恢复项目，保留信任并换发授权，临时写权限失效', async (t) => {
+  const { a, b, alias, spaces, restart } = await setup(t)
   const first = await spaces.add({
     ...spaces.inspect({ directory: alias }),
     confirmed: true,
@@ -67,18 +72,122 @@ test('后台重启不自动打开项目，用户重开已信任的实际目录�
   })
   assert.equal(first.access, 'trusted')
   const next = await restart()
-  assert.deepEqual((await next.desktop()).spaces, [])
-  const preview = next.inspect({ directory: b })
-  assert.ok(preview.reuse)
-  const reopened = await next.add({ ...preview, confirmed: true })
+  const { spaces: restored, recent } = await next.desktop()
+  assert.deepEqual(
+    restored.map((s) => s.root),
+    [a, b],
+  )
+  assert.deepEqual(recent, [])
+  assert.equal(restored[0].access, 'read')
+  const reopened = restored[1]
   assert.equal(reopened.id, first.id)
   assert.notEqual(reopened.grant, first.grant)
   assert.equal(reopened.access, 'trusted')
   assert.equal(reopened.allowShell, true)
   assert.equal(reopened.readOnly, false)
   await assert.rejects(next.remove(first.id, first.grant, { confirmed: true }), /stale_grant/)
+  const directed = await restart(b)
+  assert.deepEqual(
+    (await directed.list()).map((s) => [s.root, s.access]),
+    [
+      [a, 'read'],
+      [b, 'trusted'],
+    ],
+  )
 })
 
+test('打开列表不受最近 20 项限制，信任被淘汰的项目只读恢复且不挤掉新记录', async (t) => {
+  const { a, b, home, spaces, recent, restart } = await setup(t)
+  const roots = [a, b]
+  await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
+  for (let i = 0; i < 20; i++) {
+    const root = join(home, 'project-' + i)
+    mkdirSync(root)
+    roots.push(root)
+    await spaces.terminal(projectPath(root))
+  }
+  const history = recent.list()
+  assert.equal(history.length, 20)
+  assert.ok(!history.includes(b))
+  const next = await restart()
+  const all = await next.list()
+  assert.deepEqual(
+    all.map((s) => s.root),
+    roots,
+  )
+  assert.equal(all[1].access, 'read')
+  assert.deepEqual(recent.list(), history)
+})
+
+test('主动关闭和替换的目录不恢复，单项失败不影响其余项目，锁定只读仍然有效', async (t) => {
+  const { a, b, home, spaces, restart } = await setup(t)
+  const other = join(home, 'other')
+  mkdirSync(other)
+  const first = (await spaces.list())[0]
+  await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
+  await spaces.terminal(projectPath(other), 'locked')
+  await spaces.remove(first.id, first.grant, { confirmed: true })
+  renameSync(b, b + '-old')
+  mkdirSync(b)
+  const next = await restart()
+  const { spaces: restored, recent } = await next.desktop()
+  assert.deepEqual(
+    restored.map((s) => [s.root, s.access]),
+    [[other, 'locked']],
+  )
+  assert.ok(recent.includes(a) && recent.includes(b))
+  assert.equal(next.inspect({ directory: b }).reuse, undefined)
+  await next.remove(restored[0].id, restored[0].grant, { confirmed: true })
+  assert.deepEqual(await (await restart()).list(), [])
+})
+
+test('恢复项目和位置后打开被中断的分支，不请求模型也不处理排队消息', async (t) => {
+  const started = Promise.withResolvers<void>()
+  const provider = capture((_, index, signal) => {
+    if (index) return frames('不应自动执行')
+    started.resolve()
+    return new Promise<Response>((_, reject) => {
+      signal?.throwIfAborted()
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+  })
+  const { b, spaces, restart } = await setup(t, provider)
+  const project = await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
+  const session = await spaces.get(project.id).app.sessions.create({ name: '中断时的位置' })
+  const to = session.initialBranchId
+  await spaces.locate(project.id, project.grant, { session: session.id, branch: to })
+  await session.send({ to, text: '等待回复' })
+  await started.promise
+  await session.send({ to, text: '留在队列' })
+  const next = await restart()
+  const saved = (await next.desktop()).workbench?.location
+  assert.deepEqual(saved, { workspace: project.id, session: session.id, branch: to })
+  const restored = await next.get(saved.workspace).app.sessions.open(saved.session)
+  await restored.idle()
+  const [branch] = (await restored.snapshot()).branches
+  assert.equal(branch.id, saved.branch)
+  assert.equal(branch.state, 'idle')
+  assert.equal(branch.queue.length, 1)
+  assert.equal(provider.packets.length, 1)
+})
+
+test('工作台记录不能代替信任，损坏或不再私有时不从最近项目猜测打开列表', async (t) => {
+  const { b, data, spaces, restart, recent } = await setup(t)
+  await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
+  recent.update(b, 'forget')
+  const next = await restart()
+  assert.equal((await next.list())[1].access, 'read')
+  const path = join(data, 'workbench.json')
+  chmodSync(path, 0o644)
+  const unsafe = await (await restart()).desktop()
+  assert.deepEqual(unsafe.spaces, [])
+  assert.equal(unsafe.workbench?.unavailable, true)
+  chmodSync(path, 0o600)
+  writeFileSync(path, '{')
+  const invalid = await (await restart()).desktop()
+  assert.deepEqual(invalid.spaces, [])
+  assert.equal(invalid.workbench?.unavailable, true)
+})
 test('最近记录移除和重开按提交顺序处理，撤销后先前的预览失效', async (t) => {
   const { spaces, b } = await setup(t)
   const path = projectPath(b)

@@ -321,6 +321,8 @@ export async function serve<Primary extends App | undefined>(
           return reply(res, 200, tabs.focus(client, body))
         case '/v1/windows/ack':
           return reply(res, 200, tabs.ack(client, body))
+        case '/v1/workspaces/location':
+          return reply(res, 200, await spaces.locate(selected, grant, body))
         case '/v1/workspaces/choose': {
           const controller = new AbortController()
           res.once('close', () => controller.abort())

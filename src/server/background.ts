@@ -18,10 +18,10 @@ import {
 } from './control.ts'
 import { macFolderPicker } from './folder-picker.ts'
 import { serve } from './http.ts'
-import { managedProjects, recentProjects } from './projects.ts'
+import { managedProjects, recentProjects, type Workbench, workbenchState } from './projects.ts'
 
 export type Credentials = { connections: Profile[]; keys: [string, string][] }
-type Bootstrap = { data: string; open: Launch; credentials: Credentials }
+type Bootstrap = { data: string; open: Launch; credentials: Credentials; previous?: Workbench }
 export const installation = () => fingerprint(fileURLToPath(import.meta.url))
 export function profileSignature({ connections, keys }: Credentials) {
   if (connections.length || keys.length)
@@ -48,7 +48,7 @@ function sharedSearchPath(home?: string) {
 }
 
 export async function startService(
-  { data, open, credentials }: Bootstrap,
+  { data, open, credentials, previous }: Bootstrap,
   single: boolean,
   verify: () => void,
 ) {
@@ -63,9 +63,10 @@ export async function startService(
     connections: credentials.connections,
   })
   const target = open.kind === 'open' ? open : undefined
-  const projects = await managedProjects(start, target?.target, target?.access ?? 'read', {
+  const projects = await managedProjects(start, target?.target, target?.access, {
     single,
     recent: single ? undefined : recentProjects(data, verify),
+    workbench: single ? undefined : workbenchState(data, verify, previous),
     locations: { home: homedir(), data, verify },
   })
   try {
@@ -83,7 +84,7 @@ export async function startService(
     throw error
   }
 }
-async function host({ data, open, credentials }: Bootstrap) {
+async function host({ data, open, credentials, previous }: Bootstrap) {
   const dir = localDirectory(data, open)
   requireThat(dir, 'unsafe_control_directory')
   process.umask(0o077)
@@ -109,7 +110,7 @@ async function host({ data, open, credentials }: Bootstrap) {
     }
   }
   try {
-    const running = await startService({ data, open, credentials }, false, dir.verify)
+    const running = await startService({ data, open, credentials, previous }, false, dir.verify)
     server = running.server
     const service = server
     const port = Number(new URL(service.origin).port)
@@ -236,7 +237,12 @@ function spawnService(config: Bootstrap) {
     child.send(config)
   })
 }
-export async function run(command: Operation, data: string, credentials?: Credentials) {
+export async function run(
+  command: Operation,
+  data: string,
+  credentials?: Credentials,
+  previous?: Workbench,
+) {
   const launch = command.kind === 'open' || command.kind === 'workbench' ? command : undefined
   const dir = localDirectory(data, launch)
   if (!dir) return
@@ -251,7 +257,7 @@ export async function run(command: Operation, data: string, credentials?: Creden
   requireThat(credentials, 'invalid_command')
   // Two first launches can race. Only the SQLite owner removes a stale socket.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const started = await spawnService({ data: dir.data, open: launch, credentials })
+    const started = await spawnService({ data: dir.data, open: launch, credentials, previous })
     if (started.kind !== 'error' || started.code !== 'starting') return started
     for (let tries = 0; tries < 100; tries++) {
       await delay(50)

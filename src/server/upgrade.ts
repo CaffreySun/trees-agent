@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { closeSync, openSync, readlinkSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readlinkSync, writeSync } from 'node:fs'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ReadStream } from 'node:tty'
 import { fileURLToPath } from 'node:url'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import { installation, run } from './background.ts'
 import { callControl, localDirectory, privateSocket } from './control.ts'
+import { projectPath, restoredAccess, type Workbench } from './projects.ts'
 
 function inspect(command: string, ...args: string[]) {
   return execFileSync(command, args, {
@@ -136,7 +138,7 @@ export async function upgrade(
         (status.projects.length + status.unavailable) +
         ' 个项目）。\n' +
         (legacy ? '旧版无法检查任务，请先确认任务已结束。重启后并发和调用上限恢复默认值。\n' : '') +
-        '重启将关闭全部项目，临时密钥和本次授权失效。已保存的项目信任、会话和设置保留。\n' +
+        '重启后按原顺序恢复可用项目，不自动继续任务。临时密钥和本次授权失效，保留已保存的信任、会话和设置。\n' +
         (firstLogin
           ? '旧版登录仅在原进程内有效。重启后将尝试在默认浏览器打开新版工作台并记住登录 30 天。\n'
           : '') +
@@ -155,6 +157,24 @@ export async function upgrade(
     }
     writeSync(fd, '\n已确认，正在核对并停止原后台…\n')
     dir.verify()
+    // Older services have no workbench file. Read their actual open list
+    // after confirmation, never all recent paths. Only the new lock owner
+    // may persist this fallback or revalidate a remembered trust decision.
+    let previous: Workbench | undefined
+    if (!existsSync(join(dir.data, 'workbench.json'))) {
+      const current = await callControl({ kind: 'status' }, socket)
+      requireThat(current?.kind === 'status' && current.pid === pid, 'service_changed')
+      previous = { projects: [] }
+      for (const { directory, access } of current.projects) {
+        try {
+          const path = projectPath(directory)
+          if (path.directory === directory)
+            previous.projects.push({ ...path, access: restoredAccess(access) })
+        } catch {
+          // A folder may disappear between the status response and restart.
+        }
+      }
+    }
     const result = await callControl(
       legacy ? { kind: 'stop' } : { kind: 'upgrade', pid, installation: installation() },
       socket,
@@ -178,6 +198,7 @@ export async function upgrade(
       },
       data,
       { connections: [], keys: [] },
+      previous,
     )
     requireThat(started?.kind === 'workbench', 'startup_failed')
     // Only the old process knew its in-memory tokens. Give the local default

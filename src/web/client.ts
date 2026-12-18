@@ -108,6 +108,7 @@ async function call(
       method: method ?? (body === undefined ? 'GET' : 'POST'),
       headers: { 'Content-Type': 'application/json', ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
+      keepalive: path === '/workspaces/location',
       redirect: 'error',
       cache: 'no-store',
       signal,

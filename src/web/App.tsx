@@ -6,7 +6,7 @@ import { command, describe, Fault, pair, request, sessionPath, uncertain } from 
 import { Inspector } from './Dialogs.tsx'
 import { Conversation } from './History.tsx'
 import { Home } from './Home.tsx'
-import { useDirectory, useSnapshot } from './live.ts'
+import { type Directory, useDirectory, useSnapshot } from './live.ts'
 import { Navigation, Topbar } from './Navigation.tsx'
 import { Access, CreateSession, QuickStart } from './Opening.tsx'
 import { ApprovalNotice } from './Projects.tsx'
@@ -84,7 +84,7 @@ function Gate({
     </main>
   )
 }
-function restore(): Position {
+function restore(): Position | undefined {
   const params = new URLSearchParams(location.search)
   if (params.has('space'))
     return {
@@ -93,11 +93,50 @@ function restore(): Position {
       branch: params.get('branch') ?? '',
     }
   try {
-    return JSON.parse(sessionStorage.getItem('trees.location') ?? 'null') ?? {}
+    return JSON.parse(sessionStorage.getItem('trees.location') ?? 'null') ?? undefined
   } catch {
-    return {} as Position
+    return undefined
   }
 }
+// Explicit links and a surviving tab have their own destinations. Only consult
+// the shared position once, so navigation in another window never moves this one.
+function openingPosition(dir: Directory | undefined, preferred?: Position): Position {
+  for (const target of [preferred, dir?.workbench?.location]) {
+    if (!target) continue
+    const folder = dir?.folders.find((f) => f.space.id === target.workspace)
+    if (!folder) continue
+    if (!target.session || [...folder.active, ...folder.archive].some((s) => s.id === target.session))
+      return target
+    return { workspace: folder.space.id, branch: '' }
+  }
+  return { workspace: dir?.folders[0]?.space.id ?? '', branch: '' }
+}
+
+function useWorkbenchLocation(
+  enabled: boolean,
+  workspace: string | undefined,
+  grant: string | undefined,
+  session: string,
+  branch: string,
+) {
+  const pending = useRef(Promise.resolve())
+  useEffect(() => {
+    if (!enabled || !workspace || !grant || (session && !branch)) return
+    const target = { id: workspace, grant }
+    function save() {
+      if (!document.hasFocus()) return
+      pending.current = pending.current
+        .then(async () => {
+          await request(target, '/workspaces/location', { session, branch })
+        })
+        .catch(() => {})
+    }
+    save()
+    window.addEventListener('focus', save)
+    return () => window.removeEventListener('focus', save)
+  }, [enabled, workspace, grant, session, branch])
+}
+
 function theme(value: Appearance['value']) {
   const root = document.documentElement
   root.dataset.theme = value.theme
@@ -124,7 +163,8 @@ export function App() {
   const [local, dispatch] = useReducer(input, initial)
   const [preview, setPreview] = useState<Appearance['value']>()
   const [saved, setSaved] = useState<{ auth: number; appearance: Appearance }>()
-  const [pos, move] = useState(restore),
+  const [preferred] = useState(restore)
+  const [selected, move] = useState<Position>(),
     [recent, remember] = useState<Record<string, string[]>>({})
   const [left, setLeft] = useState(() => window.innerWidth >= 900)
   const [toast, say] = useState('')
@@ -176,6 +216,8 @@ export function App() {
         : { auth, appearance },
     )
   }
+  const pos = selected ?? openingPosition(dir, preferred)
+  if (dir && !selected) move(pos)
   const folder = dir?.folders.find((x) => x.space.id === pos.workspace) ?? dir?.folders[0]
   const serviceVersion = useRef<string | undefined>(undefined)
   useEffect(() => {
@@ -207,6 +249,13 @@ export function App() {
   const snap = current.value
   const branch =
     snap?.branches.find((x) => x.id === (pos.branch || recent[session]?.[0])) ?? snap?.branches[0]
+  useWorkbenchLocation(
+    !!dir?.workbench && feed.status === 'ready' && (!pos.workspace || pos.workspace === space?.id),
+    space?.id,
+    space?.grant,
+    session,
+    branch?.id ?? '',
+  )
   const appearance = preview ?? dir?.appearance.value
   useEffect(() => {
     if (appearance) theme(appearance)
@@ -218,7 +267,7 @@ export function App() {
     }
     document.title = branch.name + ' · ' + snap.info.name + ' · Trees'
     const saved = { workspace: space.id, session: snap.sessionId, branch: branch.id }
-    move((prev) => (prev.session === undefined ? saved : prev))
+    move((prev) => (prev?.session === undefined ? saved : prev))
     sessionStorage.setItem('trees.location', JSON.stringify(saved))
     remember((prev) =>
       prev[snap.sessionId]?.[0] === branch.id
@@ -300,6 +349,11 @@ export function App() {
       <div className={'workbench' + (left ? ' show-nav' : '')}>
         <Dialogs key={space.id + '/' + session + '/' + (space.grant ?? '')}>
           {left && <Navigation />}
+          {dir.workbench?.unavailable && (
+            <div className="offline" role="alert">
+              无法读取或保存工作台位置，请检查数据目录中的 workbench.json。
+            </div>
+          )}
           {!online && (
             <div className="offline" role="alert">
               {feed.error ?? '正在同步目录…'}

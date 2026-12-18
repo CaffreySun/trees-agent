@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { type Frame, receive, type Snapshot } from '../protocol/index.ts'
 import { describe, events, expired, Fault, request, sessionPath } from './client.ts'
 import { projectLabels } from './state/projects.ts'
-import type { Appearance, GlobalSettings, Listing, LocalFolder, Space } from './types.ts'
+import type { Appearance, GlobalSettings, Listing, LocalFolder, Position, Space } from './types.ts'
 
 export function useLoad<T>(
   key: string | undefined,
@@ -58,6 +58,7 @@ export function useLoad<T>(
 }
 export interface Directory {
   serviceVersion?: string
+  workbench?: { location?: Position; unavailable: boolean }
   folders: LocalFolder[]
   firstRun: boolean
   global?: GlobalSettings

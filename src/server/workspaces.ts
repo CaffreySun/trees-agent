@@ -8,9 +8,12 @@ import { inside } from '../sdk/workspace-tools.ts'
 import {
   checkProject,
   directoryName,
+  locationSchema,
   type ProjectHost,
   type ProjectPath,
   projectSchema,
+  restoredAccess,
+  type Workbench,
 } from './projects.ts'
 import { router, settingsRequest } from './router.ts'
 import { key, parse } from './validate.ts'
@@ -72,7 +75,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       requireThat(!closed && !entries.has(id), 'closed')
       if (project) {
         project.listen(notify)
-        if (project === host?.initial && project.access === 'locked') locked.add(root)
+        if (project.access === 'locked') locked.add(root)
         if (record !== 'recorded') remember(project, record)
       }
       const item = {
@@ -95,8 +98,51 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       throw error
     }
   }
-  if (primary) await attach(primary, host?.initial)
-  else requireThat(host && !host.single && !host.initial, 'missing_workspace')
+  const store = host?.workbench
+  let location: Workbench['location']
+  let workbenchUnavailable = host?.unavailable ?? false
+  function persist() {
+    if (!store) return
+    if (location && !entries.has(location.workspace)) location = undefined
+    const projects: Workbench['projects'] = []
+    for (const { project } of entries.values()) {
+      if (project) projects.push({ ...project.path, access: restoredAccess(project.access) })
+    }
+    try {
+      store.save({ projects, location })
+      workbenchUnavailable = false
+    } catch {
+      workbenchUnavailable = true
+    }
+  }
+
+  // Restore once, before publishing the directory. Attaching a restored project
+  // must neither reorder recent history nor renew an expired trust decision.
+  if (!primary) requireThat(host && !host.single && !host.initial, 'missing_workspace')
+  const initial = host?.initial
+  let attached = false
+  if (host) {
+    for (const item of host.saved.projects) {
+      const { directory, identity } = item
+      if (initial && overlap(directory, initial.path.directory)) {
+        if (!attached && directory === initial.path.directory) {
+          await attach(initial.app, initial, host.restoredInitial ? 'recorded' : 'once')
+          attached = true
+        }
+        continue
+      }
+      if ([...entries.values()].some((entry) => overlap(directory, entry.root))) continue
+      try {
+        const project = await host.create({ directory, identity }, host.restoreMode(item))
+        await attach(project.app, project, 'recorded')
+      } catch {
+        // Missing, replaced or otherwise unavailable directories stay closed.
+      }
+    }
+  }
+  if (primary && !attached) await attach(primary, initial)
+  location = host?.saved.location
+  if (primary || host?.saved.projects.length) persist()
   const home = host && !host.single ? await host.openSettings(notify) : undefined
   function get(name?: string) {
     const item = name ? entries.get(name) : entries.values().next().value
@@ -199,6 +245,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       return await describe(added)
     } finally {
       if (entry) entry.changing = false
+      persist()
       notify()
     }
   }
@@ -273,6 +320,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
         : undefined
     return {
       spaces,
+      workbench: store ? { location, unavailable: workbenchUnavailable } : undefined,
       firstRun:
         !!home?.newCatalog &&
         !catalogChanged &&
@@ -281,7 +329,8 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
         !global.explicitGlobal &&
         !global.appearance.revision &&
         !recent.length &&
-        !recentUnavailable,
+        !recentUnavailable &&
+        !workbenchUnavailable,
       unavailable,
       recent,
       recentUnavailable,
@@ -295,6 +344,26 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
     get,
     desktop,
     list: async () => (await desktop()).spaces,
+    locate(name: string | undefined, grant: unknown, input: unknown) {
+      requireThat(store, 'invalid_workspace')
+      const { session, branch } = parse(locationSchema, input)
+      return exclusive(async () => {
+        const { id: workspace } = checked(name, grant)
+        if (
+          location?.workspace !== workspace ||
+          location.session !== session ||
+          location.branch !== branch ||
+          workbenchUnavailable
+        ) {
+          const previous = workbenchUnavailable
+          location = { workspace, session, branch }
+          persist()
+          if (previous !== workbenchUnavailable) notify()
+        }
+        requireThat(!workbenchUnavailable, 'invalid_workbench')
+        return { ok: true }
+      })
+    },
     async checkIdle() {
       // Include projects that cannot currently be described in the desktop view.
       for (const item of entries.values()) {
@@ -361,6 +430,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
         try {
           await detach(item)
         } finally {
+          persist()
           notify()
         }
         return { ok: true }

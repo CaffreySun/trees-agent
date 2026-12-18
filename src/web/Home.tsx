@@ -95,6 +95,11 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
       </header>
       <div className="nav-items home-projects">
         {recent}
+        {directory.workbench?.unavailable && (
+          <p role="alert" className="negative">
+            无法读取或保存工作台位置，请检查数据目录中的 workbench.json。
+          </p>
+        )}
         {!last && !directory.unavailable.length && !directory.recentUnavailable && (
           <p className="muted">暂无最近项目</p>
         )}

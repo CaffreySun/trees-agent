@@ -50,6 +50,18 @@ const recentEntries = z.array(z.union([directoryName, savedTrust])).max(20)
 type Recent = z.infer<typeof recentEntries>[number]
 const rootOf = (item: Recent) => (typeof item === 'string' ? item : item.directory)
 
+function replaceFile(path: string, content: string, check: () => void) {
+  const temp = path + '.' + id()
+  writeFileSync(temp, content + '\n', { mode: 0o600, flag: 'wx', flush: true })
+  try {
+    check()
+    renameSync(temp, path)
+  } catch (error) {
+    unlinkSync(temp)
+    throw error
+  }
+}
+
 export function recentProjects(data: string, check: () => void) {
   const path = join(data, 'recent.json')
   const epoch = id()
@@ -84,33 +96,89 @@ export function recentProjects(data: string, check: () => void) {
     } else if (action === 'touch') {
       next.unshift(entries.find((item) => rootOf(item) === root) ?? root)
     } else if (action === 'once') next.unshift(root)
-    const temp = path + '.' + id()
-    writeFileSync(temp, JSON.stringify(next.slice(0, 20)) + '\n', {
-      mode: 0o600,
-      flag: 'wx',
-      flush: true,
-    })
-    try {
-      check()
-      renameSync(temp, path)
-    } catch (error) {
-      unlinkSync(temp)
-      throw error
-    }
+    replaceFile(path, JSON.stringify(next.slice(0, 20)), check)
   }
   return { list: () => read().map(rootOf), update, reuse }
 }
+// The workbench describes membership, never authorization. Even a saved
+// 'trusted' entry needs a separate, still valid decision in recent.json.
+const savedProject = projectSchema.extend({ access: z.enum(['read', 'locked', 'trusted']) })
+const locationId = z.union([z.uuidv4(), z.literal('')])
+export const locationSchema = z.strictObject({ session: locationId, branch: locationId })
+const workbenchSchema = z.strictObject({
+  projects: z.array(savedProject),
+  location: locationSchema.extend({ workspace: z.string().regex(/^[0-9a-f]{32}$/) }).optional(),
+})
+export type Workbench = z.infer<typeof workbenchSchema>
+export function workbenchState(data: string, check: () => void, previous?: Workbench) {
+  const path = join(data, 'workbench.json')
+  const limit = 4 * 1024 * 1024
+  function verify() {
+    check()
+    const file = lstatSync(path, { throwIfNoEntry: false })
+    if (file)
+      requireThat(
+        file.isFile() && file.nlink === 1 && file.uid === process.getuid?.() && !(file.mode & 0o077),
+        'invalid_workbench',
+      )
+    return file
+  }
+  return {
+    read(): Workbench {
+      if (!verify()) return previous ?? { projects: [] }
+      return workbenchSchema.parse(JSON.parse(readRegular(path, limit).toString('utf8')))
+    },
+    save(state: Workbench) {
+      verify()
+      const content = JSON.stringify(workbenchSchema.parse(state))
+      requireThat(Buffer.byteLength(content) < limit, 'storage_full')
+      replaceFile(path, content, verify)
+    },
+  }
+}
+export function restoredAccess(access: Access) {
+  return access === 'trusted' || access === 'locked' ? access : 'read'
+}
+
 export async function managedProjects(
   open: ReturnType<typeof createWorkspaceOpener>,
   target: ProjectPath | undefined,
-  access: Access,
+  access: Access | undefined,
   options: {
     single?: boolean
     recent?: ReturnType<typeof recentProjects>
+    workbench?: ReturnType<typeof workbenchState>
     locations?: { home: string; data: string; verify: () => void }
   } = {},
 ) {
   const { locations } = options
+  const workbench = options.single ? undefined : options.workbench
+  let saved: Workbench = { projects: [] }
+  let unavailable = false
+  if (workbench) {
+    try {
+      saved = workbench.read()
+    } catch {
+      unavailable = true
+    }
+  }
+  function restoreMode(entry: Workbench['projects'][number]): Access {
+    if (entry.access !== 'trusted') return entry.access
+    try {
+      if (options.recent?.reuse(entry)) return 'trusted'
+    } catch {
+      // The desktop separately reports unreadable recent records.
+    }
+    return 'read'
+  }
+  // A plain CLI path selects an existing project. An explicit access flag
+  // overrides that project's remembered mode before any tools are created.
+  const matching =
+    target &&
+    !access &&
+    saved.projects.find(
+      (item) => item.directory === target.directory && item.identity === target.identity,
+    )
   function inspect(input: string) {
     locations?.verify()
     const path =
@@ -154,10 +222,17 @@ export async function managedProjects(
   }
   return {
     ...options,
+    workbench,
+    saved,
+    unavailable,
+    restoreMode,
+    restoredInitial: !!matching,
     inspect,
     create,
     openSettings: open.settings,
-    initial: target ? await create(target, access) : undefined,
+    initial: target
+      ? await create(target, matching ? restoreMode(matching) : (access ?? 'read'))
+      : undefined,
   }
 }
 export type ProjectHost = Awaited<ReturnType<typeof managedProjects>>

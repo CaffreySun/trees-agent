@@ -56,6 +56,44 @@ test('Agent 查位置和搜索都以本轮输入为当前对话，保留同一�
   assert.ok(before.replacement)
 })
 
+test('分叉和查阅历史必须选定一个出处，不能省去、混用或多填选择条件', async (t) => {
+  const tree = await createTreesCore({
+    model: 'm',
+    async execute(io) {
+      const [item] = io.records
+      if (io.records.length > 1) {
+        await io.respond('完成')
+        return
+      }
+      const current = io.branch
+      const source = item.source
+      const record = item.id
+      for (const [i, from] of [{ record }, { current, source }, { current, source, record }].entries())
+        await use(io, 'fork-' + i, 'fork_tree', { from })
+      const on = { current }
+      const span = { first: record, last: record }
+      for (const [i, target] of [
+        { path: {} },
+        { path: { current, contextOf: source } },
+        { range: { on } },
+        { range: { on, span, through: record } },
+        { range: { compression: { latest: 'self', at: source } } },
+      ].entries())
+        await use(io, 'read-' + i, 'read_tree', { target })
+    },
+  })
+  t.after(() => tree.close())
+  const to = tree.initialBranchId
+  await tree.send({ to, text: '核对出处' })
+  await tree.idle()
+  const [, response] = await tree.history({ current: to })
+  assert.deepEqual(
+    response.calls?.map((c) => c.text),
+    Array(8).fill('invalid_arguments'),
+  )
+  assert.equal((await tree.snapshot()).branches.length, 1)
+})
+
 test('工具按实际调用方分叉和投递，只有发起方可查凭据，派生分支不接管调用', async () => {
   const turns: Turn[] = []
   let sent = '',
@@ -597,6 +635,7 @@ test('同段内的两次工具响应可以主动省略，按原出处再问或�
     assert.deepEqual((await tree.read({ record: r.id })).record?.calls, r.calls)
   await send('核实')
   assert.match(results[1], /record_replaced/)
+  assert.match(results[1], /read_tree.*locations/)
   const copy = JSON.parse(results[2]).branchId
   assert.deepEqual(
     (await tree.history({ current: copy })).map((r) => r.id),

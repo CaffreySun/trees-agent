@@ -295,6 +295,7 @@ test('独立摘要只发一次纯文本请求，不携带项目指令、工具�
   assert.doesNotMatch(JSON.stringify(f.packets), /顶层项目指令|PRIVATE/)
   assert.match(JSON.stringify(f.packets), /r1/)
   assert.match(f.packets[0].messages[0].content, /不要逐条抄写/)
+  assert.match(f.packets[0].messages[0].content, /selection.*选区外.*附注/)
 })
 
 test('Pi 提供八个原生会话树工具，只接收经本次执行绑定的调用', async () => {
@@ -323,6 +324,12 @@ test('Pi 提供八个原生会话树工具，只接收经本次执行绑定的�
     ],
   )
   const [a, b] = (await tree.snapshot()).branches
+  const descriptions = new Map(f.packets[0].tools?.map(({ function: f }) => [f.name, f.description]))
+  assert.match(descriptions.get('list_branches') ?? '', /\{\}.*全部.*branch.*只查/)
+  assert.match(descriptions.get('read_tree') ?? '', /locations.*"range":\{"originalOf"/)
+  assert.match(descriptions.get('read_tree') ?? '', /source.*出处编号.*result.*calls\[\]\.id/)
+  assert.match(descriptions.get('ask_context') ?? '', /evidencePoints.*选区.*摘要/)
+  assert.match(descriptions.get('fork_tree') ?? '', /current.*source/)
   assert.equal(b.name, '备选')
   assert.equal(f.packets.length, 2)
   assert.match(f.packets[1].messages.at(-1)?.content ?? '', new RegExp(b.id))
@@ -396,6 +403,8 @@ test('并发名额限制实际请求，父响应交给工具时释放名额供�
   await tree.idle()
   assert.equal(launched, 1)
   assert.equal(f.packets.length, 4)
+  const question = f.packets.find((packet) => !packet.tools)
+  assert.match(question?.messages[0].content ?? '', /直接支持.*无法确定.*"evidence":\[\]/)
   assert.equal((await tree.snapshot()).allowance?.used, 4)
   await tree.close()
 })
@@ -430,6 +439,11 @@ test('Pi 空历史也超过本地输入字节预算时可按序恢复，不能�
   await tree.idle()
   const task = JSON.stringify(f.packets.at(-1)?.messages)
   assert.ok(task.includes(key) && task.includes('attachment') && !task.includes(source))
+  const received = JSON.parse(f.packets.at(-1)?.messages.at(-1)?.content ?? '{}')
+  assert.notEqual(received.record, key)
+  assert.deepEqual(received.attachment.read_tree, { target: { message: key } })
+  assert.match(f.packets.at(-1)?.messages[0].content ?? '', /attachment.*messageId.*page.cursor/)
+  assert.doesNotMatch(f.packets[0].messages[0].content, /attachment/)
   assert.equal((await tree.delivery(key)).receivedAs, 'reference')
   await tree.close()
   const unknown = createPi({ connection: () => ({ ...fixture, contextWindow: undefined }) })

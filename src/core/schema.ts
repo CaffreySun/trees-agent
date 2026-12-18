@@ -5,6 +5,8 @@ interface Schema {
   minimum?: number
   properties?: Record<string, Schema>
   required?: string[]
+  minProperties?: number
+  maxProperties?: number
   additionalProperties?: boolean
   anyOf?: Schema[]
 }
@@ -17,18 +19,27 @@ const obj = (properties: Record<string, Schema>, required = Object.keys(properti
   additionalProperties: false,
 })
 const one = (...anyOf: Schema[]) => ({ anyOf }) // each object alternative rejects unrelated properties
-const positions = [obj({ current: value }), obj({ source: value })]
-const point = one(obj({ current: value, record: value }), obj({ source: value, record: value }))
+// Require exactly one selector in addition to the shared fields, without
+// repeating those fields and their nested schemas in every alternative.
+const select = (choices: Record<string, Schema>, shared: Record<string, Schema> = {}) => {
+  const required = Object.keys(shared)
+  return {
+    ...obj({ ...shared, ...choices }, required),
+    minProperties: required.length + 1,
+    maxProperties: required.length + 1,
+  }
+}
+const positions = { current: value, source: value }
+const point = select(positions, { record: value })
 const span = obj({ first: value, last: value })
-const path = one(...positions, obj({ contextOf: value }))
+const path = select({ ...positions, contextOf: value })
 const area = one(
-  obj({ on: path, span }),
-  obj({ on: path, through: value }),
+  select({ span, through: value }, { on: path }),
   obj({ source: value }),
   obj({ originalOf: value, part: span }, ['originalOf']),
   obj(
     {
-      compression: one(obj({ latest: literal('self') }), obj({ at: value }), obj({ previousOf: value })),
+      compression: select({ latest: literal('self'), at: value, previousOf: value }),
       full: { type: 'boolean' },
       part: span,
     },
@@ -66,15 +77,21 @@ const schema = (name: string, description: string, parameters: Schema) => ({
   parameters,
 })
 export const treeTools = [
-  schema('list_branches', '查本会话全部或指定分支，含空分支与分叉来源。', obj({ branch: value }, [])),
+  schema(
+    'list_branches',
+    '传 {} 列出本会话全部分支（含空分支），指定 branch 只查该分支。结果含状态和分叉来源，空闲不代表任务完成。',
+    obj({ branch: value }, []),
+  ),
   schema(
     'read_tree',
-    '读取分支当前历史用 {"target":{"path":{"current":"分支标识"}}}，单条原文用 {"target":{"record":"记录编号"}}。也可查位置、范围、共享分支或结果片段。source 固定原范围，转到所在完整上下文要用 contextOf。target.message 用于读取已接收的超限 Agent 消息原文引用，传 messageId。offset 从 0 起，按 Unicode 码点计，只有读取指定工具结果 result 时才可使用 offset 和 length。所有查询的续读只传原游标。',
+    'target 选一种。读单条用 {"record":"记录编号"}，查同一记录在不同前文中的位置用 {"locations":"记录编号"}。' +
+      '读当前对话用 {"path":{"current":"分支标识"}}，读引用原文用 {"range":{"originalOf":"引用记录编号"}}。' +
+      'source 填查到的出处编号，限定原范围，path.contextOf 可展开所在对话。record 填记录的 id。只查某次工具结果时加 result，填该记录的 calls[].id。截取时再加 offset 和 length（从 0 按码点计）。续读只传 cursor。',
     obj({ target: read }),
   ),
   schema(
     'search_tree',
-    '按关键词查会话、路径或区间。全会话用 {"term":"关键词","scope":"session"}，单个分支用 {"term":"关键词","scope":{"current":"分支标识"}}。局部搜索可包含引用原文。',
+    '按关键词搜索。scope 用 "session" 查整个会话及替换前的历史，用 {"current":"分支标识"} 查当前对话。局部搜索可加 references:true 追查引用原文。按命中的 record 和 locations 核对出处。',
     obj(
       {
         term: value,
@@ -86,19 +103,22 @@ export const treeTools = [
   ),
   schema(
     'ask_context',
-    '仅按选区原文回答，列出依据或说明缺口。对摘要替换的原文提问用 {"range":{"originalOf":"摘要记录编号"},"question":"问题"}。本分支最近一次压缩所替换的原文用 {"compression":{"latest":"self"}}，压缩前完整上下文用 {"compression":{"latest":"self"},"full":true}，把该对象直接传给 range。evidencePoints 是原文证据位置，可直接用作 fork_tree 的 from。独立调用一次模型。',
+    '单独请模型依据一段连续记录回答并指出缺口。evidencePoints 只指向选区内的记录，仅选摘要时证据也只会指向摘要。' +
+      '问引用原文用 range={"originalOf":"引用记录编号"}。问本分支最近一次摘要替换的原文用 range={"compression":{"latest":"self"}}，在 range 内加 full:true 可问压缩前完整对话。',
     obj({ question: value, range: area }),
   ),
   schema(
     'fork_tree',
-    '从指定记录末尾分叉用 {"from":{"current":"分支标识","record":"记录编号"}} 或把 current 改为 source 并传出处编号。沿压缩前的原文分叉要用原出处，例如 {"from":{"source":"原出处编号","record":"原记录编号"}}。可直接使用 ask_context 返回的一个 evidencePoints 元素。也可从起点或本次响应分叉。task 可选，无任务不会启动。',
+    '从记录末尾分叉。from 用 {"current":"分支标识","record":"记录编号"} 选择本分支本轮输入或其他分支的当前对话。' +
+      '沿用当时的前文用 {"source":"出处编号","record":"记录编号"}，确认出处包含目标记录后可直接用 evidencePoints 中的一项。' +
+      '从起点用 {"start":"分支标识"}，共享本次响应用 {"response":"this"}。可用 task 交代首条任务。',
     obj({ from: one(obj({ start: value }), point, currentResponse), name: value, task: value }, [
       'from',
     ]),
   ),
   schema(
     'send_branch',
-    'to 传目标分支标识。message.text 直接发送；摘要用 message.range 指定本分支已结束的连续记录，例如 {"on":{"current":"本分支标识"},"span":{"first":"首记录编号","last":"末记录编号"}}。成功只表示已投递。',
+    'to 填另一分支的标识。message.text 直接发正文，或用 message.range 从本分支已结束的连续记录生成带引用的摘要，如 {"on":{"current":"本分支标识"},"span":{"first":"首记录编号","last":"末记录编号"}}。focus 只影响摘要重点。',
     obj({
       to: value,
       message: one(obj({ text: value }), obj({ range: area, focus: value }, ['range'])),
@@ -106,12 +126,13 @@ export const treeTools = [
   ),
   schema(
     'check_delivery',
-    '查本分支通过工具投递的消息，不查询其他分支的队列正文。',
+    '用 messageId 核对本分支通过工具发出的消息或分叉任务。queued 表示排队，written 表示已写入，receivedAs 为 reference 时只写入了正文引用。查询失败勿自动重发。',
     obj({ messageId: value }),
   ),
   schema(
     'compress_context',
-    '只替换本分支所选连续记录。默认摘要，focus 只提示重点。已结束记录以本轮输入为背景。明确 omit 则直接省略。含本次响应时摘要只取选区中调用前已生成的内容，两种方式均须为最后且单独的调用，无其他调用在途。替换成功后先写回原响应再结束它，本分支下轮使用新路径，共享方仍见原响应。',
+    '只替换本分支当前连续记录，含首尾。默认以本轮输入为背景概括已结束的选区，focus 只提示重点。mode=omit 直接省略。' +
+      '若包含本次响应，两种方式都须作为本次唯一工具调用，摘要只读选区内调用前的内容。成功后结果写回原响应再结束它，本分支下轮使用替换记录，共享方仍见原响应。',
     obj({ selection: inputRange, operation }, ['selection']),
   ),
 ]
@@ -121,9 +142,12 @@ function matches(f: Schema, x: unknown): boolean {
   if (f.type === 'object') {
     if (!x || typeof x !== 'object' || Array.isArray(x)) return false
     const props = f.properties ?? {}
+    const entries = Object.entries(x)
     return (
+      entries.length >= (f.minProperties ?? 0) &&
+      entries.length <= (f.maxProperties ?? Infinity) &&
       (f.required ?? []).every((k) => Object.hasOwn(x, k)) &&
-      Object.entries(x).every(([k, v]) => Object.hasOwn(props, k) && matches(props[k], v))
+      entries.every(([k, v]) => Object.hasOwn(props, k) && matches(props[k], v))
     )
   }
   if (f.type === 'integer')

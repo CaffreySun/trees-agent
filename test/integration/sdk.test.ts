@@ -134,6 +134,34 @@ function env(t: TestContext) {
   writeFileSync(join(workspace, 'AGENTS.md'), '约定测试')
   return { home, workspace, dataDir, trusted: true, connections: [{ id: 'local', ...fixture }] }
 }
+
+test('普通对话先说明会话树和分工，提到分支不等于投递，未发生的异常不占用指引', async (t) => {
+  const f = capture(() => frames('周六读书会'))
+  const app = await openTrees({ ...env(t), readOnly: true, fetch: f.fetch })
+  t.after(() => app.close())
+  const s = await app.sessions.create({ name: '选题' })
+  const to = s.initialBranchId
+  const { branchId } = await s.fork({ from: { start: to }, name: '海报' })
+  await s.send({ to, text: '帮我给读书会想个主题。', mentions: [{ kind: 'branch', id: branchId }] })
+  await s.idle()
+  const [system, user] = f.packets[0].messages
+  assert.equal(system.role, 'system')
+  assert.ok(system.content.includes(to))
+  assert.match(system.content, /按需使用会话树/)
+  assert.doesNotMatch(
+    system.content,
+    /编程助手|仅明确要求发送或分叉|record_replaced|page\.expired|truncated|attachment/,
+  )
+  assert.match(system.content, /会话树.*本分支.*上下文/)
+  assert.match(system.content, /分叉.*继承.*分叉点/)
+  assert.match(system.content, /查询.*不会.*启动/)
+  assert.match(system.content, /只要求.*发一次.*不追加/)
+  assert.match(system.content, /写入.*check_delivery.*完成/)
+  assert.match(system.content, /共享.*文件/)
+  assert.match(system.content, /mentions.*对象/)
+  assert.deepEqual(JSON.parse(user.content).mentions, [{ kind: 'branch', id: branchId }])
+})
+
 test('默认长任务可以连续执行超过 64 轮，重开后仍能继续使用同一会话', async (t) => {
   const options = env(t)
   const f = capture((_, i) =>

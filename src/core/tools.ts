@@ -302,6 +302,20 @@ function visible(s: View, value: unknown) {
     return line
   })
 }
+function toolError(error: unknown) {
+  if (!(error instanceof TreesError)) return 'tool_failed'
+  if (error.code === 'record_replaced')
+    return (
+      error.message +
+      '。该记录已被替换。用 read_tree 的 target.locations 查旧出处，不要改选摘要或省略提示。若用户限定当前对话，说明记录已被替换。'
+    )
+  if (error.code === 'record_not_on_path')
+    return (
+      error.message +
+      '。所选范围没有这条记录。用 read_tree 的 target.locations 查它所在的分支和出处，再核对前文。'
+    )
+  return error.message
+}
 export async function invoke(
   db: Ledger,
   options: Options,
@@ -335,10 +349,7 @@ export async function invoke(
   } catch (error) {
     signal.throwIfAborted()
     if (error instanceof TreesError && error.code.startsWith('storage_')) throw error
-    const output: Outcome = {
-      state: 'error',
-      text: error instanceof TreesError ? error.message : 'tool_failed',
-    }
+    const output: Outcome = { state: 'error', text: toolError(error) }
     return db.write((d) => {
       signal.throwIfAborted()
       bound(d, key, callId)

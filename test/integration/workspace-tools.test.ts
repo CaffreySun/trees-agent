@@ -127,6 +127,8 @@ test('经 Pi 请求实际调用工作区工具，保留截断状态并把保存�
   const c = (await tree.history({ current: tree.initialBranchId }))[1].calls?.[0]
   assert.equal(c?.truncated, true)
   assert.match(c?.text ?? '', /ABCDEF/)
+  assert.doesNotMatch(f.packets[0].messages[0].content, /truncated/)
+  assert.match(f.packets[1].messages[0].content, /truncated.*未保存/)
   assert.match(f.packets[1].messages.at(-1)?.content ?? '', /"truncated":true/)
   await tree.close()
 })

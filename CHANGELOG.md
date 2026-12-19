@@ -4,6 +4,9 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 
 ## Unreleased · 未发布
 
+- Send **压缩** to summarize the current branch’s entire context. **自定义压缩** opens a dialog with all segments selected. Both commands keep your draft and attachments. 发送「压缩」直接为当前分支的全部上下文生成摘要。发送「自定义压缩」打开默认全选的弹窗，可调整范围和方式。两种命令都保留草稿和附件。
+- Fixed accidental retries on double-click, unintended changes to the compression range after a restart, and stale progress notices that could block sending. 修复连续点击误触其他操作、服务重启后旧命令扩大压缩范围，以及迟到的进度提示阻止发送的问题。
+
 - Trees now uses English for its built-in prompts and tool descriptions. It asks the agent to follow the language of your request unless you specify a language for a reply or deliverable. The workbench remains in Simplified Chinese. Trees 内置提示词和工具说明统一使用英文。Agent 默认跟随当前请求的语言，也可以分别指定回复和交付内容的语言。工作台仍为简体中文。
 
 - Trees distinguishes conversation branches from Git branches. Update any explicit tool names in custom instructions. Trees 在提示词中区分会话分支和 Git 分支。自定义指令若直接点名工具，请按下表更新。旧会话可直接继续使用。

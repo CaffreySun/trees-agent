@@ -15,6 +15,7 @@ import type { Action, Control, Delivery, Input } from '../core/index.ts'
 import type { Accepted, CommandBody, Snapshot } from '../protocol/index.ts'
 import { describe, Fault } from './client.ts'
 import type { Directory } from './live.ts'
+import type { CompressionNotice } from './state/compression.ts'
 import type { initial, input } from './state/input.ts'
 import type {
   Appearance,
@@ -38,7 +39,7 @@ export interface Site {
   setLeft: (show: boolean) => void
   go: (workspace: string, session?: string, branch?: string) => void
   refresh: () => void
-  notify: (message: string) => void
+  notify: (message: string | CompressionNotice) => void
   preview: (value?: Appearance['value']) => void
   applied: (appearance: Appearance) => void
   local: typeof initial

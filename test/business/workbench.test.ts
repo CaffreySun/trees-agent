@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { compressionNote, compressionNotice, compressionText } from '../../src/web/state/compression.ts'
 import { directions, geometry } from '../../src/web/state/graph.ts'
 import {
   activeCompression,
@@ -364,6 +365,64 @@ test('同一命令重新发出时只清理已经确定无法执行的原记录',
     epoch: 'e1',
   })
   assert.deepEqual(Object.keys(state.compressions).sort(), ['op2', 'op3'])
+})
+
+test('按原范围重提被拒后保留旧命令的绑定，放弃时不移除新选的同名命令', () => {
+  const target = { branch: 'a', operationId: 'op' }
+  const command = { command: 'replace' as const, commandId: 'old' }
+  const body = {
+    kind: 'replace' as const,
+    branch: 'a',
+    guard: 'g',
+    range: { view: 'v', firstSegment: 'first', lastSegment: 'third' },
+    mode: 'summary' as const,
+  }
+  const span = { mode: body.mode, first: 1, last: 3, records: 6 }
+  const draft = { ...command, text: '草稿' }
+  let state = input(initial, { type: 'edit', branch: 'a', draft })
+  state = input(state, { type: 'compressBegin', ...target, ...command, epoch: 'original' })
+  state = input(state, { type: 'compressSubmit', ...target, body, span })
+  state = input(state, { type: 'compressCheck', ...target })
+  state = input(state, { type: 'compressFinding', ...target, finding: 'absent' })
+  state = input(state, { type: 'compressResend', ...target })
+  state = input(state, { type: 'compressFail', ...target })
+  const pending = pendingCompression(state, 'a', draft)
+  assert.ok(pending)
+  assert.equal(pending.finding, 'rejected')
+  assert.match(compressionNote(pending), /重新确认范围.*6 条/)
+  assert.deepEqual(pending.body, body)
+  const fresh = { ...draft, commandId: 'new' }
+  state = input(state, { type: 'edit', branch: 'a', draft: fresh })
+  state = input(state, { type: 'compressDrop', ...target })
+  assert.deepEqual(state.drafts.a, fresh)
+  assert.deepEqual(state.compressions, {})
+  assert.equal(input(state, { type: 'compressAck', ...target }), state)
+})
+
+test('压缩提示按原分支和操作核对，过期的失败不覆盖重试，任务消失不等于替换成功', () => {
+  const entry = { branch: 'a', operationId: 'op' }
+  const failed = { phase: 'failed' as const, attempt: 1, version: 7, error: '第一次失败' }
+  const notice = compressionNotice(entry, { current: failed })
+  const job = {
+    id: 'op',
+    branch: 'a',
+    kind: 'summary' as const,
+    range: { source: 'v', first: 'f', last: 'l' },
+    phase: 'running' as const,
+    attempt: 2,
+    error: undefined,
+  }
+  assert.equal(compressionText(notice, { id: 'b', work: undefined }, 6, String), '')
+  assert.match(compressionText(notice, { id: 'a', work: undefined }, 6, String), /第一次失败/)
+  assert.equal(compressionText(notice, { id: 'a', work: [job] }, 8, String), '')
+  assert.equal(compressionText(notice, { id: 'a', work: [] }, 9, String), '')
+  const work = [{ ...job, phase: 'failed' as const, error: '重试失败' }]
+  assert.match(compressionText(notice, { id: 'a', work }, 9, String), /重试失败/)
+  // Cancellation is final even if the window still has the old failed job.
+  const cancelled = compressionNotice(entry, { phase: 'cancelled', attempt: 2, version: 7 })
+  assert.match(compressionText(cancelled, { id: 'a', work }, 9, String), /已取消压缩/)
+  const accepted = compressionNotice(entry, { phase: 'running', version: 7 })
+  assert.equal(compressionText(accepted, { id: 'a', work: [] }, 9, String), '已提交摘要压缩。')
 })
 
 test('同分支同实例的完整请求在待确认和提交中都复用原操作，范围与条数随提交保存', () => {

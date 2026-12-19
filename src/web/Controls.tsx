@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { uncertain } from './client.ts'
+import { useSubmitCompression } from './Compression.tsx'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
-import { compressionError, phaseNotice, receiptPhase } from './state/compression.ts'
 import { activeCompression } from './state/input.ts'
 import type { Branch, EditTarget, Impact, PickRange, Segment } from './types.ts'
 import {
@@ -204,8 +203,9 @@ export function EditDialog({
   from: Branch
   range: PickRange
 }) {
-  const { snapshot: s, space, writable, read, control, visit, inspect, command } = useTree(),
+  const { snapshot: s, space, writable, read, control, visit, inspect } = useTree(),
     { notify, dispatch, local } = useSite()
+  const submitCompression = useSubmitCompression()
   // 同一次确认只绑定一个操作 ID：回执不明时重复确认复用原请求，由服务端去重。
   const [attempt, setAttempt] = useState<{ key: string; id: string }>()
   const [commandId] = useState(() => crypto.randomUUID())
@@ -229,10 +229,8 @@ export function EditDialog({
   // Compression without an explicit range starts with the whole context. Keep the two
   // defaults independent so editing one end does not discard the other.
   const whole = mode === 'replace' && !range.first && !range.last
-  const firstId = first ?? (whole ? rows[0]?.id : undefined)
-  const lastId = last ?? (whole ? rows.at(-1)?.id : undefined)
-  const i = firstId ? rows.findIndex((r) => r.id === firstId) : whole ? 0 : rows.length - 1
-  const j = lastId ? rows.findIndex((r) => r.id === lastId) : whole ? rows.length - 1 : i
+  const i = first ? rows.findIndex((r) => r.id === first) : whole ? 0 : rows.length - 1
+  const j = last ? rows.findIndex((r) => r.id === last) : whole ? rows.length - 1 : i
   const start = rows[i],
     end = rows[j]
   const chosen = rows.slice(forking ? 0 : i, j + 1)
@@ -285,23 +283,8 @@ export function EditDialog({
           commandId: open?.commandId ?? commandId,
           epoch: s.epoch,
         })
-        let submitted = false
-        try {
-          dispatch({ type: 'compressSubmit', branch, operationId, body, span })
-          submitted = true
-          const receipt = await command(body, operationId)
-          const phase = receiptPhase(receipt)
-          dispatch({ type: 'compressAck', branch, operationId })
-          notify(phaseNotice(omit, phase, compressionError(receipt)))
-          return
-        } catch (e) {
-          dispatch({
-            type: submitted && uncertain(e) ? 'compressCheck' : 'compressFail',
-            branch,
-            operationId,
-          })
-          throw e
-        }
+        await submitCompression({ branch, operationId, epoch: s.epoch, body, span }, 'dialog')
+        return
       }
       notify('已提交摘要，生成后可在分支关系中核对投递。')
     }

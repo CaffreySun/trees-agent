@@ -331,3 +331,54 @@ test('确定发送失败时恢复文字和附件草稿，再次发送只提交�
   assert.equal(rows.filter((r) => r.text === '请核对排期').length, 1)
   assert.equal(rows.find((r) => r.text === '请核对排期')?.attachments?.length, 1)
 })
+
+test('压缩命令保留正文和附件草稿，只有之后明确发送消息才会带上附件', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '压缩前后的附件' })
+  const branch = session.initialBranchId
+  for (const text of ['核对排期', '保留发布日期']) {
+    await session.send({ to: branch, text })
+    await session.idle()
+  }
+  const original = await session.history({ current: branch })
+  const page = await window(320)
+  const composer = page.getByRole('textbox', { name: '消息', exact: true })
+  const draft = page.locator('.compose')
+  await composer.fill('接下来核对这份文件')
+  await drop(composer, [file('排期.txt', 'text/plain', '周四上午 9 点开始。')])
+  await draft.getByText('排期.txt', { exact: true }).waitFor()
+  await draft.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
+  const pick = async (name: string) => {
+    await click(page, '添加引用、命令或技能')
+    const menu = page.locator('.suggestions')
+    await menu.getByText(name, { exact: true }).waitFor()
+    await shot(page, 'tre3-menu')
+    await menu.getByText(name, { exact: true }).click()
+    await draft.locator('.command-tag').waitFor()
+    await shot(page, name === '压缩' ? 'tre3-direct' : 'tre3-custom')
+    await click(page, '发送消息')
+  }
+  await pick('自定义压缩')
+  await page.getByText('已选 4 条记录', { exact: true }).waitFor()
+  await shot(page, 'tre3-dialog')
+  await click(page, '取消')
+  await pick('压缩')
+  await page.locator('.entry.replaced-entry').waitFor()
+  await session.idle()
+  assert.equal(await composer.inputValue(), '接下来核对这份文件')
+  assert.equal(await draft.locator('.attachment-item').count(), 1)
+  const packets = provider.packets.filter((p) => !p.tools?.length)
+  assert.equal(packets.length, 1)
+  assert.doesNotMatch(JSON.stringify(packets[0]), /接下来核对这份文件|周四上午|排期\.txt/)
+  assert.deepEqual(
+    JSON.parse(packets[0].messages.at(-1)?.content ?? '{}').selection,
+    original.map((r) => r.id),
+  )
+  await click(page, '发送消息')
+  await draft.locator('.attachment-item').waitFor({ state: 'detached' })
+  await session.idle()
+  const messages = (await session.history({ current: branch })).filter((r) => r.kind === 'message')
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].text, '接下来核对这份文件')
+  assert.equal(messages[0].attachments?.[0]?.name, '排期.txt')
+})

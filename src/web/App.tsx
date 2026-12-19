@@ -1,6 +1,7 @@
 import { Folder, MessageSquarePlus, PanelLeft, Settings2, X } from 'lucide-react'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { Accepted, CommandBody } from '../protocol/index.ts'
+import { CompressionSync } from './Compression.tsx'
 import { ControlDialog, Direct, EditDialog } from './Controls.tsx'
 import { command, describe, Fault, pair, request, sessionPath, uncertain } from './client.ts'
 import { Inspector } from './Dialogs.tsx'
@@ -10,9 +11,9 @@ import { type Directory, useDirectory, useSnapshot } from './live.ts'
 import { Navigation, Topbar } from './Navigation.tsx'
 import { Access, CreateSession, QuickStart } from './Opening.tsx'
 import { ApprovalNotice } from './Projects.tsx'
-import { CompressionSync } from './Queue.tsx'
 import { Relations } from './Relations.tsx'
 import { Settings } from './Settings.tsx'
+import { type CompressionNotice, compressionText } from './state/compression.ts'
 import { initial, input } from './state/input.ts'
 import type { Appearance, Position } from './types.ts'
 import {
@@ -168,7 +169,7 @@ export function App() {
   const [selected, move] = useState<Position>(),
     [recent, remember] = useState<Record<string, string[]>>({})
   const [left, setLeft] = useState(() => window.innerWidth >= 900)
-  const [toast, say] = useState('')
+  const [notice, say] = useState<string | CompressionNotice>('')
   useEffect(() => {
     const desktop = matchMedia('(min-width: 900px)')
     const adapt = () => setLeft(desktop.matches)
@@ -195,10 +196,10 @@ export function App() {
     return () => window.removeEventListener('hashchange', followLink)
   }, [connect])
   useEffect(() => {
-    if (!toast) return
+    if (!notice) return
     const id = window.setTimeout(() => say(''), 5200)
     return () => window.clearTimeout(id)
-  }, [toast])
+  }, [notice])
   const feed = useDirectory(auth, (target) => {
     if (space?.id !== target) {
       const next = dir?.folders.find((item) => item.space.id === target)
@@ -260,6 +261,8 @@ export function App() {
     session,
     branch?.id ?? '',
   )
+  const toast =
+    typeof notice === 'string' ? notice : compressionText(notice, branch, snap?.version ?? 0, describe)
   const appearance = preview ?? dir?.appearance.value
   useEffect(() => {
     if (appearance) theme(appearance)

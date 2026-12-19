@@ -16,7 +16,7 @@ export type PendingCommand = 'replace' | 'customReplace'
 export type Draft = Input & { files?: LocalFile[]; command?: PendingCommand; commandId?: string }
 export type LocalTarget = { branch: string } | { workspace: string }
 type Outgoing = { branch: string; draft: Input; state: 'posting' | 'checking' | 'failed' }
-export type CompressionFinding = 'running' | 'absent' | 'foreign' | 'stale'
+export type CompressionFinding = 'running' | 'absent' | 'foreign' | 'stale' | 'rejected'
 export type CompressionSpan = {
   mode: 'summary' | 'omit'
   first: number
@@ -33,6 +33,7 @@ export type Compression = {
   body?: CommandBody
   span?: CompressionSpan
   finding?: CompressionFinding
+  checkAt?: number
   querying?: boolean
   problem?: string
 }
@@ -66,6 +67,8 @@ type Event =
   | { type: 'begin'; branch: string; operationId: string; draft?: Input }
   | { type: 'ack' | 'uncertain' | 'failed'; operationId: string }
   | AttachmentEvent
+  | CompressionEvent
+type CompressionEvent =
   | {
       type: 'compressBegin'
       branch: string
@@ -83,7 +86,13 @@ type Event =
     }
   | { type: 'compressCheck'; branch: string; operationId: string }
   | { type: 'compressQueryStart' | 'compressResend'; branch: string; operationId: string }
-  | { type: 'compressFinding'; branch: string; operationId: string; finding: CompressionFinding }
+  | {
+      type: 'compressFinding'
+      branch: string
+      operationId: string
+      finding: CompressionFinding
+      checkAt?: number
+    }
   | { type: 'compressProblem'; branch: string; operationId: string; problem: string }
   | { type: 'compressAck' | 'compressFail' | 'compressDrop'; branch: string; operationId: string }
 type Fields = { files?: LocalFile[]; attachments?: Attachment[] }
@@ -191,125 +200,7 @@ export function input(prev: Local, event: Event): Local {
   )
     return patchTarget(prev, event)
   if (event.type === 'edit') return { ...prev, drafts: { ...prev.drafts, [event.branch]: event.draft } }
-  if (event.type === 'compressBegin') {
-    const compressions = { ...prev.compressions }
-    // 用户重新发出同一条命令标签时，只清理已经确定无法执行的原记录。
-    for (const [key, entry] of Object.entries(compressions)) {
-      const dead = entry.finding === 'absent' || entry.finding === 'foreign' || entry.finding === 'stale'
-      if (entry.branch === event.branch && entry.commandId === event.commandId && dead)
-        delete compressions[key]
-    }
-    compressions[event.operationId] = {
-      branch: event.branch,
-      operationId: event.operationId,
-      command: event.command,
-      commandId: event.commandId,
-      epoch: event.epoch,
-      state: 'reading',
-    }
-    return { ...prev, compressions }
-  }
-  if (
-    event.type === 'compressSubmit' ||
-    event.type === 'compressCheck' ||
-    event.type === 'compressQueryStart' ||
-    event.type === 'compressResend' ||
-    event.type === 'compressFinding' ||
-    event.type === 'compressProblem' ||
-    event.type === 'compressAck' ||
-    event.type === 'compressFail' ||
-    event.type === 'compressDrop'
-  ) {
-    const current = prev.compressions[event.operationId]
-    if (!current || current.branch !== event.branch) return prev
-    if (event.type === 'compressSubmit' || event.type === 'compressCheck') {
-      const reset =
-        event.type === 'compressSubmit'
-          ? { state: 'posting' as const, body: event.body, span: event.span }
-          : { state: 'unknown' as const }
-      return {
-        ...prev,
-        compressions: {
-          ...prev.compressions,
-          [event.operationId]: {
-            ...current,
-            ...reset,
-            finding: undefined,
-            querying: false,
-            problem: undefined,
-          },
-        },
-      }
-    }
-    if (event.type === 'compressQueryStart') {
-      return {
-        ...prev,
-        compressions: {
-          ...prev.compressions,
-          [event.operationId]: { ...current, querying: true, problem: undefined },
-        },
-      }
-    }
-    if (event.type === 'compressResend') {
-      return {
-        ...prev,
-        compressions: {
-          ...prev.compressions,
-          [event.operationId]: {
-            ...current,
-            state: 'posting',
-            querying: false,
-            finding: undefined,
-            problem: undefined,
-          },
-        },
-      }
-    }
-    if (event.type === 'compressFinding') {
-      return {
-        ...prev,
-        compressions: {
-          ...prev.compressions,
-          [event.operationId]: {
-            ...current,
-            state: 'unknown',
-            querying: false,
-            problem: undefined,
-            finding: event.finding,
-          },
-        },
-      }
-    }
-    if (event.type === 'compressProblem') {
-      return {
-        ...prev,
-        compressions: {
-          ...prev.compressions,
-          [event.operationId]: {
-            ...current,
-            state: 'unknown',
-            querying: false,
-            finding: undefined,
-            problem: event.problem,
-          },
-        },
-      }
-    }
-    if (event.type === 'compressAck' || event.type === 'compressFail' || event.type === 'compressDrop') {
-      const compressions = { ...prev.compressions }
-      delete compressions[event.operationId]
-      if (event.type === 'compressFail') return { ...prev, compressions }
-      const draft = prev.drafts[event.branch]
-      const clears =
-        draft &&
-        (draft.commandId === current.commandId ||
-          (!draft.commandId && draft.command === current.command))
-      const drafts = clears
-        ? { ...prev.drafts, [event.branch]: { ...draft, command: undefined, commandId: undefined } }
-        : prev.drafts
-      return { ...prev, compressions, drafts }
-    }
-  }
+  if ('branch' in event && event.type !== 'begin') return updateCompression(prev, event)
   const key = event.operationId,
     outbox = { ...prev.outbox },
     sent = outbox[key]
@@ -337,6 +228,71 @@ export function input(prev: Local, event: Event): Local {
     outbox[key] = { ...sent, state: 'failed' }
   } else outbox[key] = { ...sent, state: 'checking' }
   return { ...prev, outbox }
+}
+
+function updateCompression(prev: Local, event: CompressionEvent): Local {
+  const { branch, operationId } = event
+  const compressions = { ...prev.compressions }
+  if (event.type === 'compressBegin') {
+    for (const [key, entry] of Object.entries(compressions)) {
+      if (
+        entry.branch === branch &&
+        entry.commandId === event.commandId &&
+        entry.finding &&
+        entry.finding !== 'running'
+      )
+        delete compressions[key]
+    }
+    const { type: _, ...target } = event
+    compressions[operationId] = { ...target, state: 'reading' }
+    return { ...prev, compressions }
+  }
+  const current = compressions[operationId]
+  if (!current || current.branch !== branch) return prev
+  const change = (patch: Partial<Compression>): Local => {
+    compressions[operationId] = {
+      ...current,
+      querying: false,
+      finding: undefined,
+      checkAt: undefined,
+      problem: undefined,
+      ...patch,
+    }
+    return { ...prev, compressions }
+  }
+  switch (event.type) {
+    case 'compressSubmit':
+      return change({ state: 'posting', body: event.body, span: event.span })
+    case 'compressResend':
+      return change({ state: 'posting' })
+    case 'compressCheck':
+      return change({ state: 'unknown' })
+    case 'compressQueryStart':
+      return change({ querying: true, finding: current.finding, checkAt: current.checkAt })
+    case 'compressFinding':
+      return change({ state: 'unknown', finding: event.finding, checkAt: event.checkAt })
+    case 'compressProblem':
+      return change({ state: 'unknown', problem: event.problem })
+    case 'compressFail':
+      // Once sent, a direct command is bound to its original selection. Never
+      // turn a server rejection into a fresh "compress everything" shortcut.
+      if (current.body && current.command === 'replace')
+        return change({ state: 'unknown', finding: 'rejected' })
+      delete compressions[operationId]
+      return { ...prev, compressions }
+    case 'compressAck':
+    case 'compressDrop': {
+      delete compressions[operationId]
+      const draft = prev.drafts[branch]
+      const clears =
+        draft &&
+        (draft.commandId ? draft.commandId === current.commandId : draft.command === current.command)
+      const drafts = clears
+        ? { ...prev.drafts, [branch]: { ...draft, command: undefined, commandId: undefined } }
+        : prev.drafts
+      return { ...prev, compressions, drafts }
+    }
+  }
 }
 
 export function compressionsOf(local: Local, branch: string) {

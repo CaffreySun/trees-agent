@@ -1,18 +1,10 @@
 import { ChevronDown, LoaderCircle, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import type { Attachment, Delivery } from '../core/index.ts'
 import { AttachmentItems } from './Attachments.tsx'
-import { describe, Fault, request, uncertain } from './client.ts'
+import { PendingCompression } from './Compression.tsx'
+import { describe, request } from './client.ts'
 import { useLoad } from './live.ts'
-import {
-  compressionError,
-  compressionMode,
-  modeLabel,
-  phaseNotice,
-  rangeLabel,
-  receiptPhase,
-  spanLabel,
-} from './state/compression.ts'
 import type { Branch } from './types.ts'
 import {
   action,
@@ -172,243 +164,38 @@ function Pending({ operationId }: { operationId: string }) {
     </div>
   )
 }
-type OperationReply = { operationId?: string; phase?: string; error?: string }
-
-async function readOperation(spaceId: string, base: string, operationId: string) {
-  const found = await request<OperationReply>(spaceId, base + '/operations/' + operationId)
-  if (found?.operationId !== operationId) throw new Fault('not_found', 404)
-  return found
-}
-
-function PendingCompression({ operationId }: { operationId: string }) {
-  const { snapshot: s, space, base, writable, command, edit } = useTree()
-  const { local, dispatch, notify } = useSite()
-  const entry = local.compressions[operationId]
-  const [sending, setSending] = useState(false)
-  if (!entry) return null
-  const omit = compressionMode(entry) === 'omit'
-  const mode = modeLabel(omit ? 'omit' : 'summary')
-  const range = rangeLabel(entry.span)
-  // 原服务实例重启后，旧的“未受理”判断失效，必须按新实例重新确认。
-  const finding = entry.finding === 'absent' && entry.epoch !== s.epoch ? 'foreign' : entry.finding
-  const querying = !!entry.querying
-  const drop = () => dispatch({ type: 'compressDrop', branch: entry.branch, operationId })
-  async function query() {
-    if (querying || !writable || !entry) return
-    const branch = entry.branch
-    dispatch({ type: 'compressQueryStart', branch, operationId })
-    try {
-      // 查询只读：只按原操作 ID 读取阶段，绝不提交新请求。
-      const found = await readOperation(space.id, base, operationId)
-      const phase = receiptPhase(found)
-      if (phase === 'done' || phase === 'failed' || phase === 'cancelled') {
-        dispatch({ type: 'compressAck', branch, operationId })
-        notify(phaseNotice(omit, phase, found.error))
-      } else {
-        dispatch({ type: 'compressFinding', branch, operationId, finding: 'running' })
-        if (phase === 'running')
-          notify(omit ? '正在处理主动省略，可稍后重新查询。' : '正在生成摘要，可稍后重新查询。')
-      }
-    } catch (e) {
-      if (e instanceof Fault && e.message === 'not_found') {
-        const same = entry.epoch === s.epoch
-        dispatch({
-          type: 'compressFinding',
-          branch,
-          operationId,
-          finding: same ? 'absent' : 'foreign',
-        })
-        notify(
-          same
-            ? omit
-              ? '未查到这次主动省略，原对话未变。'
-              : '未查到这次压缩，原对话未变。'
-            : '服务已重启，这次压缩未受理，请重新确认。',
-        )
-      } else {
-        dispatch({ type: 'compressProblem', branch, operationId, problem: describe(e) })
-        notify(describe(e))
-      }
-    }
-  }
-  async function resubmit() {
-    if (sending || querying || !writable || !entry?.body) return
-    const branch = entry.branch
-    if (entry.epoch !== s.epoch) {
-      dispatch({ type: 'compressFinding', branch, operationId, finding: 'foreign' })
-      notify('服务已重启，这次压缩未受理，请重新确认。')
-      return
-    }
-    const body = entry.body
-    const epoch = entry.epoch
-    setSending(true)
-    dispatch({ type: 'compressResend', branch, operationId })
-    try {
-      // 同一服务实例确认未受理后，用户明确选择才复用原操作 ID、原请求和原实例 epoch。
-      const receipt = await command(body, operationId, epoch)
-      const phase = receiptPhase(receipt)
-      dispatch({ type: 'compressAck', branch, operationId })
-      notify(phaseNotice(omit, phase, compressionError(receipt)))
-    } catch (e) {
-      const stale = e instanceof Fault && e.message === 'stale_range'
-      const foreign = e instanceof Fault && e.message === 'stale_epoch'
-      if (stale || foreign) {
-        dispatch({
-          type: 'compressFinding',
-          branch,
-          operationId,
-          finding: stale ? 'stale' : 'foreign',
-        })
-        notify(describe(e))
-      } else if (uncertain(e)) {
-        dispatch({ type: 'compressCheck', branch, operationId })
-        notify(describe(e))
-      } else {
-        dispatch({ type: 'compressFail', branch, operationId })
-        notify(describe(e))
-      }
-    } finally {
-      setSending(false)
-    }
-  }
-  function reconfirm() {
-    drop()
-    edit('replace')
-  }
-  const scope = range ? ' · ' + range : ''
-  const full = spanLabel(entry.span, omit ? 'omit' : 'summary')
-  const note = entry.problem
-    ? '暂时查不到压缩结果 · ' + entry.problem + ' · ' + full
-    : finding === 'running'
-      ? full + (omit ? ' · 正在处理' : ' · 正在生成摘要')
-      : finding === 'absent'
-        ? '未查到这次' + (omit ? '主动省略' : '压缩') + '，原对话未变' + scope
-        : finding === 'foreign'
-          ? '服务已重启，这次压缩未受理，请重新确认' + ' · ' + full
-          : finding === 'stale'
-            ? '原选区已被替换，请重新确认范围' + ' · ' + full
-            : mode + '待核对' + scope
-  const busy = querying || sending || !writable
-  const showQuery = !finding || finding === 'running'
-  const queryLabel = querying ? '正在查询' : finding || entry.problem ? '重新查询' : '查询压缩结果'
-  const choose = finding === 'absent' || finding === 'foreign' || finding === 'stale'
-  return (
-    <div className={'queue-row compress-row' + (choose ? ' has-choices' : '')}>
-      <span className="compress-note">{note}</span>
-      {showQuery && (
-        <button type="button" disabled={busy} onClick={() => void query()}>
-          {queryLabel}
-        </button>
-      )}
-      {choose && finding === 'absent' && (
-        <button
-          type="button"
-          className="compress-choice"
-          disabled={busy}
-          onClick={() => void resubmit()}
-        >
-          按原范围重新提交
-        </button>
-      )}
-      {choose && finding !== 'absent' && (
-        <button type="button" className="compress-choice" onClick={reconfirm}>
-          重新确认
-        </button>
-      )}
-      {choose && (
-        <button type="button" className="compress-choice" onClick={drop}>
-          暂不提交
-        </button>
-      )}
-    </div>
-  )
-}
-
-export function CompressionSync() {
-  const { branch: b, snapshot: s, space, base, writable } = useTree()
-  const { local, dispatch, notify } = useSite()
-  const signals = useRef(new Map<string, string>())
-  const inflight = useRef(new Set<string>())
-  const works = b.work ?? []
-  const signal =
-    s.epoch +
-    '|' +
-    b.source +
-    '|' +
-    (b.tip ?? '') +
-    '|' +
-    works.map((j) => j.id + ':' + j.phase).join(',')
-  useEffect(() => {
-    if (!writable) return
-    for (const entry of Object.values(local.compressions)) {
-      if (entry.branch !== b.id || entry.state !== 'unknown' || entry.finding !== 'running') continue
-      if (entry.epoch !== s.epoch) continue
-      const omit = compressionMode(entry) === 'omit'
-      const job = works.find((j) => j.id === entry.operationId)
-      if (job) {
-        if (job.phase === 'failed') {
-          signals.current.delete(entry.operationId)
-          dispatch({ type: 'compressAck', branch: b.id, operationId: entry.operationId })
-          notify(phaseNotice(omit, 'failed', job.error))
-        } else {
-          signals.current.set(entry.operationId, signal)
-        }
-        continue
-      }
-      const seen = signals.current.get(entry.operationId)
-      if (seen === undefined) {
-        signals.current.set(entry.operationId, signal)
-        continue
-      }
-      if (seen === signal || inflight.current.has(entry.operationId)) continue
-      signals.current.set(entry.operationId, signal)
-      inflight.current.add(entry.operationId)
-      const branch = b.id
-      dispatch({ type: 'compressQueryStart', branch, operationId: entry.operationId })
-      void readOperation(space.id, base, entry.operationId)
-        .then((found) => {
-          const phase = receiptPhase(found)
-          if (phase === 'done' || phase === 'failed' || phase === 'cancelled') {
-            dispatch({ type: 'compressAck', branch, operationId: entry.operationId })
-            notify(phaseNotice(omit, phase, found.error))
-          } else {
-            dispatch({
-              type: 'compressFinding',
-              branch,
-              operationId: entry.operationId,
-              finding: 'running',
-            })
-          }
-        })
-        .catch((e) => {
-          if (e instanceof Fault && e.message === 'not_found') {
-            dispatch({
-              type: 'compressFinding',
-              branch,
-              operationId: entry.operationId,
-              finding: 'absent',
-            })
-            notify(omit ? '未查到这次主动省略，原对话未变。' : '未查到这次压缩，原对话未变。')
-          } else {
-            dispatch({
-              type: 'compressProblem',
-              branch,
-              operationId: entry.operationId,
-              problem: describe(e),
-            })
-          }
-        })
-        .finally(() => {
-          inflight.current.delete(entry.operationId)
-        })
-    }
-  }, [b.id, s.epoch, signal, writable, local.compressions, works, base, space.id, dispatch, notify])
-  return null
-}
 export function Queue() {
   const { branch: b, snapshot: s, control, read, writable, inspect } = useTree()
   const { notify, local } = useSite(),
     { open } = useDialogs()
+  // Removing a row can put a different action under the pointer. Browsers can
+  // count the second activation on the new target as another single click.
+  const queue = useRef<HTMLElement>(null)
+  const lastClick = useRef<{ button: Element; x: number; y: number; at: number } | undefined>(undefined)
+  useEffect(() => {
+    function resetOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !queue.current?.contains(event.target))
+        lastClick.current = undefined
+    }
+    document.addEventListener('pointerdown', resetOutside, true)
+    return () => document.removeEventListener('pointerdown', resetOutside, true)
+  }, [])
+  function guardClick(event: MouseEvent) {
+    if (!event.detail || !(event.target instanceof Element)) return
+    const button = event.target.closest('button')
+    if (!button) return
+    const { clientX: x, clientY: y, timeStamp: at } = event
+    const last = lastClick.current
+    if (
+      event.detail > 1 ||
+      (last && last.button !== button && at - last.at < 500 && Math.hypot(x - last.x, y - last.y) < 8)
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    lastClick.current = { button, x, y, at }
+  }
   const { value, error } = useLoad<{ items: Delivery[] }>(
     b.queue.length ? b.id + '/' + b.queue.join(',') : undefined,
     (signal) => read({ kind: 'queue', branch: b.id }, signal),
@@ -436,7 +223,7 @@ export function Queue() {
   if (!show) return null
   const go = (task: Promise<unknown>) => task.catch((e) => notify(describe(e)))
   return (
-    <section className="queue" aria-label="分支工作与队列">
+    <section ref={queue} className="queue" aria-label="分支工作与队列" onClickCapture={guardClick}>
       {waiting && <p>正在等「{lookup(s, b.initiator)}」的共享响应结束。</p>}
       {b.automatic && (
         <p>

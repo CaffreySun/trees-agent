@@ -20,13 +20,13 @@ import {
   useState,
 } from 'react'
 import { AttachmentItems, useAttachmentInput } from './Attachments.tsx'
+import { useSubmitCompression } from './Compression.tsx'
 import { ContextUsage } from './ContextUsage.tsx'
 import { ControlDialog } from './Controls.tsx'
 import { describe, request, uncertain } from './client.ts'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Queue } from './Queue.tsx'
-import { compressionError, phaseNotice, receiptPhase } from './state/compression.ts'
 import {
   type Draft,
   edit,
@@ -55,6 +55,7 @@ export function Composer() {
   const { dispatch, local, notify } = useSite()
   const { open } = useDialogs()
   const draft = local.drafts[b.id] ?? { text: '' }
+  const submitCompression = useSubmitCompression()
   const attach = useAttachmentInput({ branch: b.id }, draft)
   const ref = useRef<HTMLTextAreaElement>(null),
     list = useRef<HTMLDivElement>(null)
@@ -206,7 +207,6 @@ export function Composer() {
     }
     const operationId = crypto.randomUUID()
     const commandId = draft.commandId ?? crypto.randomUUID()
-    let submitted = false
     submitting.current = true
     setBusy(true)
     dispatch({
@@ -240,18 +240,9 @@ export function Composer() {
         last: data.segments.length,
         records: data.segments.reduce((total, row) => total + row.count, 0),
       }
-      dispatch({ type: 'compressSubmit', branch: b.id, operationId, body, span })
-      submitted = true
-      const receipt = await command(body, operationId)
-      const phase = receiptPhase(receipt)
-      dispatch({ type: 'compressAck', branch: b.id, operationId })
-      notify(phaseNotice(false, phase, compressionError(receipt)))
+      await submitCompression({ branch: b.id, operationId, epoch: s.epoch, body, span }, 'command')
     } catch (e) {
-      dispatch({
-        type: submitted && uncertain(e) ? 'compressCheck' : 'compressFail',
-        branch: b.id,
-        operationId,
-      })
+      dispatch({ type: 'compressFail', branch: b.id, operationId })
       notify(describe(e))
     } finally {
       submitting.current = false

@@ -233,7 +233,7 @@ test('空分支不进入压缩命令，切换分支保留待发送标签且不�
   assert.equal(provider.packets.length, base)
 
   await click(page, '空分支')
-  await page.getByRole('heading', { name: '空分支', exact: true }).waitFor()
+  await page.getByRole('heading', { name: '空分支', level: 1, exact: true }).waitFor()
   assert.equal(await input.inputValue(), '')
   assert.equal(await tag.count(), 0)
   assert.equal(await page.getByRole('dialog').count(), 0)
@@ -553,7 +553,7 @@ test('迟到回执保留分支新草稿与新选命令，普通发送失败不�
     (await session.history({ current: b })).map((r) => r.id),
     shared.map((r) => r.id),
   )
-  await click(page, '关闭提示')
+  assert.equal(await page.locator('.toast').count(), 0)
 
   const gate2 = Promise.withResolvers<void>(),
     fetched2 = Promise.withResolvers<void>(),
@@ -570,6 +570,7 @@ test('迟到回执保留分支新草稿与新选命令，普通发送失败不�
     { times: 1 },
   )
   await click(page, '起始分支')
+  await click(page, '关闭提示')
   await input.fill('新草稿')
   await click(page, '添加引用、命令或技能')
   await page.locator('.suggestions').getByText('压缩', { exact: true }).click()

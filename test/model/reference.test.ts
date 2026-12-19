@@ -19,7 +19,7 @@ test('定向长消息需显式接收，收件分支从引用逐页读到校验�
     await s.send({
       to: a,
       text:
-        '只调用一次 send_branch，向分支 ' +
+        '只调用一次 send_to_trees_branch，向分支 ' +
         to +
         ' 发送下面整段原文（message.text，逐字复制，去掉外层引号），发完只回复已发送。\n「' +
         raw +
@@ -27,7 +27,10 @@ test('定向长消息需显式接收，收件分支从引用逐页读到校验�
     })
     await s.idle()
     const from = await inspect(t, s, a)
-    assert.equal(from.calls.filter((c) => c.name === 'send_branch' && c.state === 'done').length, 1)
+    assert.equal(
+      from.calls.filter((c) => c.name === 'send_to_trees_branch' && c.state === 'done').length,
+      1,
+    )
     const target = (await s.snapshot()).branches.find((b) => b.id === to)
     assert.equal(target?.queue.length, 1)
     const id = target.queue[0]

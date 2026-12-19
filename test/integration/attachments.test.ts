@@ -127,7 +127,8 @@ test('附件经工作区上传后随消息交给模型，图片、文本和无�
   const session = await server.app.sessions.open(created.sessionId)
   await session.idle()
   assert.equal(provider.packets.length, 1)
-  const user = provider.packets[0].messages.find((m: any) => typeof m.content !== 'string')
+  assert.match(provider.packets[0].messages[0].content, /Workspace .*项目/)
+  const user = provider.packets[0].messages.find((m) => typeof m.content !== 'string')
   assert.ok(user, JSON.stringify(provider.packets[0].messages))
   const parts = user.content as unknown as { type: string; text?: string; image_url?: { url: string } }[]
   assert.ok(
@@ -140,7 +141,10 @@ test('附件经工作区上传后随消息交给模型，图片、文本和无�
   assert.match(promptText, /5 月 17 日试营业，林舟负责。/)
   assert.doesNotMatch(promptText, /旧版内容不应出现/)
   assert.match(promptText, /压缩包\.zip/)
-  assert.match(promptText, /无法读取/)
+  assert.match(promptText, /Image attachment.*报错截图\.png/)
+  assert.match(promptText, /<<<BEGIN ATTACHMENT>>>\n5 月 17 日试营业，林舟负责。/)
+  assert.match(promptText, /<<<END ATTACHMENT>>>/)
+  assert.match(promptText, /压缩包\.zip.*cannot be read/)
   const rows = await session.history({ current: created.initialBranchId })
   assert.equal(rows[0].text, '')
   assert.equal(rows[0].attachments?.length, 3)
@@ -163,7 +167,8 @@ test('附件经工作区上传后随消息交给模型，图片、文本和无�
   await again.idle()
   await again.send({ to: created.initialBranchId, text: '重开后核对' })
   await again.idle()
-  const packet = provider.packets.at(-1) as any
+  const packet = provider.packets.at(-1)
+  assert.ok(packet)
   const serialized = JSON.stringify(packet.messages)
   assert.match(serialized, /5 月 17 日试营业，林舟负责。/)
   assert.match(serialized, /data:image\/png;base64,/)

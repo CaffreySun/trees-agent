@@ -126,7 +126,8 @@ export function Probe({ target }: { target: Connection }) {
         </label>
       )}
       <p className="muted">
-        仅发送一次“只回复 OK。”，不带项目材料、历史或工具。服务商可能计费。所选等级仅用于这次测试。
+        仅发送一次要求模型回复 OK
+        的测试消息，不带项目材料、历史或工具。服务商可能计费。所选等级仅用于这次测试。
       </p>
       {stale ? (
         <p className="negative">连接设置已变更，请关闭后重新测试。</p>

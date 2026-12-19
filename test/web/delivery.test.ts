@@ -30,7 +30,7 @@ test('分批接收先显示剩余消息，另一窗口动过队列后旧确认�
     i === 0
       ? frames(
           '',
-          words.map((text) => ({ name: 'send_branch', args: { to, message: { text } } })),
+          words.map((text) => ({ name: 'send_to_trees_branch', args: { to, message: { text } } })),
         )
       : frames(p.model === 'small' ? '我看到了第一批。' : '已投递。'),
   )
@@ -72,7 +72,8 @@ test('单条 Agent 消息在工作台确认接收原文引用，Pi 工具按同�
   const { app, window, provider } = await bench(
     t,
     (p, i) => {
-      if (i === 0) return frames('', [{ name: 'send_branch', args: { to, message: { text: raw } } }])
+      if (i === 0)
+        return frames('', [{ name: 'send_to_trees_branch', args: { to, message: { text: raw } } }])
       if (p.model !== 'small') return frames('发送成功')
       const end = p.messages.at(-1)
       if (!end) throw Error('no request')

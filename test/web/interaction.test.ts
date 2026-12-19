@@ -470,7 +470,9 @@ test('工具记录按调用展示命令、文件和输出，保留每次响应�
     t,
     (_, i) => {
       if (i === 0)
-        return frames('我先核对分支，再检查入口文件和命令输出。', [{ name: 'list_branches', args: {} }])
+        return frames('我先核对分支，再检查入口文件和命令输出。', [
+          { name: 'list_trees_branches', args: {} },
+        ])
       if (i === 1) return frames('', [{ name: 'read', args: { path: 'src/index.ts' } }])
       if (i === 2) return frames('', [{ name: 'bash', args: { command, timeout: 30 } }])
       return frames('入口文件已读取。命令执行成功，输出为 `waited`。')
@@ -669,7 +671,10 @@ test('工具记录区分投递回执和命令输出，同轮只保留一份位�
     (_, i) =>
       i === 0
         ? frames('', [
-            { name: 'send_branch', args: { to: target, message: { text: '请核对入口文件。' } } },
+            {
+              name: 'send_to_trees_branch',
+              args: { to: target, message: { text: '请核对入口文件。' } },
+            },
             { name: 'bash', args: { command: `printf '%s' '${payload}'` } },
           ])
         : frames('消息已投递。'),

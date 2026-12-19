@@ -13,7 +13,7 @@ import { localProfile } from '../support/model.ts'
 test('命令行启动正式构建，工作台选择技能，真实模型按项目约定取文件，停机后无密钥回查', {
   timeout: 150000,
 }, async (t) => {
-  const { model, baseUrl, apiKey, contextWindow } = localProfile()
+  const { model, baseUrl, apiKey, keyless, contextWindow } = localProfile()
   const protocol = process.env.TREES_REASONING
   const home = mkdtempSync(join(tmpdir(), 'trees-cli-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
@@ -46,6 +46,7 @@ test('命令行启动正式构建，工作台选择技能，真实模型按项�
         HOME: home,
         PATH: process.env.PATH,
         TREES_API_KEY: apiKey,
+        TREES_LOCAL_NO_KEY: keyless ? '1' : undefined,
         TREES_MODEL: model,
         TREES_REASONING: protocol,
         TREES_BASE_URL: baseUrl,
@@ -117,7 +118,7 @@ test('命令行启动正式构建，工作台选择技能，真实模型按项�
     assert.equal(items.length, 1)
     const session = await reopened.sessions.open(items[0].id)
     const rows = await session.history({ current: session.initialBranchId })
-    assert.ok(!JSON.stringify(rows).includes(apiKey))
+    if (apiKey) assert.ok(!JSON.stringify(rows).includes(apiKey))
     assert.equal(rows[0].skills?.length, 1)
     if (protocol === 'deepseek') {
       for (const r of rows.filter((x) => x.kind === 'response'))

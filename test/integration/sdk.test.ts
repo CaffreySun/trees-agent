@@ -134,6 +134,109 @@ function env(t: TestContext) {
   writeFileSync(join(workspace, 'AGENTS.md'), '约定测试')
   return { home, workspace, dataDir, trusted: true, connections: [{ id: 'local', ...fixture }] }
 }
+
+test('普通对话先说明会话树和分工，提到分支不等于投递，未发生的异常不占用指引', async (t) => {
+  const f = capture(() => frames('周六读书会'))
+  const app = await openTrees({ ...env(t), readOnly: true, fetch: f.fetch })
+  t.after(() => app.close())
+  const s = await app.sessions.create({ name: '选题' })
+  const to = s.initialBranchId
+  const { branchId } = await s.fork({ from: { start: to }, name: '海报' })
+  await s.send({ to, text: '帮我给读书会想个主题。', mentions: [{ kind: 'branch', id: branchId }] })
+  await s.idle()
+  const [system, user] = f.packets[0].messages
+  assert.equal(system.role, 'system')
+  assert.ok(system.content.includes('Current conversation branch ' + to))
+  assert.match(system.content, /conversation tree tools as needed/)
+  assert.match(system.content, /language.*each reply.*deliverable/i)
+  assert.match(system.content, /language of the user's current request/)
+  assert.match(system.content, /language.*delegat/i)
+  assert.match(system.content, /verbatim/i)
+  assert.match(system.content, /project AGENTS\.md\n约定测试/)
+  const builtIn = system.content.replace((await app.workspace()).root, '').replace('约定测试', '')
+  assert.doesNotMatch(builtIn, /\p{Script=Han}/u)
+  assert.doesNotMatch(
+    system.content,
+    /coding assistant|only when explicitly requested|record_replaced|page\.expired|truncated|attachment/i,
+  )
+  assert.match(system.content, /conversation tree.*context of this branch/)
+  assert.match(system.content, /forking.*does not create or switch Git branches/i)
+  assert.match(system.content, /messag.*conversation tree tools.*check Git/)
+  assert.match(system.content, /create or switch.*ask.*conversation branch.*Git branch.*before.*tool/)
+  assert.match(system.content, /Git project.*name alone.*ambiguous/i)
+  assert.match(
+    system.content,
+    /[Oo]nly conversation branches can receive messages.*without.*asking again/,
+  )
+  assert.match(system.content, /inherits.*fork point/)
+  assert.match(system.content, /Checking.*progress.*neither notifies.*nor starts/)
+  assert.match(system.content, /only to forward.*once.*extra messages/)
+  assert.match(system.content, /check_delivery.*written.*complete/)
+  assert.match(system.content, /share.*files/)
+  assert.match(system.content, /mentions.*target/)
+  assert.equal(JSON.parse(user.content).text, '帮我给读书会想个主题。')
+  assert.deepEqual(JSON.parse(user.content).mentions, [{ kind: 'branch', id: branchId }])
+})
+
+test('写入和编辑文件后单独核对回复语言，下一条普通消息不重复文件提示', async (t) => {
+  const o = env(t)
+  const path = '案内.txt'
+  const f = capture((_, i) => {
+    if (i === 0) return frames('', [{ name: 'write', args: { path, content: '土曜日に開催します。' } }])
+    if (i === 1)
+      return frames('', [
+        { name: 'edit', args: { path, edits: [{ oldText: '土曜日', newText: '日曜日' }] } },
+      ])
+    return frames(i === 2 ? 'Le rendez-vous est prévu dimanche.' : 'De acuerdo.')
+  })
+  const app = await openTrees({ ...o, fetch: f.fetch })
+  t.after(() => app.close())
+  const s = await app.sessions.create({ name: 'Notice' })
+  const to = s.initialBranchId
+  for (const text of [
+    'Write a Japanese notice for Saturday, then change the day to Sunday. Reply in French.',
+    'Gracias.',
+  ]) {
+    await s.send({ to, text })
+    await s.idle()
+  }
+  assert.equal(readFileSync(join(o.workspace, path), 'utf8'), '日曜日に開催します。')
+  const guidance = /latest user request.*reply language.*file/i
+  const systems = f.packets.map((packet) => packet.messages[0].content)
+  assert.deepEqual(
+    systems.map((system) => guidance.test(system)),
+    [false, true, true, false],
+  )
+  assert.ok(systems.every((system) => !system.includes('日曜日')))
+})
+
+test('模型只收到英文省略提示，历史记录和用户写的同文消息保持原文', async (t) => {
+  const f = capture(() => frames('Done'))
+  const app = await openTrees({ ...env(t), fetch: f.fetch })
+  t.after(() => app.close())
+  const s = await app.sessions.create({ name: 'Notes' })
+  const to = s.initialBranchId
+  await s.send({ to, text: 'Keep the original for reference.' })
+  await s.idle()
+  const [first] = await s.history({ current: to })
+  await s.control({
+    kind: 'replace',
+    branch: to,
+    mode: 'omit',
+    range: { view: first.source, firstSegment: first.segment, lastSegment: first.segment },
+    guard: await s.guard(to, 'replace'),
+  })
+  await s.idle()
+  const text = '已主动省略 2 条记录，可查看原文'
+  await s.send({ to, text })
+  await s.idle()
+  const [system, notice, request] = f.packets[1].messages
+  assert.match(system.content, /originalRange.*target.range.*ask_context/)
+  assert.match(JSON.parse(notice.content).text, /omitted.*2/i)
+  assert.equal(JSON.parse(request.content).text, text)
+  assert.equal((await s.history({ current: to }))[0].text, text)
+})
+
 test('默认长任务可以连续执行超过 64 轮，重开后仍能继续使用同一会话', async (t) => {
   const options = env(t)
   const f = capture((_, i) =>
@@ -347,6 +450,12 @@ test('关系图不泄露队列正文，查看本轮输入锁定执行时路径�
   assert.deepEqual(
     input.lines.map((x) => x.text),
     ['仅在输入中可见'],
+  )
+  assert.match(f.packets[0].messages[0].content, /empty response.*queued messages/i)
+  assert.match(f.packets[0].messages[0].content, /waiting.*local.*no reply.*receipt/i)
+  assert.match(
+    f.packets[0].messages[0].content,
+    /return a requested result.*send_to_trees_branch.*"to".*"from"/i,
   )
   assert.ok(input.capacity?.input)
   await assert.rejects(s.turn(line.id), /not_a_response/)
@@ -597,6 +706,9 @@ test('模型请求区分命令未获准和工具未找到，项目工具需明�
   const guidance = f.packets[0].messages[0].content
   assert.match(guidance, /effect_denied/)
   assert.match(guidance, /command -v/)
+  const builtIn = guidance.replace((await app.workspace()).root, '').replace('约定测试', '')
+  assert.doesNotMatch(builtIn, /\p{Script=Han}/u)
+  assert.doesNotMatch(JSON.stringify(f.packets[0].tools), /\p{Script=Han}/u)
   assert.doesNotMatch(guidance, /user-bin/)
 })
 
@@ -615,7 +727,7 @@ test('只读工作区只提供读取工具，拒绝变更项目默认值，不�
   const names = f.packets[0].tools?.map((t) => t.function.name) ?? []
   assert.ok(names.includes('read'))
   assert.ok(!names.some((n) => ['edit', 'write', 'bash'].includes(n)))
-  assert.match(f.packets[0].messages[0].content, /只读/)
+  assert.match(f.packets[0].messages[0].content, /read-only/)
   assert.doesNotMatch(f.packets[0].messages[0].content, /command -v/)
 })
 
@@ -868,7 +980,7 @@ test('测试连接仅发送一次短提示，遵守模型档位和授权版本�
   const body = requests[0]
   assert.equal(body.reasoning_effort, 'high')
   assert.equal(body.tools, undefined)
-  assert.deepEqual(body.messages, [{ role: 'user', content: '只回复 OK。' }])
+  assert.deepEqual(body.messages, [{ role: 'user', content: 'Reply only with OK.' }])
   assert.ok(Number(body.max_tokens ?? body.max_completion_tokens) <= 1024)
   await assert.rejects(app.settings.probe('A', version), /unauthorized/)
   assert.equal(requests.length, 2)

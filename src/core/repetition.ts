@@ -15,7 +15,7 @@ function sample(d: View, e: Execution, calls: Call[]) {
   // Only direct text deliveries have a stable meaning across requests. Their
   // receipts always have fresh IDs, so compare the actual exchange instead.
   const [call] = calls
-  if (calls.length !== 1 || call.name !== 'send_branch' || call.state !== 'done') return
+  if (calls.length !== 1 || call.name !== 'send_to_trees_branch' || call.state !== 'done') return
   const { to, message } = call.args
   if (!message || typeof message !== 'object' || !('text' in message)) return
   if (!e.batch.length) return { kind: 'send' as const, value: [to, message.text] }

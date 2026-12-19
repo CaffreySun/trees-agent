@@ -30,7 +30,10 @@ test('超时排查由模型按约定分叉、查证、投递、压缩、追溯�
         command +
         ' 一次，保留原始结果。它们都只在各自分支简短答复，不互发消息。你只分工，不代做。',
     )
-    assert.equal(start.calls.filter((c) => c.name === 'fork_tree' && c.state === 'done').length, 2)
+    assert.equal(
+      start.calls.filter((c) => c.name === 'fork_trees_branch' && c.state === 'done').length,
+      2,
+    )
     const list = (await s.snapshot()).branches
     const branch = (name: string) => {
       const b = list.find((b) => b.name === name)
@@ -73,7 +76,7 @@ test('超时排查由模型按约定分叉、查证、投递、压缩、追溯�
           (JSON.stringify(c.args).includes(evidence.id) || c.text.includes(evidence.id)),
       ),
     )
-    assert.ok(!check.calls.some((c) => ['read', 'bash', 'send_branch'].includes(c.name)))
+    assert.ok(!check.calls.some((c) => ['read', 'bash', 'send_to_trees_branch'].includes(c.name)))
     assert.equal((await s.history({ current: code })).length, implementation.rows.length)
     await s.control({ branch: code, kind: 'stop', guard: await s.guard(code, 'stop') })
     const first = testResult.rows[2],
@@ -85,9 +88,9 @@ test('超时排查由模型按约定分叉、查证、投递、压缩、追溯�
         first.id +
         ' 到你上次答复 ' +
         last.id +
-        ' 为止。仅选这个连续区间用 send_branch 生成带出处的摘要投给负责修复的「实现」分支，重点是测试结果、日志证据和等待授权。不要直接转述。再按返回的消息编号查投递进度，不重发。',
+        ' 为止。仅选这个连续区间用 send_to_trees_branch 生成带出处的摘要投给负责修复的「实现」分支，重点是测试结果、日志证据和等待授权。不要直接转述。再按返回的消息编号查投递进度，不重发。',
     )
-    const intended = sent.calls.filter((c) => c.name === 'send_branch' && c.state === 'done')
+    const intended = sent.calls.filter((c) => c.name === 'send_to_trees_branch' && c.state === 'done')
     assert.equal(intended.length, 1)
     const envelope = intended[0]
     assert.ok(envelope.text)
@@ -144,7 +147,7 @@ test('超时排查由模型按约定分叉、查证、投递、压缩、追溯�
       ),
     )
     const review = (await s.snapshot()).branches.find((b) => b.name === '复核')
-    const forks = original.calls.filter((c) => c.name === 'fork_tree')
+    const forks = original.calls.filter((c) => c.name === 'fork_trees_branch')
     t.diagnostic('原文分叉 ' + JSON.stringify(forks.map((c) => c.args)))
     assert.equal(review?.origin?.record, evidence.id)
     assert.equal((await s.history({ current: review.id })).at(-1)?.id, evidence.id)

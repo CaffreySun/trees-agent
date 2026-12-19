@@ -4,7 +4,65 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createTreesCore, type Rows, type Turn } from '../../src/core/index.ts'
+import { createPi } from '../../src/pi/index.ts'
 import { openSessionStore } from '../../src/sqlite/index.ts'
+import { capture, fixture, frames } from '../support/completions.ts'
+
+test('旧会话重开后模型按现用工具名接续，保留原调用和正文且不重做分叉或投递', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'trees-legacy-calls-'))
+  const storage = openSessionStore(dir)
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const options = { storage, model: 'test', sessionId: 'legacy-tools' }
+  const calls = [
+    { id: 'list', name: 'list_branches', args: {} },
+    { id: 'fork', name: 'fork_tree', args: { from: { response: 'this' } } },
+    { id: 'send', name: 'send_branch', args: { to: 'other', message: { text: '保留 send_branch' } } },
+  ]
+  const old = await createTreesCore({
+    ...options,
+    initialState: null,
+    async execute(io) {
+      if (io.records.length > 1) return void (await io.respond('已处理'))
+      await io.respond('', calls)
+      for (const { id } of calls) {
+        await io.startCall(id)
+        await io.finishCall(id, { state: 'done', text: '旧回执 ' + id })
+      }
+    },
+  })
+  const to = old.initialBranchId
+  await old.send({ to, text: '旧版对话' })
+  await old.idle()
+  const before = await old.history({ current: to })
+  await old.close()
+  const f = capture(() => frames('接着讨论'))
+  const tree = await createTreesCore({
+    ...options,
+    initialState: storage.load(options.sessionId),
+    ...createPi({ connection: () => fixture, fetch: f.fetch }),
+  })
+  t.after(() => tree.close())
+  await tree.send({ to, text: '继续' })
+  await tree.idle()
+  assert.equal(f.packets.length, 1)
+  const wire = f.packets[0].messages.find((m) => m.tool_calls)?.tool_calls
+  assert.deepEqual(
+    wire?.map((c) => c.function.name),
+    ['list_trees_branches', 'fork_trees_branch', 'send_to_trees_branch'],
+  )
+  assert.ok(wire?.[2].function.arguments.includes('保留 send_branch'))
+  assert.deepEqual(
+    f.packets[0].messages.filter((m) => m.role === 'tool').map((m) => m.tool_call_id),
+    calls.map((c) => c.id),
+  )
+  assert.deepEqual(await tree.history({ source: before[0].source }), before)
+  const { branches, relations } = await tree.snapshot()
+  assert.equal(branches.length, 1)
+  assert.equal(relations.length, 0)
+})
 
 test('旧版默认额度用尽后升级清除限制，保留队列和续做位置，重开不自动执行', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'trees-legacy-budget-'))
@@ -268,7 +326,9 @@ test('Agent 消息按原文引用写入后重开，原投递凭据可核对写�
         if (task === '投递' || task === '查询') {
           const sending = task === '投递'
           const args = sending ? { to: target, message: { text: '大'.repeat(10) } } : { messageId: id }
-          await io.respond('', [{ name: sending ? 'send_branch' : 'check_delivery', args, id: 'c' }])
+          await io.respond('', [
+            { name: sending ? 'send_to_trees_branch' : 'check_delivery', args, id: 'c' },
+          ])
           await io.startCall('c')
           const result = JSON.parse((await io.invoke('c')).text)
           if (sending) id = result.messageId

@@ -1,6 +1,7 @@
 import { history, move, replace } from './history.ts'
 import { type Draft, id, requireThat, TreesError, type View } from './ledger.ts'
 import { batch, checkTarget, messages, overflow, project, tooLarge } from './queue.ts'
+import { currentToolCall } from './tool-names.ts'
 import type { Branch, Capacity, Interval, Line, Material, Options } from './types.ts'
 
 export interface Plan {
@@ -37,7 +38,9 @@ export function freeOldResults(d: Draft, b: Branch, needsSpace: (records: Line[]
       if (
         c.state !== 'done' ||
         c.omitted ||
-        !['read', 'bash', 'read_tree', 'search_tree', 'list_branches'].includes(c.name)
+        !['read', 'bash', 'read_tree', 'search_tree', 'list_trees_branches'].includes(
+          currentToolCall(c).name,
+        )
       )
         continue
       const key = record.id + '/' + c.id,
@@ -53,7 +56,11 @@ export function freeOldResults(d: Draft, b: Branch, needsSpace: (records: Line[]
   if (omitted.length !== source.omitted.length) move(d, b, b.tip, omitted)
 }
 function notice(record: string, call: string) {
-  return '成功结果正文已省略。按 read_tree 的 record=' + record + '、result=' + call + ' 回查此页。'
+  return (
+    'Successful result omitted. Retrieve this page with read_tree ' +
+    JSON.stringify({ target: { record, result: call } }) +
+    '.'
+  )
 }
 export function requestRecords(s: View, source: string) {
   return retained(history(s, { source }))

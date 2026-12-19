@@ -435,7 +435,7 @@ function claudeTool(secret: string) {
     {
       type: 'content_block_start',
       index: 1,
-      content_block: { type: 'tool_use', id: 'toolu_test', name: 'list_branches', input: {} },
+      content_block: { type: 'tool_use', id: 'toolu_test', name: 'list_trees_branches', input: {} },
     },
     { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{}' } },
     { type: 'content_block_stop', index: 1 },
@@ -451,7 +451,9 @@ function googleTool(secret: string) {
           index: 0,
           content: {
             role: 'model',
-            parts: [{ functionCall: { name: 'list_branches', args: {} }, thoughtSignature: secret }],
+            parts: [
+              { functionCall: { name: 'list_trees_branches', args: {} }, thoughtSignature: secret },
+            ],
           },
           finishReason: 'STOP',
         },
@@ -465,7 +467,7 @@ function responsesTool(secret: string) {
     type: 'function_call',
     id: 'fc_4321',
     call_id: 'call_4321',
-    name: 'list_branches',
+    name: 'list_trees_branches',
     arguments: '{}',
     status: 'completed',
   }

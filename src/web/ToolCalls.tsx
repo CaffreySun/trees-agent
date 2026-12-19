@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import type { Call, Line } from '../core/index.ts'
+import { currentToolCall } from '../core/tool-names.ts'
 import { CopyText, lookup, useTree } from './ui.tsx'
 
 // Keep the tool's identity stable through every state. The last value is
@@ -29,9 +30,9 @@ const tools = new Map<string, [LucideIcon, string, string]>([
   ['write', [Save, '写入文件', '文件']],
   ['edit', [PencilLine, '编辑文件', '文件']],
   ['bash', [SquareTerminal, '执行命令', 'Bash']],
-  ['list_branches', [GitBranch, '查询分支', '全部分支']],
-  ['fork_tree', [GitFork, '创建分支', '新分支']],
-  ['send_branch', [Send, '投递消息', '分支消息']],
+  ['list_trees_branches', [GitBranch, '查询分支', '全部分支']],
+  ['fork_trees_branch', [GitFork, '创建分支', '新分支']],
+  ['send_to_trees_branch', [Send, '投递消息', '分支消息']],
   ['check_delivery', [MailCheck, '核对投递', '投递回执']],
   ['compress_context', [Minimize2, '压缩上下文', '上下文摘要']],
   ['read_tree', [History, '读取历史', '历史记录']],
@@ -146,7 +147,7 @@ function output(c: Call) {
       // Decode only complete Trees receipts. Keep stdout and file contents
       // literal even if they are JSON.
       const result: unknown = JSON.parse(text)
-      if (c.name === 'list_branches' && Array.isArray(result)) {
+      if (c.name === 'list_trees_branches' && Array.isArray(result)) {
         const states = new Map(
           Object.entries({ idle: '空闲', running: '执行中', waiting: '等待中', stopped: '已停止' }),
         )
@@ -178,7 +179,7 @@ function output(c: Call) {
             : '未找到匹配记录',
         }
       if (c.name === 'read_tree') return { body: describe(result) }
-      if (c.name === 'fork_tree')
+      if (c.name === 'fork_trees_branch')
         return { body: state === 'queued' ? '已创建分支并投递任务' : '已创建分支' }
       if (state === 'queued') return { body: '已投递，等待写入' }
       if (state === 'written') return { body: '消息已写入目标分支' }
@@ -195,12 +196,12 @@ function Detail({ c, record }: { c: Call; record: string }) {
   const page = c.page
   const { body, exit } = output(c)
   const command = c.name === 'bash' && typeof c.args.command === 'string' ? c.args.command : undefined
-  const message = c.name === 'send_branch' ? field(c.args.message, 'text') : undefined
+  const message = c.name === 'send_to_trees_branch' ? field(c.args.message, 'text') : undefined
   let parameters = ''
   if (typeof message === 'string') parameters = message
-  else if (c.name === 'send_branch' && typeof c.args.to === 'string')
+  else if (c.name === 'send_to_trees_branch' && typeof c.args.to === 'string')
     parameters = describe({ ...c.args, to: lookup(snapshot, c.args.to) })
-  else if (c.name === 'list_branches' && typeof c.args.branch === 'string')
+  else if (c.name === 'list_trees_branches' && typeof c.args.branch === 'string')
     parameters = lookup(snapshot, c.args.branch)
   else if (command === undefined) parameters = describe(c.args)
   return (
@@ -252,9 +253,9 @@ function Tool({ c, record, expanded }: { c: Call; record: string; expanded: bool
     ? ([ListMinus, '省略上下文', '所选内容'] as const)
     : (tools.get(c.name) ?? [Wrench, c.name, c.name])
   const branch =
-    c.name === 'send_branch'
+    c.name === 'send_to_trees_branch'
       ? c.args.to
-      : c.name === 'list_branches'
+      : c.name === 'list_trees_branches'
         ? c.args.branch
         : field(field(c.args.target, 'path'), 'current')
   const target =
@@ -316,7 +317,7 @@ export function ToolCalls({
   return (
     <div className="tools">
       {line.calls?.map((c) => (
-        <Tool key={c.id} c={c} record={line.id} expanded={expanded} />
+        <Tool key={c.id} c={currentToolCall(c)} record={line.id} expanded={expanded} />
       ))}
       <div className="tool-actions">{children}</div>
     </div>

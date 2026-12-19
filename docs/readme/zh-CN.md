@@ -3,7 +3,7 @@
 <p align="center"><strong>在同一个会话里，和 Agent 分头工作。</strong></p>
 <p align="center"><a href="../../README.md" lang="en">English</a> · <strong>简体中文</strong></p>
 
-Trees 是一款在本机运行的编程 Agent。你可以在浏览器里和它讨论需求、修改代码、运行命令。你和 Agent 都能从同一段对话分出多条分支，各自推进不同的任务。
+Trees 是一款在本机运行、通过浏览器使用的 AI Agent。你和 Agent 都能从同一段对话分出多条分支，并行推进不同的任务。比如，商定活动安排后，可以让一条分支写邀请函，另一条分支核对日程。
 
 ## 会话树如何工作
 

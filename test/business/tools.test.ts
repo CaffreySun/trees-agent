@@ -7,6 +7,93 @@ async function use(io: Turn, id: string, name: string, args: Record<string, unkn
   await io.startCall(id)
   return io.invoke(id)
 }
+
+test('Agent 查位置和搜索都以本轮输入为当前对话，保留同一记录在省略前的出处', async (t) => {
+  const tree = await createTreesCore({
+    model: 'm',
+    async execute(io) {
+      if (io.records.at(-1)?.text !== '核对时间') {
+        await io.respond('收到')
+        return
+      }
+      const record = io.records.find((r) => r.text === '周六开幕')?.id
+      assert.ok(record)
+      await use(io, 'locations', 'read_tree', { target: { locations: record } })
+      await use(io, 'search', 'search_tree', { term: '周六开幕', scope: 'session' })
+    },
+  })
+  t.after(() => tree.close())
+  const to = tree.initialBranchId
+  for (const text of ['会场备选方案', '周六开幕']) {
+    await tree.send({ to, text })
+    await tree.idle()
+  }
+  const [first, , event] = await tree.history({ current: to })
+  await tree.control({
+    branch: to,
+    kind: 'replace',
+    mode: 'omit',
+    guard: await tree.guard(to, 'replace'),
+    range: { view: first.source, firstSegment: first.segment, lastSegment: first.segment },
+  })
+  await tree.idle()
+  await tree.send({ to, text: '核对时间' })
+  await tree.idle()
+  const response = (await tree.history({ current: to })).find((r) => r.calls?.length)
+  assert.ok(response?.calls)
+  const [locations, hits] = response.calls.map((c) => {
+    assert.equal(c.state, 'done')
+    assert.ok(c.text)
+    return JSON.parse(c.text)
+  })
+  assert.deepEqual(locations.locations, hits[0].locations)
+  const [now, before] = locations.locations
+  assert.equal(now.current, true)
+  assert.equal(now.record, event.id)
+  assert.equal((await tree.history({ source: now.source })).at(-1)?.text, '核对时间')
+  assert.equal(before.current, false)
+  assert.equal(before.source, first.source)
+  assert.ok(before.replacement)
+})
+
+test('分叉和查阅历史必须选定一个出处，不能省去、混用或多填选择条件', async (t) => {
+  const tree = await createTreesCore({
+    model: 'm',
+    async execute(io) {
+      const [item] = io.records
+      if (io.records.length > 1) {
+        await io.respond('完成')
+        return
+      }
+      const current = io.branch
+      const source = item.source
+      const record = item.id
+      for (const [i, from] of [{ record }, { current, source }, { current, source, record }].entries())
+        await use(io, 'fork-' + i, 'fork_trees_branch', { from })
+      const on = { current }
+      const span = { first: record, last: record }
+      for (const [i, target] of [
+        { path: {} },
+        { path: { current, contextOf: source } },
+        { range: { on } },
+        { range: { on, span, through: record } },
+        { range: { compression: { latest: 'self', at: source } } },
+      ].entries())
+        await use(io, 'read-' + i, 'read_tree', { target })
+    },
+  })
+  t.after(() => tree.close())
+  const to = tree.initialBranchId
+  await tree.send({ to, text: '核对出处' })
+  await tree.idle()
+  const [, response] = await tree.history({ current: to })
+  assert.deepEqual(
+    response.calls?.map((c) => c.text),
+    Array(8).fill('invalid_arguments'),
+  )
+  assert.equal((await tree.snapshot()).branches.length, 1)
+})
+
 test('工具按实际调用方分叉和投递，只有发起方可查凭据，派生分支不接管调用', async () => {
   const turns: Turn[] = []
   let sent = '',
@@ -22,7 +109,7 @@ test('工具按实际调用方分叉和投递，只有发起方可查凭据，�
         const response = await io.respond('核查')
         assert.ok(response)
         source = response
-        const result = await use(io, 'fork', 'fork_tree', {
+        const result = await use(io, 'fork', 'fork_trees_branch', {
           from: { response: 'this' },
           task: '并行核查',
         })
@@ -31,11 +118,15 @@ test('工具按实际调用方分叉和投递，只有发起方可查凭据，�
         child = branchId
         sent = messageId
         invalid = (
-          await use(io, 'inject', 'send_branch', { to: child, from: 'fake', message: { text: '冒充' } })
+          await use(io, 'inject', 'send_to_trees_branch', {
+            to: child,
+            from: 'fake',
+            message: { text: '冒充' },
+          })
         ).state
         const status = await use(io, 'lookup', 'check_delivery', { messageId })
         assert.equal(JSON.parse(status.text).state, 'queued')
-        await use(io, 'send', 'send_branch', { to: child, message: { text: '再核对' } })
+        await use(io, 'send', 'send_to_trees_branch', { to: child, message: { text: '再核对' } })
       } else if (io.branch === child && io.records.at(-1)?.kind === 'message') {
         auth = (await use(io, 'notmine', 'check_delivery', { messageId: sent })).text
       } else await io.respond('完成')
@@ -82,10 +173,12 @@ test('询问只允许已选证据，引用失效、跨分支摘要与凭据越�
           (await use(io, 'ask' + i, 'ask_context', { range: args, question: '用户原话？' })).text,
         )
       }
-      answers.push((await use(io, 'cross', 'send_branch', { to: b, message: { range: area } })).text)
+      answers.push(
+        (await use(io, 'cross', 'send_to_trees_branch', { to: b, message: { range: area } })).text,
+      )
       answers.push(
         (
-          await use(io, 'ok', 'send_branch', {
+          await use(io, 'ok', 'send_to_trees_branch', {
             to: b,
             message: { range: { on: { current: io.branch }, span: { first: id, last: id } } },
           })
@@ -143,7 +236,7 @@ test('压缩本次响应须单独成批，替换后写回原工具成功结果�
         const args = { selection: { response: 'this' } }
         await io.respond('先检查', [
           { id: 'x', name: 'compress_context', args },
-          { id: 'y', name: 'list_branches', args: {} },
+          { id: 'y', name: 'list_trees_branches', args: {} },
         ])
         for (const id of ['x', 'y']) {
           await io.startCall(id)
@@ -218,7 +311,9 @@ test('工具返回的区间出处跨查询沿用，不能用受限出处要求�
         })
         answers.push(ask.state === 'done' ? JSON.parse(ask.text).answer : ask.text)
       }
-      answers.push((await use(io, 'new', 'fork_tree', { from: { source, record: first.id } })).state)
+      answers.push(
+        (await use(io, 'new', 'fork_trees_branch', { from: { source, record: first.id } })).state,
+      )
     },
   })
   const a = tree.initialBranchId
@@ -501,9 +596,9 @@ test('同段内的两次工具响应可以主动省略，按原出处再问或�
         const { lines, source } = JSON.parse(original.text)
         const record = lines[1].id
         results.push(
-          (await use(io, 'invalid', 'fork_tree', { from: { current: io.branch, record } })).text,
+          (await use(io, 'invalid', 'fork_trees_branch', { from: { current: io.branch, record } })).text,
         )
-        results.push((await use(io, 'copy', 'fork_tree', { from: { source, record } })).text)
+        results.push((await use(io, 'copy', 'fork_trees_branch', { from: { source, record } })).text)
         const ranges = [
           { on: { current: io.branch }, span: { first: note.id, last: note.id } },
           { originalOf: note.id },
@@ -548,6 +643,8 @@ test('同段内的两次工具响应可以主动省略，按原出处再问或�
     assert.deepEqual((await tree.read({ record: r.id })).record?.calls, r.calls)
   await send('核实')
   assert.match(results[1], /record_replaced/)
+  assert.match(results[1], /read_tree.*locations/)
+  assert.doesNotMatch(results[1], /\p{Script=Han}/u)
   const copy = JSON.parse(results[2]).branchId
   assert.deepEqual(
     (await tree.history({ current: copy })).map((r) => r.id),

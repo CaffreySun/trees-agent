@@ -46,8 +46,13 @@ export function frames(
 }
 export type Packet = {
   model: string
-  messages: { role: string; content: string; tool_call_id?: string }[]
-  tools?: { function: { name: string } }[]
+  messages: {
+    role: string
+    content: string
+    tool_call_id?: string
+    tool_calls?: { function: { name: string; arguments: string } }[]
+  }[]
+  tools?: { function: { name: string; description: string } }[]
 }
 export function capture(
   reply: (packet: Packet, index: number, signal?: AbortSignal | null) => Response | Promise<Response>,

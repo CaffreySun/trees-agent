@@ -79,7 +79,7 @@ test('分支只反复互发相同回执时暂停，已投递的消息仍可追�
         const id = 'send-' + ++sent
         const to = io.branch === a ? b : a
         const message = { text: repeat ? '已收到' : '处理第' + sent + '项' }
-        await io.respond('', [{ id, name: 'send_branch', args: { to, message } }])
+        await io.respond('', [{ id, name: 'send_to_trees_branch', args: { to, message } }])
         await io.startCall(id)
         await io.invoke(id)
       },
@@ -108,7 +108,9 @@ test('无新输入时反复发送同一消息只暂停发件分支，不重放�
     async execute(io) {
       if (sent >= 8) return void (await io.respond('结束'))
       const id = 'send-' + ++sent
-      await io.respond('', [{ id, name: 'send_branch', args: { to, message: { text: '同一通知' } } }])
+      await io.respond('', [
+        { id, name: 'send_to_trees_branch', args: { to, message: { text: '同一通知' } } },
+      ])
       await io.startCall(id)
       await io.invoke(id)
     },
@@ -143,7 +145,7 @@ test('主动设置上限后分支共用额度，补充额度不重启分支，�
       await io.respond('', [
         {
           id: 'sent',
-          name: 'send_branch',
+          name: 'send_to_trees_branch',
           args: { to: io.branch === a ? b : a, message: { text: '复核' } },
         },
       ])

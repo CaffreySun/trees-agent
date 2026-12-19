@@ -1,9 +1,9 @@
 {
   "name": "trees-agent",
   "version": "0.4.13-preview.4",
-  "description": "A local coding agent with branching conversations and parallel tasks. 支持分叉对话与并行任务的本机编程工作台。",
+  "description": "A local AI agent with branching conversations and parallel tasks. 支持分叉对话与并行任务的本机 AI 工作台。",
   "keywords": [
-    "coding-agent",
+    "ai-agent",
     "cli",
     "conversation-tree"
   ],

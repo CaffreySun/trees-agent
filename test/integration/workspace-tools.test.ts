@@ -127,6 +127,16 @@ test('经 Pi 请求实际调用工作区工具，保留截断状态并把保存�
   const c = (await tree.history({ current: tree.initialBranchId }))[1].calls?.[0]
   assert.equal(c?.truncated, true)
   assert.match(c?.text ?? '', /ABCDEF/)
+  const descriptions = new Map(f.packets[0].tools?.map(({ function: f }) => [f.name, f.description]))
+  for (const tool of bindings.toolSchemas) assert.equal(descriptions.get(tool.name), tool.description)
+  const shell = descriptions.get('bash') ?? ''
+  assert.doesNotMatch(shell, /temp file|last 2000 lines/)
+  assert.match(shell, /output.*not saved/)
+  assert.match(shell, /ambiguous.*branch/)
+  assert.match(descriptions.get('write') ?? '', /existing file.*this branch/)
+  assert.doesNotMatch(descriptions.get('read') ?? '', /[Ii]mages are sent as attachments/)
+  assert.doesNotMatch(f.packets[0].messages[0].content, /truncated/)
+  assert.match(f.packets[1].messages[0].content, /truncated.*not saved/)
   assert.match(f.packets[1].messages.at(-1)?.content ?? '', /"truncated":true/)
   await tree.close()
 })

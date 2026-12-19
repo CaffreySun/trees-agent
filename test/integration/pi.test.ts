@@ -294,13 +294,18 @@ test('独立摘要只发一次纯文本请求，不携带项目指令、工具�
   assert.equal(f.packets[0].tools, undefined)
   assert.doesNotMatch(JSON.stringify(f.packets), /顶层项目指令|PRIVATE/)
   assert.match(JSON.stringify(f.packets), /r1/)
-  assert.match(f.packets[0].messages[0].content, /不要逐条抄写/)
+  const summary = f.packets[0].messages[0].content
+  assert.doesNotMatch(summary, /\p{Script=Han}/u)
+  assert.match(summary, /repetitive logs/)
+  assert.match(summary, /selection.*outside.*footnotes/)
+  assert.match(summary, /language.*user/i)
+  assert.match(summary, /language preferences/)
 })
 
 test('Pi 提供八个原生会话树工具，只接收经本次执行绑定的调用', async () => {
   const f = capture((_, i) =>
     i === 0
-      ? frames('', [{ name: 'fork_tree', args: { from: { response: 'this' }, name: '备选' } }])
+      ? frames('', [{ name: 'fork_trees_branch', args: { from: { response: 'this' }, name: '备选' } }])
       : frames('创建完成'),
   )
   const tree = await createTreesCore({
@@ -312,17 +317,35 @@ test('Pi 提供八个原生会话树工具，只接收经本次执行绑定的�
   assert.deepEqual(
     f.packets[0].tools?.map((t) => t.function.name),
     [
-      'list_branches',
+      'list_trees_branches',
       'read_tree',
       'search_tree',
       'ask_context',
-      'fork_tree',
-      'send_branch',
+      'fork_trees_branch',
+      'send_to_trees_branch',
       'check_delivery',
       'compress_context',
     ],
   )
   const [a, b] = (await tree.snapshot()).branches
+  const descriptions = new Map(f.packets[0].tools?.map(({ function: f }) => [f.name, f.description]))
+  assert.doesNotMatch(JSON.stringify(f.packets[0].tools), /\p{Script=Han}/u)
+  assert.match(descriptions.get('list_trees_branches') ?? '', /\{\}.*all.*branch.*only/)
+  assert.match(descriptions.get('read_tree') ?? '', /locations.*"range":\{"originalOf"/)
+  assert.match(
+    descriptions.get('read_tree') ?? '',
+    /"position":\{"current":"branch ID","record":"record ID"\}/,
+  )
+  assert.match(descriptions.get('read_tree') ?? '', /source.*source ID.*result.*calls\[\]\.id/)
+  assert.match(descriptions.get('ask_context') ?? '', /evidencePoints.*selection.*summary/)
+  assert.match(descriptions.get('ask_context') ?? '', /"compression":\{"latest":"self"\},"full":true/)
+  assert.match(descriptions.get('fork_trees_branch') ?? '', /current.*source/)
+  assert.match(descriptions.get('fork_trees_branch') ?? '', /ambiguous.*ask/i)
+  for (const name of ['list_trees_branches', 'fork_trees_branch', 'send_to_trees_branch'])
+    assert.match(descriptions.get(name) ?? '', /conversation branch/)
+  const system = f.packets[0].messages[0].content
+  assert.match(system, /send_to_trees_branch/)
+  assert.doesNotMatch(system, /\b(list_branches|fork_tree|send_branch)\b/)
   assert.equal(b.name, '备选')
   assert.equal(f.packets.length, 2)
   assert.match(f.packets[1].messages.at(-1)?.content ?? '', new RegExp(b.id))
@@ -355,7 +378,7 @@ test('每轮公开真实窗口与预留量，UTF-8 字节硬上限单独计算�
   })
   await tree.send({ to: a, text: '测试' })
   await tree.idle()
-  assert.match(f.packets[1].messages[0].content, /未知/)
+  assert.match(f.packets[1].messages[0].content, /window unknown/)
   await tree.send({ to: a, text: '测试📝' })
   await tree.idle()
   assert.equal(f.packets.length, 2)
@@ -396,6 +419,13 @@ test('并发名额限制实际请求，父响应交给工具时释放名额供�
   await tree.idle()
   assert.equal(launched, 1)
   assert.equal(f.packets.length, 4)
+  const question = f.packets.find((packet) => !packet.tools)
+  const prompt = question?.messages[0].content ?? ''
+  assert.doesNotMatch(prompt, /\p{Script=Han}/u)
+  assert.match(prompt, /directly support.*uncertain.*"evidence":\[\]/)
+  assert.match(prompt, /even if.*record.*gap/)
+  assert.match(prompt, /language of the question/)
+  assert.equal(JSON.parse(question?.messages[1].content ?? '{}').question, '原话')
   assert.equal((await tree.snapshot()).allowance?.used, 4)
   await tree.close()
 })
@@ -405,7 +435,7 @@ test('Pi 空历史也超过本地输入字节预算时可按序恢复，不能�
   const source = '约束'.repeat(4500)
   const f = capture((_, i) =>
     i === 0
-      ? frames('', [{ name: 'send_branch', args: { to, message: { text: source } } }])
+      ? frames('', [{ name: 'send_to_trees_branch', args: { to, message: { text: source } } }])
       : frames('已处理'),
   )
   const pi = createPi({
@@ -430,6 +460,13 @@ test('Pi 空历史也超过本地输入字节预算时可按序恢复，不能�
   await tree.idle()
   const task = JSON.stringify(f.packets.at(-1)?.messages)
   assert.ok(task.includes(key) && task.includes('attachment') && !task.includes(source))
+  const received = JSON.parse(f.packets.at(-1)?.messages.at(-1)?.content ?? '{}')
+  assert.notEqual(received.record, key)
+  assert.deepEqual(received.attachment.read_tree, { target: { message: key } })
+  assert.equal(received.text, 'Message body available by reference.')
+  assert.equal((await tree.history({ current: to }))[0].text, '原文引用')
+  assert.match(f.packets.at(-1)?.messages[0].content ?? '', /attachment.*messageId.*page.cursor/)
+  assert.doesNotMatch(f.packets[0].messages[0].content, /attachment/)
   assert.equal((await tree.delivery(key)).receivedAs, 'reference')
   await tree.close()
   const unknown = createPi({ connection: () => ({ ...fixture, contextWindow: undefined }) })
@@ -441,7 +478,7 @@ test('Pi 空历史也超过本地输入字节预算时可按序恢复，不能�
 test('历史答复保持原文，紧随其后的工具结果、来信和续接请求标明上一条助手记录', async () => {
   const f = capture((_, index) =>
     index === 0
-      ? frames('开始检查', [{ name: 'list_branches', args: {} }])
+      ? frames('开始检查', [{ name: 'list_trees_branches', args: {} }])
       : frames(index === 1 ? '查完了' : '收到'),
   )
   const tree = await createTreesCore({
@@ -486,7 +523,7 @@ test('截断后继续仍标明半条响应，重建下轮历史时保留续接�
   const request = f.packets[1].messages.at(-1)
   assert.ok(request)
   assert.equal(request.role, 'user')
-  assert.match(request.content, /^\[Trees 恢复请求\]/)
+  assert.match(request.content, /^\[Trees resume\].*language/)
   assert.deepEqual(JSON.parse(request.content.slice(request.content.indexOf('{'))), {
     previousResponse: { branch, record: part.id, interrupted: true },
   })

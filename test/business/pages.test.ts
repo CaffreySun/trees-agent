@@ -104,7 +104,9 @@ test('单条超限原文只在接收引用后允许用消息编号分页读取�
           await io.respond('已投递')
           return
         }
-        await io.respond('', [{ name: 'send_branch', id: 's', args: { to, message: { text: raw } } }])
+        await io.respond('', [
+          { name: 'send_to_trees_branch', id: 's', args: { to, message: { text: raw } } },
+        ])
         await io.startCall('s')
         message = JSON.parse((await io.invoke('s')).text).messageId
         await io.respond('', [{ name: 'read_tree', id: 'try', args: { target: { message } } }])

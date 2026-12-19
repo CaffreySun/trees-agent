@@ -10,8 +10,11 @@ const secret = process.env.TREES_API_KEY
 delete process.env.TREES_API_KEY
 export function localProfile() {
   const { TREES_BASE_URL: base, TREES_MODEL: model } = process.env
-  if (!secret || !base || !model)
-    throw Error('真实模型检查需要 TREES_API_KEY、TREES_BASE_URL 和 TREES_MODEL')
+  const keyless = process.env.TREES_LOCAL_NO_KEY === '1'
+  if (!base || !model || keyless === Boolean(secret))
+    throw Error(
+      '请指定 TREES_BASE_URL 和 TREES_MODEL，并在 TREES_API_KEY 和 TREES_LOCAL_NO_KEY=1 中选择一种',
+    )
   const address = new URL(base)
   if (
     !['127.0.0.1', 'localhost', '[::1]'].includes(address.hostname) ||
@@ -25,7 +28,8 @@ export function localProfile() {
   const baseUrl = address.href.replace(/\/+$/, '')
   return {
     id: 'local',
-    apiKey: secret,
+    apiKey: keyless ? undefined : secret,
+    keyless: keyless ? true : undefined,
     provider: '合成验证',
     baseUrl,
     model,
@@ -56,7 +60,8 @@ export function live(t: TestContext, maximum: number) {
       throw Error('验证范围外的调用')
     const body = JSON.parse(String(init.body))
     assert.equal(body.model, model)
-    assert.ok(!JSON.stringify(body).includes(apiKey))
+    if (apiKey) assert.ok(!JSON.stringify(body).includes(apiKey))
+    else assert.equal(new Headers(init.headers).has('authorization'), false)
     const index = packets.push(body)
     const response = await fetch(url, {
       ...init,

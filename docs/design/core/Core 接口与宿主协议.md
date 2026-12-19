@@ -70,6 +70,8 @@ const snapshot = await tree.snapshot()
 
 工具约定以[需求第五章](../../product/产品需求文档.md#51-会话树工具)为准。下表与[八个工具的参数草案](./tools.mjs)依次对应。命令所属的会话、发起分支和响应从本轮执行绑定。所有可写操作先验证归属，提交前复核执行仍有效。
 
+当前[工具声明](../../../src/core/schema.ts)用 `list_trees_branches`、`fork_trees_branch` 和 `send_to_trees_branch` 查询、创建会话分支和发送消息。参数 `branch` 指会话分支标识。工具定义只提供新名，重建模型对话和展示工作台记录时[识别旧名](../../../src/core/tool-names.ts)，存储中的调用和回执保持原样。
+
 | 能力 | 参数 | 可核对的返回 |
 | --- | --- | --- |
 | 查询分支 | 可选分支标识。省略时列出本会话全部分支，含空分支 | 分支标识、名称、运行状态、来源和查询时间对应的版本。不返回其他分支排队正文 |
@@ -85,11 +87,11 @@ const snapshot = await tree.snapshot()
 
 | 示例 | 解析结果 |
 | --- | --- |
-| `fork_tree({from:{source:"R6#1",record:"R4"}})` | 沿 R6 保存的第一处出处选 R4，继承到 R4 为止的前文。改为 `{current:"A",record:"R4"}` 才选 A 当前的 R4 |
+| `fork_trees_branch({from:{source:"R6#1",record:"R4"}})` | 沿 R6 保存的第一处出处选 R4，继承到 R4 为止的前文。改为 `{current:"A",record:"R4"}` 才选 A 当前的 R4 |
 | `ask_context({question:"依据是什么？",range:{on:{contextOf:"R6#1"},through:"R4"}})` | 从那份上下文的第一条记录取到 R4。若 `on` 只给受限的 `source`，起点不得早于出处允许的范围，无法满足完整前缀时拒绝 |
 | `read_tree({target:{range:{compression:{latest:"self"}}}})` | 只取本分支最近一次摘要直接替换的区间。用 `at` 或 `previousOf` 指向已定位的压缩，`full: true` 取替换前完整上下文，`part` 再缩小范围。`originalOf` 只解一层摘要、省略或来信引用 |
 | `read_tree({target:{record:"R42",result:"a",offset:30,length:2}})` | 在 a 已返回的文本中，从第 31 个 Unicode 码点起取两个，结果与记录成对定位。`{target:{cursor:"p2"}}` 才请求原查询的下一页 |
-| `send_branch({to:"B",message:{range:{on:{current:"A"},span:{first:"R1",last:"R2"}}}})` | 只有 A 发起且选区已结束时才可按此例生成摘要并投递。B 或 C 即使能读 A 的原文也不能替 A 发送 |
+| `send_to_trees_branch({to:"B",message:{range:{on:{current:"A"},span:{first:"R1",last:"R2"}}}})` | 只有 A 发起且选区已结束时才可按此例生成摘要并投递。B 或 C 即使能读 A 的原文也不能替 A 发送 |
 
 **参数形式正确还要查会话数据。** 适配器拒绝[隐式参数转换](../../verification/README.md#会话树工具声明与参数)。Core 再查标识归属、位置、区间顺序、可见范围、投递发起方与本轮是否仍在进行。工具名、标识格式和文本偏移单位是接入草案。页游标和出处由 Core 提供，调用方原样传回，不从编号字样猜测。
 

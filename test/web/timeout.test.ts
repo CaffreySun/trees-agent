@@ -35,7 +35,7 @@ test('超时排查 · 人工从工作台分工，共享执行中止隔离，忙�
     (p) => {
       const last = p.messages.at(-1)
       if (!last) throw Error('empty task')
-      if (last.content.startsWith('[Trees 恢复请求]')) return frames('原任务仍在等授权。')
+      if (last.content.startsWith('[Trees resume]')) return frames('原任务仍在等授权。')
       const { text, focus } = JSON.parse(last.content)
       if (!p.tools?.length)
         return frames(focus === '通知实现，仍需授权' ? handover : '测试记录压缩，错误码留在原始日志中。')

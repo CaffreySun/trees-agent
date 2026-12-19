@@ -191,10 +191,11 @@ export const command = (
   s: Snapshot,
   body: CommandBody,
   operationId = crypto.randomUUID() as string,
+  epoch?: string,
 ) =>
   request<Accepted>(space, sessionPath(s.sessionId) + '/commands', {
     sessionId: s.sessionId,
-    epoch: s.epoch,
+    epoch: epoch ?? s.epoch,
     operationId,
     modelGuard:
       body.kind === 'send'

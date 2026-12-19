@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { directions, geometry } from '../../src/web/state/graph.ts'
-import { edit, initial, input, replaceToken, trigger } from '../../src/web/state/input.ts'
+import {
+  activeCompression,
+  compressionsOf,
+  edit,
+  initial,
+  input,
+  pendingCompression,
+  replaceToken,
+  trigger,
+} from '../../src/web/state/input.ts'
+import { candidates } from '../../src/web/state/menu.ts'
 import { projectLabels } from '../../src/web/state/projects.ts'
 
 test('项目同名时显示足以区分的上级目录，普通项目仍显示短名', () => {
@@ -125,4 +135,275 @@ test('首条任务按工作区暂存，只有同一次创建能接走草稿，�
   })
   assert.equal(input(state, created), state)
   assert.equal(input(state, { type: 'ack', operationId: '甲.first' }).openings.甲.task, '新要求')
+})
+
+test('压缩与自定义压缩相邻显示，说明发送后的行为并可搜索', () => {
+  const token = { symbol: '/' as const, query: '压缩', start: 0, end: 3 }
+  const space = { skills: [] } as never
+  const snapshot = { branches: [] } as never
+  const list = candidates(token, space, snapshot, undefined)
+  assert.deepEqual(
+    list.map((x) => [x.id, x.label, x.hint]),
+    [
+      ['replace', '压缩', '发送后直接压缩全部对话'],
+      ['customReplace', '自定义压缩', '发送后弹窗选择范围和方式'],
+    ],
+  )
+  assert.deepEqual(
+    candidates({ ...token, query: '自定义' }, space, snapshot, undefined).map((x) => x.id),
+    ['customReplace'],
+  )
+})
+
+test('待发送的压缩命令随分支草稿保留，不写入普通消息输入字段', () => {
+  let state = input(initial, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '保留', command: 'replace' },
+  })
+  state = input(state, { type: 'edit', branch: 'b', draft: { text: '另一个分支' } })
+  assert.deepEqual(state.drafts.a, { text: '保留', command: 'replace' })
+  assert.equal(state.drafts.b.command, undefined)
+  state = input(state, {
+    type: 'edit',
+    branch: 'a',
+    draft: { ...state.drafts.a, command: undefined },
+  })
+  assert.deepEqual(state.drafts.a, { text: '保留', command: undefined })
+})
+
+test('压缩受理只清理对应命令，迟到或失败不覆盖新稿、新命令和普通发送失败后的标签', () => {
+  const body = { kind: 'replace' } as never
+  let state = input(initial, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '保留', command: 'replace', commandId: 'c1' },
+  })
+  state = input(state, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op1',
+    command: 'replace',
+    commandId: 'c1',
+    epoch: 'e1',
+  })
+  state = input(state, { type: 'compressSubmit', branch: 'a', operationId: 'op1', body })
+  state = input(state, { type: 'edit', branch: 'a', draft: { ...state.drafts.a, text: '新稿' } })
+  state = input(state, { type: 'compressAck', branch: 'a', operationId: 'op1' })
+  assert.deepEqual(state.drafts.a, { text: '新稿', command: undefined, commandId: undefined })
+  assert.deepEqual(state.compressions, {})
+
+  state = input(state, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '新稿', command: 'replace', commandId: 'c2' },
+  })
+  state = input(state, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op2',
+    command: 'replace',
+    commandId: 'c2',
+    epoch: 'e1',
+  })
+  state = input(state, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '新稿', command: 'customReplace', commandId: 'c3' },
+  })
+  state = input(state, { type: 'compressAck', branch: 'a', operationId: 'op2' })
+  assert.equal(state.drafts.a.command, 'customReplace')
+  assert.equal(state.drafts.a.commandId, 'c3')
+
+  let other = input(initial, { type: 'edit', branch: 'a', draft: { text: '普通消息' } })
+  other = input(other, { type: 'begin', branch: 'a', operationId: 'send1' })
+  other = input(other, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '', command: 'replace', commandId: 'c4' },
+  })
+  other = input(other, { type: 'failed', operationId: 'send1' })
+  assert.equal(other.drafts.a.command, 'replace')
+  assert.equal(other.drafts.a.commandId, 'c4')
+})
+
+test('按操作区分待查压缩，新命令读取失败或开始不丢失旧查询入口', () => {
+  const body = { kind: 'replace' } as never
+  let state = input(initial, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '保留', command: 'replace', commandId: 'c1' },
+  })
+  state = input(state, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op1',
+    command: 'replace',
+    commandId: 'c1',
+    epoch: 'e1',
+  })
+  state = input(state, { type: 'compressSubmit', branch: 'a', operationId: 'op1', body })
+  state = input(state, { type: 'compressCheck', branch: 'a', operationId: 'op1' })
+  state = input(state, { type: 'compressFinding', branch: 'a', operationId: 'op1', finding: 'absent' })
+  assert.equal(pendingCompression(state, 'a', state.drafts.a)?.operationId, 'op1')
+
+  // 另选一条新命令并读取失败，只清理新记录，旧入口和标签都保留。
+  state = input(state, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '保留', command: 'replace', commandId: 'c2' },
+  })
+  state = input(state, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op2',
+    command: 'replace',
+    commandId: 'c2',
+    epoch: 'e1',
+  })
+  state = input(state, { type: 'compressFail', branch: 'a', operationId: 'op2' })
+  assert.deepEqual(Object.keys(state.compressions), ['op1'])
+  assert.equal(state.compressions.op1.finding, 'absent')
+  assert.equal(pendingCompression(state, 'a', state.drafts.a), undefined)
+  assert.equal(state.drafts.a.commandId, 'c2')
+
+  // 另一分支的待查记录不混入本分支。
+  state = input(state, {
+    type: 'compressBegin',
+    branch: 'b',
+    operationId: 'op3',
+    command: 'replace',
+    commandId: 'c3',
+    epoch: 'e1',
+  })
+  assert.deepEqual(
+    compressionsOf(state, 'a').map((x) => x.operationId),
+    ['op1'],
+  )
+  assert.deepEqual(
+    compressionsOf(state, 'b').map((x) => x.operationId),
+    ['op3'],
+  )
+})
+
+test('查询只更新阶段和错误，重新提交复用原记录，放弃只清理对应命令', () => {
+  const body = { kind: 'replace' } as never
+  let state = input(initial, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '保留', command: 'replace', commandId: 'c1' },
+  })
+  state = input(state, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op1',
+    command: 'replace',
+    commandId: 'c1',
+    epoch: 'e1',
+  })
+  state = input(state, { type: 'compressSubmit', branch: 'a', operationId: 'op1', body })
+  state = input(state, { type: 'compressCheck', branch: 'a', operationId: 'op1' })
+  assert.equal(pendingCompression(state, 'a', state.drafts.a)?.state, 'unknown')
+  state = input(state, { type: 'compressQueryStart', branch: 'a', operationId: 'op1' })
+  assert.equal(state.compressions.op1.querying, true)
+  state = input(state, { type: 'compressProblem', branch: 'a', operationId: 'op1', problem: '连接中断' })
+  assert.deepEqual(
+    [state.compressions.op1.querying, state.compressions.op1.problem],
+    [false, '连接中断'],
+  )
+  state = input(state, { type: 'compressFinding', branch: 'a', operationId: 'op1', finding: 'running' })
+  assert.deepEqual(
+    [state.compressions.op1.finding, state.compressions.op1.problem],
+    ['running', undefined],
+  )
+  state = input(state, { type: 'compressResend', branch: 'a', operationId: 'op1' })
+  assert.equal(state.compressions.op1.state, 'posting')
+  assert.equal(state.compressions.op1.operationId, 'op1')
+  state = input(state, { type: 'compressCheck', branch: 'a', operationId: 'op1' })
+  state = input(state, { type: 'compressFinding', branch: 'a', operationId: 'op1', finding: 'foreign' })
+  assert.equal(pendingCompression(state, 'a', state.drafts.a)?.operationId, 'op1')
+  state = input(state, { type: 'compressDrop', branch: 'a', operationId: 'op1' })
+  assert.deepEqual(state.compressions, {})
+  assert.deepEqual(state.drafts.a, { text: '保留', command: undefined, commandId: undefined })
+})
+
+test('同一命令重新发出时只清理已经确定无法执行的原记录', () => {
+  let state = input(initial, {
+    type: 'edit',
+    branch: 'a',
+    draft: { text: '保留', command: 'replace', commandId: 'c1' },
+  })
+  state = input(state, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op1',
+    command: 'replace',
+    commandId: 'c1',
+    epoch: 'e1',
+  })
+  state = input(state, { type: 'compressCheck', branch: 'a', operationId: 'op1' })
+  state = input(state, { type: 'compressFinding', branch: 'a', operationId: 'op1', finding: 'absent' })
+  state = input(state, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op2',
+    command: 'replace',
+    commandId: 'c1',
+    epoch: 'e1',
+  })
+  assert.deepEqual(Object.keys(state.compressions), ['op2'])
+
+  // 结果未明的记录不会因重选同名标签被丢弃。
+  state = input(state, { type: 'compressCheck', branch: 'a', operationId: 'op2' })
+  state = input(state, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op3',
+    command: 'replace',
+    commandId: 'c1',
+    epoch: 'e1',
+  })
+  assert.deepEqual(Object.keys(state.compressions).sort(), ['op2', 'op3'])
+})
+
+test('同分支同实例的完整请求在待确认和提交中都复用原操作，范围与条数随提交保存', () => {
+  const body = {
+    kind: 'replace',
+    mode: 'summary',
+    range: { view: 'v1', firstSegment: 's1', lastSegment: 's2' },
+  } as never
+  const other = {
+    kind: 'replace',
+    mode: 'summary',
+    range: { view: 'v1', firstSegment: 's1', lastSegment: 's1' },
+  } as never
+  const span = { mode: 'summary' as const, first: 1, last: 2, records: 4 }
+  let state = input(initial, {
+    type: 'compressBegin',
+    branch: 'a',
+    operationId: 'op1',
+    command: 'customReplace',
+    commandId: 'c1',
+    epoch: 'e1',
+  })
+  // 尚未记录请求体的读取阶段不参与去重。
+  assert.equal(activeCompression(state, 'a', 'e1', body), undefined)
+  state = input(state, { type: 'compressSubmit', branch: 'a', operationId: 'op1', body, span })
+  assert.deepEqual(state.compressions.op1.span, span)
+  // 提交中或回执不明时，同一分支、同一实例、同一请求复用原操作。
+  assert.equal(activeCompression(state, 'a', 'e1', body)?.operationId, 'op1')
+  state = input(state, { type: 'compressCheck', branch: 'a', operationId: 'op1' })
+  assert.equal(activeCompression(state, 'a', 'e1', body)?.operationId, 'op1')
+  assert.equal(activeCompression(state, 'a', 'e2', body), undefined)
+  assert.equal(activeCompression(state, 'b', 'e1', body), undefined)
+  assert.equal(activeCompression(state, 'a', 'e1', other), undefined)
+  // 查询、重提和迟到受理都不丢失原范围与条数。
+  state = input(state, { type: 'compressFinding', branch: 'a', operationId: 'op1', finding: 'absent' })
+  assert.deepEqual(state.compressions.op1.span, span)
+  state = input(state, { type: 'compressResend', branch: 'a', operationId: 'op1' })
+  assert.deepEqual(state.compressions.op1.span, span)
+  assert.equal(activeCompression(state, 'a', 'e1', body)?.operationId, 'op1')
+  state = input(state, { type: 'compressAck', branch: 'a', operationId: 'op1' })
+  assert.deepEqual(state.compressions, {})
+  assert.equal(activeCompression(state, 'a', 'e1', body), undefined)
 })

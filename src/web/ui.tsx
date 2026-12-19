@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Copy, Ellipsis, LoaderCircle, X } from 'lucide-react'
 import {
+  type MouseEvent as ActionEvent,
   createContext,
   type Dispatch,
   type ReactNode,
@@ -69,7 +70,7 @@ export interface TreeContextValue {
   base: string
   space: Space
   read: <T>(body: object, signal?: AbortSignal) => Promise<T>
-  command: (cmd: CommandBody, id?: string) => Promise<Accepted>
+  command: (cmd: CommandBody, id?: string, epoch?: string) => Promise<Accepted>
   control: (cmd: Intent<Control>, b?: Branch) => Promise<Accepted>
   inspect: (query: Inspect) => void
   edit: (what: EditTarget, range?: PickRange, branch?: Branch) => void
@@ -205,7 +206,7 @@ export function Icon({
 }: {
   label: string
   children: ReactNode
-  onClick: () => void
+  onClick: (event: ActionEvent<HTMLButtonElement>) => void
   disabled?: boolean
   active?: boolean
   className?: string

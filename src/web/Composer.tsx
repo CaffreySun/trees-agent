@@ -19,7 +19,6 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { Input } from '../core/index.ts'
 import { AttachmentItems, useAttachmentInput } from './Attachments.tsx'
 import { ContextUsage } from './ContextUsage.tsx'
 import { ControlDialog } from './Controls.tsx'
@@ -27,19 +26,23 @@ import { describe, request, uncertain } from './client.ts'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Queue } from './Queue.tsx'
+import { compressionError, phaseNotice, receiptPhase } from './state/compression.ts'
 import {
+  type Draft,
   edit,
   failedFiles,
   hasDraft,
   outgoing,
+  type PendingCommand,
+  pendingCompression,
   replaceToken,
   type Token,
   trigger,
   uploadingFiles,
 } from './state/input.ts'
-import { candidates, type Option } from './state/menu.ts'
-import type { EditTarget, Folder as Entries } from './types.ts'
-import { action, Icon, lookup, useDialogs, useSite, useTree } from './ui.tsx'
+import { candidates, compression, type Option } from './state/menu.ts'
+import type { EditTarget, Folder as Entries, Segment } from './types.ts'
+import { action, guarded, Icon, lookup, useDialogs, useSite, useTree } from './ui.tsx'
 
 const filters = [
   ['+', '全部', '搜索文件、分支、命令或技能'],
@@ -48,7 +51,7 @@ const filters = [
 ] as const
 
 export function Composer() {
-  const { branch: b, space, snapshot: s, edit: launch, command, writable, control } = useTree()
+  const { branch: b, space, snapshot: s, edit: launch, command, writable, control, read } = useTree()
   const { dispatch, local, notify } = useSite()
   const { open } = useDialogs()
   const draft = local.drafts[b.id] ?? { text: '' }
@@ -79,7 +82,12 @@ export function Composer() {
     (b.executionModel !== b.model || b.executionThinking !== (b.thinking ?? model?.recommended))
   const selected = Math.min(index, options.length - 1)
   const sending = useRef<string | undefined>(undefined)
-  const set = (draft: Input) => dispatch({ type: 'edit', branch: b.id, draft })
+  const submitting = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const pending = pendingCompression(local, b.id, draft)
+  const samePending = !!pending
+  const locked = busy || samePending
+  const set = (draft: Draft) => dispatch({ type: 'edit', branch: b.id, draft })
   const close = useCallback(() => {
     choose(undefined)
     hide(true)
@@ -145,7 +153,10 @@ export function Composer() {
     if (!token) return
     if (item.kind === 'command') {
       if (!writable) return
-      if ((item.id === 'fork' || item.id === 'replace') && !b.tip.record) {
+      if (
+        (item.id === 'fork' || item.id === 'replace' || item.id === 'customReplace') &&
+        !b.tip.record
+      ) {
         notify('当前分支还没有可选内容，请先发送消息。')
         return
       }
@@ -157,6 +168,13 @@ export function Composer() {
     const next = replaceToken(draft, token, item)
     const caret = token.end + next.text.length - draft.text.length
     close()
+    if (item.kind === 'command' && (item.id === 'replace' || item.id === 'customReplace')) {
+      set({ ...next, command: item.id as PendingCommand, commandId: crypto.randomUUID() })
+      selection.current = caret
+      move(caret)
+      ref.current?.focus()
+      return
+    }
     set(next)
     selection.current = caret
     move(caret)
@@ -180,8 +198,83 @@ export function Composer() {
         ?.querySelector<HTMLElement>('[data-active="true"]')
         ?.scrollIntoView({ block: 'nearest' })
   }, [selected])
+  async function compressAll() {
+    if (submitting.current || samePending) return
+    if (!b.tip.record) {
+      notify('当前分支还没有可选内容，请先发送消息。')
+      return
+    }
+    const operationId = crypto.randomUUID()
+    const commandId = draft.commandId ?? crypto.randomUUID()
+    let submitted = false
+    submitting.current = true
+    setBusy(true)
+    dispatch({
+      type: 'compressBegin',
+      branch: b.id,
+      operationId,
+      command: draft.command ?? 'replace',
+      commandId,
+      epoch: s.epoch,
+    })
+    try {
+      const data = await read<{ source: string; segments: Segment[] }>({
+        kind: 'segments',
+        source: b.source,
+      })
+      const first = data.segments[0],
+        last = data.segments.at(-1)
+      if (!first || !last) {
+        dispatch({ type: 'compressFail', branch: b.id, operationId })
+        notify('当前分支还没有可选内容，请先发送消息。')
+        return
+      }
+      const body = guarded(b, {
+        kind: 'replace',
+        range: { view: data.source, firstSegment: first.id, lastSegment: last.id },
+        mode: 'summary',
+      })
+      const span = {
+        mode: 'summary' as const,
+        first: 1,
+        last: data.segments.length,
+        records: data.segments.reduce((total, row) => total + row.count, 0),
+      }
+      dispatch({ type: 'compressSubmit', branch: b.id, operationId, body, span })
+      submitted = true
+      const receipt = await command(body, operationId)
+      const phase = receiptPhase(receipt)
+      dispatch({ type: 'compressAck', branch: b.id, operationId })
+      notify(phaseNotice(false, phase, compressionError(receipt)))
+    } catch (e) {
+      dispatch({
+        type: submitted && uncertain(e) ? 'compressCheck' : 'compressFail',
+        branch: b.id,
+        operationId,
+      })
+      notify(describe(e))
+    } finally {
+      submitting.current = false
+      setBusy(false)
+    }
+  }
   async function send() {
-    if (!hasDraft(draft) || !writable || switching || token || composing.current) return
+    if (!writable || switching || token || composing.current || submitting.current || samePending) return
+    if (draft.command === 'customReplace') {
+      if (!b.tip.record) {
+        notify('当前分支还没有可选内容，请先发送消息。')
+        return
+      }
+      set({ ...draft, command: undefined, commandId: undefined })
+      launch('replace', { source: b.source })
+      ref.current?.focus()
+      return
+    }
+    if (draft.command === 'replace') {
+      await compressAll()
+      return
+    }
+    if (!hasDraft(draft)) return
     if (failedFiles(draft)) {
       notify('有附件上传失败，请重试或移除后再发送。')
       return
@@ -355,7 +448,8 @@ export function Composer() {
           {(!!draft.files?.length ||
             !!draft.attachments?.length ||
             !!draft.skills?.length ||
-            !!draft.mentions?.length) && (
+            !!draft.mentions?.length ||
+            !!draft.command) && (
             <div className="compose-top">
               <AttachmentItems
                 files={draft.files}
@@ -364,8 +458,25 @@ export function Composer() {
                 onRemove={attach.remove}
                 onRemoveAttachment={attach.removeAttachment}
               />
-              {(!!draft.skills?.length || !!draft.mentions?.length) && (
+              {(!!draft.skills?.length || !!draft.mentions?.length || !!draft.command) && (
                 <div className="chips">
+                  {draft.command && (
+                    <button
+                      type="button"
+                      className="command-tag"
+                      aria-label={'移除命令 ' + compression[draft.command].label}
+                      title="点击移除命令"
+                      onClick={() => set({ ...draft, command: undefined, commandId: undefined })}
+                    >
+                      / {compression[draft.command].label}
+                      <span>
+                        {pending?.state === 'unknown'
+                          ? '压缩结果待确认'
+                          : compression[draft.command].hint}
+                      </span>
+                      <X />
+                    </button>
+                  )}
                   {draft.skills?.map((key) => (
                     <button
                       type="button"
@@ -465,8 +576,13 @@ export function Composer() {
             )}
             <Icon
               label="发送消息"
-              disabled={!hasDraft(draft) || !writable || switching || !!token}
-              onClick={send}
+              disabled={
+                (!hasDraft(draft) && !draft.command) || !writable || switching || !!token || locked
+              }
+              onClick={(e) => {
+                if (e.detail > 1) return
+                void send()
+              }}
               className="send"
             >
               <ArrowUp />

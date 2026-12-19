@@ -1,8 +1,12 @@
 import type { Snapshot } from '../../protocol/index.ts'
 import type { Folder, Space } from '../types.ts'
-import type { Choice, Token } from './input.ts'
+import type { Choice, PendingCommand, Token } from './input.ts'
 
 export type Option = Choice & { group: string; hint?: string; folder?: boolean }
+export const compression: Record<PendingCommand, { label: string; hint: string }> = {
+  replace: { label: '压缩', hint: '发送后直接压缩全部对话' },
+  customReplace: { label: '自定义压缩', hint: '发送后弹窗选择范围和方式' },
+}
 export function candidates(
   token: Token | undefined,
   space: Space,
@@ -13,13 +17,12 @@ export function candidates(
   const options: Option[] = []
   if (token.symbol !== '@')
     options.push(
-      {
-        id: 'replace',
-        label: '压缩',
-        hint: '选择要生成摘要或省略的内容',
-        kind: 'command',
+      ...(['replace', 'customReplace'] as const).map((id) => ({
+        id,
+        ...compression[id],
+        kind: 'command' as const,
         group: '命令',
-      },
+      })),
       { id: 'fork', label: '分叉', hint: '选择从哪里开始新分支', kind: 'command', group: '命令' },
       { id: 'blank', label: '新建分支', hint: '从空上下文开始', kind: 'command', group: '命令' },
       {

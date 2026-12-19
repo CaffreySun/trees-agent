@@ -1,4 +1,5 @@
 import type { Attachment, AttachmentKind, Input, Thinking } from '../../core/index.ts'
+import type { CommandBody } from '../../protocol/index.ts'
 
 export interface LocalFile {
   key: string
@@ -11,9 +12,30 @@ export interface LocalFile {
   status: 'uploading' | 'failed'
   error?: string
 }
-export type Draft = Input & { files?: LocalFile[] }
+export type PendingCommand = 'replace' | 'customReplace'
+export type Draft = Input & { files?: LocalFile[]; command?: PendingCommand; commandId?: string }
 export type LocalTarget = { branch: string } | { workspace: string }
 type Outgoing = { branch: string; draft: Input; state: 'posting' | 'checking' | 'failed' }
+export type CompressionFinding = 'running' | 'absent' | 'foreign' | 'stale'
+export type CompressionSpan = {
+  mode: 'summary' | 'omit'
+  first: number
+  last: number
+  records: number
+}
+export type Compression = {
+  branch: string
+  operationId: string
+  command: PendingCommand
+  commandId: string
+  epoch: string
+  state: 'reading' | 'posting' | 'unknown'
+  body?: CommandBody
+  span?: CompressionSpan
+  finding?: CompressionFinding
+  querying?: boolean
+  problem?: string
+}
 export type Opening = {
   name: string
   task: string
@@ -27,8 +49,9 @@ interface Local {
   openings: Record<string, Opening>
   drafts: Record<string, Draft>
   outbox: Record<string, Outgoing>
+  compressions: Record<string, Compression>
 }
-export const initial: Local = { openings: {}, drafts: {}, outbox: {} }
+export const initial: Local = { openings: {}, drafts: {}, outbox: {}, compressions: {} }
 type AttachmentEvent =
   | { type: 'attach'; target: LocalTarget; files: LocalFile[] }
   | { type: 'upload-failed'; target: LocalTarget; key: string; error: string }
@@ -43,6 +66,26 @@ type Event =
   | { type: 'begin'; branch: string; operationId: string; draft?: Input }
   | { type: 'ack' | 'uncertain' | 'failed'; operationId: string }
   | AttachmentEvent
+  | {
+      type: 'compressBegin'
+      branch: string
+      operationId: string
+      command: PendingCommand
+      commandId: string
+      epoch: string
+    }
+  | {
+      type: 'compressSubmit'
+      branch: string
+      operationId: string
+      body: CommandBody
+      span?: CompressionSpan
+    }
+  | { type: 'compressCheck'; branch: string; operationId: string }
+  | { type: 'compressQueryStart' | 'compressResend'; branch: string; operationId: string }
+  | { type: 'compressFinding'; branch: string; operationId: string; finding: CompressionFinding }
+  | { type: 'compressProblem'; branch: string; operationId: string; problem: string }
+  | { type: 'compressAck' | 'compressFail' | 'compressDrop'; branch: string; operationId: string }
 type Fields = { files?: LocalFile[]; attachments?: Attachment[] }
 function updateFields<T extends Fields>(draft: T, event: AttachmentEvent): T {
   let files = draft.files
@@ -148,6 +191,125 @@ export function input(prev: Local, event: Event): Local {
   )
     return patchTarget(prev, event)
   if (event.type === 'edit') return { ...prev, drafts: { ...prev.drafts, [event.branch]: event.draft } }
+  if (event.type === 'compressBegin') {
+    const compressions = { ...prev.compressions }
+    // 用户重新发出同一条命令标签时，只清理已经确定无法执行的原记录。
+    for (const [key, entry] of Object.entries(compressions)) {
+      const dead = entry.finding === 'absent' || entry.finding === 'foreign' || entry.finding === 'stale'
+      if (entry.branch === event.branch && entry.commandId === event.commandId && dead)
+        delete compressions[key]
+    }
+    compressions[event.operationId] = {
+      branch: event.branch,
+      operationId: event.operationId,
+      command: event.command,
+      commandId: event.commandId,
+      epoch: event.epoch,
+      state: 'reading',
+    }
+    return { ...prev, compressions }
+  }
+  if (
+    event.type === 'compressSubmit' ||
+    event.type === 'compressCheck' ||
+    event.type === 'compressQueryStart' ||
+    event.type === 'compressResend' ||
+    event.type === 'compressFinding' ||
+    event.type === 'compressProblem' ||
+    event.type === 'compressAck' ||
+    event.type === 'compressFail' ||
+    event.type === 'compressDrop'
+  ) {
+    const current = prev.compressions[event.operationId]
+    if (!current || current.branch !== event.branch) return prev
+    if (event.type === 'compressSubmit' || event.type === 'compressCheck') {
+      const reset =
+        event.type === 'compressSubmit'
+          ? { state: 'posting' as const, body: event.body, span: event.span }
+          : { state: 'unknown' as const }
+      return {
+        ...prev,
+        compressions: {
+          ...prev.compressions,
+          [event.operationId]: {
+            ...current,
+            ...reset,
+            finding: undefined,
+            querying: false,
+            problem: undefined,
+          },
+        },
+      }
+    }
+    if (event.type === 'compressQueryStart') {
+      return {
+        ...prev,
+        compressions: {
+          ...prev.compressions,
+          [event.operationId]: { ...current, querying: true, problem: undefined },
+        },
+      }
+    }
+    if (event.type === 'compressResend') {
+      return {
+        ...prev,
+        compressions: {
+          ...prev.compressions,
+          [event.operationId]: {
+            ...current,
+            state: 'posting',
+            querying: false,
+            finding: undefined,
+            problem: undefined,
+          },
+        },
+      }
+    }
+    if (event.type === 'compressFinding') {
+      return {
+        ...prev,
+        compressions: {
+          ...prev.compressions,
+          [event.operationId]: {
+            ...current,
+            state: 'unknown',
+            querying: false,
+            problem: undefined,
+            finding: event.finding,
+          },
+        },
+      }
+    }
+    if (event.type === 'compressProblem') {
+      return {
+        ...prev,
+        compressions: {
+          ...prev.compressions,
+          [event.operationId]: {
+            ...current,
+            state: 'unknown',
+            querying: false,
+            finding: undefined,
+            problem: event.problem,
+          },
+        },
+      }
+    }
+    if (event.type === 'compressAck' || event.type === 'compressFail' || event.type === 'compressDrop') {
+      const compressions = { ...prev.compressions }
+      delete compressions[event.operationId]
+      if (event.type === 'compressFail') return { ...prev, compressions }
+      const draft = prev.drafts[event.branch]
+      const clears =
+        draft &&
+        (draft.commandId === current.commandId ||
+          (!draft.commandId && draft.command === current.command))
+      const drafts = clears
+        ? { ...prev.drafts, [event.branch]: { ...draft, command: undefined, commandId: undefined } }
+        : prev.drafts
+      return { ...prev, compressions, drafts }
+    }
+  }
   const key = event.operationId,
     outbox = { ...prev.outbox },
     sent = outbox[key]
@@ -166,7 +328,8 @@ export function input(prev: Local, event: Event): Local {
       !current?.skills?.length &&
       !current?.mentions?.length &&
       !current?.attachments?.length &&
-      !current?.files?.length
+      !current?.files?.length &&
+      !current?.command
     ) {
       delete outbox[key]
       return { ...prev, drafts: { ...prev.drafts, [sent.branch]: sent.draft }, outbox }
@@ -174,6 +337,32 @@ export function input(prev: Local, event: Event): Local {
     outbox[key] = { ...sent, state: 'failed' }
   } else outbox[key] = { ...sent, state: 'checking' }
   return { ...prev, outbox }
+}
+
+export function compressionsOf(local: Local, branch: string) {
+  return Object.values(local.compressions).filter((entry) => entry.branch === branch)
+}
+// 同分支、同服务实例下与完整请求一致的待确认或提交中记录，用于避免重复登记。
+export function activeCompression(local: Local, branch: string, epoch: string, body: CommandBody) {
+  const key = JSON.stringify(body)
+  return Object.values(local.compressions).find(
+    (entry) =>
+      entry.branch === branch &&
+      entry.epoch === epoch &&
+      (entry.state === 'unknown' || entry.state === 'posting') &&
+      entry.body &&
+      JSON.stringify(entry.body) === key,
+  )
+}
+// 命令标签与哪次压缩提交绑定，用于禁用重复发送并显示待确认说明。
+export function pendingCompression(local: Local, branch: string, draft: Draft) {
+  return Object.values(local.compressions).find(
+    (entry) =>
+      entry.branch === branch &&
+      (draft.commandId
+        ? entry.commandId === draft.commandId
+        : !!draft.command && entry.command === draft.command),
+  )
 }
 
 export interface Token {
@@ -191,7 +380,7 @@ export function trigger(draft: Input, caret: number): Token | undefined {
   return { symbol: found[1] as Token['symbol'], query: found[2], start, end: caret }
 }
 // Textarea selection positions are UTF-16 offsets. Keep a reference only when its entire text survives.
-function patch(draft: Input, start: number, end: number, insert: string): Input {
+function patch(draft: Draft, start: number, end: number, insert: string): Draft {
   const text = draft.text.slice(0, start) + insert + draft.text.slice(end)
   const delta = insert.length - (end - start)
   const mentions: Input['mentions'] = []
@@ -203,7 +392,7 @@ function patch(draft: Input, start: number, end: number, insert: string): Input 
   }
   return { ...draft, text, mentions }
 }
-export function edit(draft: Input, text: string): Input {
+export function edit(draft: Draft, text: string): Draft {
   const old = draft.text
   if (text === old) return draft
   let start = 0,
@@ -214,7 +403,7 @@ export function edit(draft: Input, text: string): Input {
   return patch(draft, start, old.length - tail, text.slice(start, text.length - tail))
 }
 export type Choice = { kind: 'path' | 'branch' | 'skill' | 'command'; id: string; label: string }
-export function replaceToken(draft: Input, token: Token, choice?: Choice) {
+export function replaceToken(draft: Draft, token: Token, choice?: Choice): Draft {
   const target = choice?.kind === 'path' || choice?.kind === 'branch'
   const insert = target ? '@' + choice.label + ' ' : ''
   const next = patch(draft, token.start, token.end, insert)

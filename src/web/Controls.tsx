@@ -1,10 +1,14 @@
 import { useState } from 'react'
+import { uncertain } from './client.ts'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
+import { compressionError, phaseNotice, receiptPhase } from './state/compression.ts'
+import { activeCompression } from './state/input.ts'
 import type { Branch, EditTarget, Impact, PickRange, Segment } from './types.ts'
 import {
   contextLabels,
+  guarded,
   Load,
   lookup,
   Modal,
@@ -200,8 +204,11 @@ export function EditDialog({
   from: Branch
   range: PickRange
 }) {
-  const { snapshot: s, space, writable, read, control, visit, inspect } = useTree(),
-    { notify } = useSite()
+  const { snapshot: s, space, writable, read, control, visit, inspect, command } = useTree(),
+    { notify, dispatch, local } = useSite()
+  // 同一次确认只绑定一个操作 ID：回执不明时重复确认复用原请求，由服务端去重。
+  const [attempt, setAttempt] = useState<{ key: string; id: string }>()
+  const [commandId] = useState(() => crypto.randomUUID())
   const root = mode === 'blank',
     forking = root || mode === 'fork',
     sending = mode === 'sendSummary'
@@ -219,8 +226,13 @@ export function EditDialog({
   const rows = data?.segments ?? []
   const [first, setFirst] = useState(range.first),
     [last, setLast] = useState(range.last ?? range.first)
-  const i = first ? rows.findIndex((r) => r.id === first) : rows.length - 1
-  const j = last ? rows.findIndex((r) => r.id === last) : i
+  // Compression without an explicit range starts with the whole context. Keep the two
+  // defaults independent so editing one end does not discard the other.
+  const whole = mode === 'replace' && !range.first && !range.last
+  const firstId = first ?? (whole ? rows[0]?.id : undefined)
+  const lastId = last ?? (whole ? rows.at(-1)?.id : undefined)
+  const i = firstId ? rows.findIndex((r) => r.id === firstId) : whole ? 0 : rows.length - 1
+  const j = lastId ? rows.findIndex((r) => r.id === lastId) : whole ? rows.length - 1 : i
   const start = rows[i],
     end = rows[j]
   const chosen = rows.slice(forking ? 0 : i, j + 1)
@@ -245,21 +257,53 @@ export function EditDialog({
           { kind: 'sendSummary', range: selection, to, focus: focus.trim() || undefined },
           from,
         )
-      else
-        await control(
-          {
-            kind: 'replace',
-            range: selection,
-            mode: omit ? 'omit' : 'summary',
-            focus: omit ? undefined : focus.trim() || undefined,
-          },
-          from,
-        )
-      notify(
-        sending
-          ? '已提交摘要，生成后可在分支关系中核对投递。'
-          : '已提交' + (omit ? '主动省略' : '摘要压缩') + '，原文可从替换历史查看。',
-      )
+      else {
+        const body = guarded(live, {
+          kind: 'replace',
+          range: selection,
+          mode: omit ? 'omit' : 'summary',
+          focus: omit ? undefined : focus.trim() || undefined,
+        })
+        const span = {
+          mode: omit ? ('omit' as const) : ('summary' as const),
+          first: i + 1,
+          last: j + 1,
+          records: chosen.reduce((total, row) => total + row.count, 0),
+        }
+        const key = JSON.stringify(body)
+        // 重新打开弹窗后以相同内容确认，也沿用本实例尚未确认或提交中的原操作。
+        const open = activeCompression(local, from.id, s.epoch, body)
+        const same = attempt?.key === key
+        const operationId = open?.operationId ?? (same ? attempt.id : crypto.randomUUID())
+        if (!same) setAttempt({ key, id: operationId })
+        const branch = from.id
+        dispatch({
+          type: 'compressBegin',
+          branch,
+          operationId,
+          command: open?.command ?? 'customReplace',
+          commandId: open?.commandId ?? commandId,
+          epoch: s.epoch,
+        })
+        let submitted = false
+        try {
+          dispatch({ type: 'compressSubmit', branch, operationId, body, span })
+          submitted = true
+          const receipt = await command(body, operationId)
+          const phase = receiptPhase(receipt)
+          dispatch({ type: 'compressAck', branch, operationId })
+          notify(phaseNotice(omit, phase, compressionError(receipt)))
+          return
+        } catch (e) {
+          dispatch({
+            type: submitted && uncertain(e) ? 'compressCheck' : 'compressFail',
+            branch,
+            operationId,
+          })
+          throw e
+        }
+      }
+      notify('已提交摘要，生成后可在分支关系中核对投递。')
     }
   }
   const invalid = !writable || (!root && (!start || !end || j < i)) || (sending && !to)

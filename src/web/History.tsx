@@ -310,7 +310,7 @@ function Chat() {
     if (keepBottom.current && !fixed) mark(false)
     positions.set(b.id, {
       cursor,
-      center: page.lines[limit / 2]?.id,
+      center: (page.lines[limit / 2] ?? page.lines[0])?.id,
       anchor: first?.dataset.record,
       top: first ? first.getBoundingClientRect().top - top : 0,
       bottom: keepBottom.current,

@@ -77,7 +77,7 @@ export async function read(session: Session, request: unknown) {
           : q.before
             ? records.findIndex((x) => x.id === q.before)
             : index !== undefined
-              ? Math.min(records.length, q.segment && index === 0 ? size : index + Math.ceil(size / 2))
+              ? Math.min(records.length, Math.max(size, index + Math.ceil(size / 2)))
               : records.length
       requireThat(end >= 0 && (index === undefined || index >= 0), 'stale_point')
       const start = after !== undefined ? after + 1 : Math.max(0, end - size)

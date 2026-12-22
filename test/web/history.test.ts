@@ -82,6 +82,43 @@ test('满页上方阅读时新问答不挤走首条可见记录，跳到最新�
   }
 })
 
+test('开始阅读时未满半页，积压的消息一次跨页后仍能看到第一条', async (t) => {
+  const { app, window } = await bench(t)
+  const s = await app.sessions.create({ name: '从短对话开始' })
+  const append = async (i: number) => {
+    await s.send({ to: s.initialBranchId, text: '问题' + i })
+    await s.idle()
+  }
+  for (let i = 1; i <= 12; i++) await append(i)
+  const page = await window()
+  const chat = page.locator('.chat-scroll')
+  const first = chat.getByText('问题1', { exact: true })
+  await first.waitFor()
+  await chat.evaluate(async (e) => {
+    e.scrollTop = 0
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+  })
+  const offset = (await first.boundingBox())?.y
+  assert.ok(offset)
+  const release = Promise.withResolvers<void>()
+  await page.route('**/read', async (route) => {
+    if (route.request().postDataJSON().kind === 'history') await release.promise
+    await route.continue()
+  })
+  try {
+    for (let i = 13; i <= 42; i++) await append(i)
+  } finally {
+    release.resolve()
+  }
+  await page.locator('.paging small').first().filter({ hasText: '1 – 80 / 84' }).waitFor()
+  assert.equal(await first.count(), 1)
+  const updated = await first.boundingBox()
+  // The paging controls have a fractional height. Chrome rounds scrollTop.
+  assert.ok(updated && Math.abs(updated.y - offset) < 1)
+  await button(page, '查看新消息').click()
+  await page.getByText('问题42', { exact: true }).waitFor()
+})
+
 for (const stop of [false, true]) {
   test(`上下文保持选区，${stop ? '手动停止' : '答复完成'}后移除响应中标记`, async (t) => {
     const end = Promise.withResolvers<void>()

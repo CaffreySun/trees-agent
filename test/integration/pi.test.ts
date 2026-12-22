@@ -260,6 +260,45 @@ test('Pi 参数截断、断流、服务拒绝均不执行工具或重试，不�
   }
 })
 
+test('同名分支的精确引用在摘要、转发、自动压缩和上下文询问中都与原文一致', async () => {
+  const f = capture(() => frames('收到'))
+  const provider = createPi({ connection: () => fixture, fetch: f.fetch })
+  for (const purpose of ['summary', 'send', 'automatic', 'question'] as const) {
+    for (const id of ['branch-A', 'branch-B']) {
+      const mentions = [{ kind: 'branch' as const, id, span: [4, 7] as [number, number] }]
+      await provider.generate(
+        {
+          purpose,
+          model: 'm',
+          branch: 'source',
+          selection: ['r'],
+          question: purpose === 'question' ? '引用了谁' : undefined,
+          records: [
+            {
+              id: 'r',
+              branch: 'source',
+              kind: 'message',
+              actor: 'user',
+              created: 0,
+              text: '请查看 @复查',
+              mentions,
+              node: 'private-node',
+              source: 'private-path',
+              segment: 'part',
+            },
+          ],
+        },
+        new AbortController().signal,
+      )
+      const packet = f.packets.at(-1)
+      const data = JSON.parse(packet?.messages.at(-1)?.content ?? '{}')
+      assert.deepEqual(data.records[0].mentions, mentions, purpose)
+      assert.equal(data.records[0].text, '请查看 @复查')
+      assert.doesNotMatch(JSON.stringify(packet), /private-node|private-path/)
+    }
+  }
+})
+
 test('独立摘要只发一次纯文本请求，不携带项目指令、工具或私有节点句柄', async () => {
   const f = capture(() => frames('概括原话'))
   const provider = createPi({

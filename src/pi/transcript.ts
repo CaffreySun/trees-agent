@@ -312,6 +312,7 @@ export function materialMessages(material: import('../core/index.ts').Material):
     kind: r.kind,
     actor: r.actor,
     from: r.from,
+    mentions: r.mentions,
     text: recordText(r),
     interrupted: r.interrupted,
     calls: r.calls?.map(currentToolCall),

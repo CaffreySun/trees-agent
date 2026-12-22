@@ -3,6 +3,7 @@ import { type ClipboardEvent, type DragEvent, useEffect, useMemo, useState } fro
 import type { Attachment, AttachmentKind } from '../core/index.ts'
 import { attachmentBlob, describe, uploadAttachment } from './client.ts'
 import type { LocalFile, LocalTarget } from './state/input.ts'
+import type { Space } from './types.ts'
 import { Icon, Modal, useDialogs, useSite } from './ui.tsx'
 
 export const maxAttachments = 20
@@ -55,14 +56,15 @@ function usePreview() {
   return (src: string, name: string) => open(<Preview src={src} name={name} />)
 }
 function RemoteImage({
+  space,
   attachment,
   preview,
 }: {
+  space: Space
   attachment: Attachment
   preview: (src: string, name: string) => void
 }) {
-  const { space } = useSite()
-  const cached = localPreviews.get(attachment.id)
+  const cached = localPreviews.get(space.id + '/' + attachment.id)
   const [src, setSrc] = useState(cached ?? '')
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -133,6 +135,7 @@ function LocalThumb({
   )
 }
 export function AttachmentItems({
+  space,
   files,
   attachments,
   onRetry,
@@ -140,6 +143,7 @@ export function AttachmentItems({
   onRemoveAttachment,
   label = '附件',
 }: {
+  space?: Space
   files?: LocalFile[]
   attachments?: Attachment[]
   onRetry?: (key: string) => void
@@ -148,6 +152,7 @@ export function AttachmentItems({
   label?: string
 }) {
   const preview = usePreview()
+  const { space: active } = useSite()
   if (!files?.length && !attachments?.length) return null
   return (
     <ul className="attachments" aria-label={label}>
@@ -183,7 +188,7 @@ export function AttachmentItems({
       {attachments?.map((attachment) => (
         <li className="attachment-item" key={attachment.id}>
           {attachment.kind === 'image' ? (
-            <RemoteImage attachment={attachment} preview={preview} />
+            <RemoteImage space={space ?? active} attachment={attachment} preview={preview} />
           ) : (
             <span className="attachment-thumb file" aria-hidden="true">
               <FileText />
@@ -206,17 +211,19 @@ export function AttachmentItems({
   )
 }
 export function useAttachmentInput(
-  target: LocalTarget,
+  space: Space,
   current: { files?: LocalFile[]; attachments?: Attachment[] },
+  branch?: string,
 ) {
-  const { space, dispatch, notify } = useSite()
+  const { dispatch, notify } = useSite()
+  const target: LocalTarget = branch ? { branch } : { workspace: space.id }
   const [dragging, setDragging] = useState(false)
   const existing = (current.files?.length ?? 0) + (current.attachments?.length ?? 0)
   const send = useMemo(
     () => async (local: LocalFile) => {
       try {
         const attachment = await uploadAttachment(space, local.file)
-        if (local.preview) localPreviews.set(attachment.id, local.preview)
+        if (local.preview) localPreviews.set(space.id + '/' + attachment.id, local.preview)
         dispatch({ type: 'uploaded', target, key: local.key, attachment })
       } catch (error) {
         dispatch({

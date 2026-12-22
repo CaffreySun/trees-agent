@@ -174,7 +174,7 @@ export function CreateSession({ space }: { space: Space }) {
     create,
     first,
   } = state
-  const attach = useAttachmentInput({ workspace: space.id }, state.draft)
+  const attach = useAttachmentInput(state.space, state.draft)
   return (
     <Modal
       title="新建会话"
@@ -209,6 +209,7 @@ export function CreateSession({ space }: { space: Space }) {
           />
         </label>
         <AttachmentItems
+          space={state.space}
           files={state.draft.files}
           attachments={state.draft.attachments}
           onRetry={attach.retry}
@@ -237,7 +238,7 @@ export function QuickStart() {
   } = state
   const [busy, setBusy] = useState(false)
   const taskInput = useRef<HTMLTextAreaElement>(null)
-  const attach = useAttachmentInput({ workspace: space.id }, state.draft)
+  const attach = useAttachmentInput(state.space, state.draft)
   function review() {
     open(<CreateSession space={space} />)
   }
@@ -265,6 +266,7 @@ export function QuickStart() {
           </div>
         )}
         <AttachmentItems
+          space={state.space}
           files={state.draft.files}
           attachments={state.draft.attachments}
           onRetry={attach.retry}

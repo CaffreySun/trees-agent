@@ -56,7 +56,7 @@ export function Composer() {
   const { open } = useDialogs()
   const draft = local.drafts[b.id] ?? { text: '' }
   const submitCompression = useSubmitCompression()
-  const attach = useAttachmentInput({ branch: b.id }, draft)
+  const attach = useAttachmentInput(space, draft, b.id)
   const ref = useRef<HTMLTextAreaElement>(null),
     list = useRef<HTMLDivElement>(null)
   const [parent, folder] = useState('.'),

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Locator } from 'playwright-core'
 import { bench, button, click, shot } from '../support/browser.ts'
@@ -44,6 +46,46 @@ function contentParts(packet: any) {
       .join('\n'),
   }
 }
+
+test('在另一项目的页面新建会话，上传、创建和首条消息都使用弹窗指定的项目', async (t) => {
+  let folder = ''
+  const { home, window, server, provider } = await bench(t, undefined, {
+    projectAccess: 'read',
+    chooseDirectory: async () => folder,
+  })
+  folder = join(home, '项目乙')
+  mkdirSync(folder)
+  const page = await window()
+  await click(page, '添加项目')
+  await click(page, '选择文件夹')
+  await click(page, '信任并打开')
+  await page.locator('.welcome-project').getByText('项目乙').waitFor()
+  const project = page.locator('.nav .project').filter({ hasText: 'Atlas Web' })
+  await project.getByRole('button', { name: '新建会话' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText(/Atlas Web/).waitFor()
+  const target = (await server.desktop()).spaces.find((x) => x.root.endsWith('Atlas Web'))
+  assert.ok(target)
+  const uploads: string[] = []
+  page.on('request', (req) => {
+    if (
+      req.method() === 'POST' &&
+      /\/v1\/(attachments\?|sessions$|sessions\/[^/]+\/commands$)/.test(req.url())
+    )
+      uploads.push(req.headers()['x-trees-workspace'])
+  })
+  await drop(dialog.locator('textarea'), [file('synthetic.txt', 'text/plain', '项目甲的附件')])
+  await dialog.getByRole('button', { name: '移除 synthetic.txt' }).waitFor()
+  await dialog.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
+  const first = page.waitForResponse((r) => r.url().endsWith('/commands'))
+  await click(page, '创建并发送')
+  const response = await first
+  assert.deepEqual(uploads, [target.id, target.id, target.id])
+  assert.ok(response.ok())
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  assert.equal(provider.packets.length, 1)
+  assert.match(JSON.stringify(provider.packets[0].messages), /项目甲的附件/)
+})
 
 test('已有分支可粘贴截图、拖入文件并移除，发送后清空且模型读取保留附件', async (t) => {
   const { app, window, provider } = await bench(t)

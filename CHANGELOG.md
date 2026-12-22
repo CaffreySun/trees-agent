@@ -24,7 +24,7 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 - fix(web): guard compression submissions and range edits
 - fix(web): split direct and custom compression commands
 
-## Unreleased · 未发布
+### Changes for users · 用户可见的变化
 
 - Send **压缩** to summarize the current branch’s entire context. **自定义压缩** opens a dialog with all segments selected. Both commands keep your draft and attachments. 发送「压缩」直接为当前分支的全部上下文生成摘要。发送「自定义压缩」打开默认全选的弹窗，可调整范围和方式。两种命令都保留草稿和附件。
 - Fixed accidental retries on double-click, unintended changes to the compression range after a restart, and stale progress notices that could block sending. 修复连续点击误触其他操作、服务重启后旧命令扩大压缩范围，以及迟到的进度提示阻止发送的问题。

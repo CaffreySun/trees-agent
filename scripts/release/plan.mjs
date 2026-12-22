@@ -50,6 +50,16 @@ export function releaseNotes(channel, version, subjects) {
   )
 }
 
+export function updateChangelog(log, version, notes) {
+  const start = log.indexOf('\n## ')
+  assert(start > 0 && !log.includes('\n## ' + version + ' '))
+  // The leading Unreleased entries belong to this build. Leave older versions intact.
+  const entries = log
+    .slice(start)
+    .replace(/^\n## Unreleased · 未发布\r?\n/, '\n### Changes for users · 用户可见的变化\n')
+  return log.slice(0, start) + '\n' + notes + entries
+}
+
 async function prepare() {
   const { CHANNEL, BUMP, EXPECTED_VERSION, GITHUB_OUTPUT, RUNNER_TEMP } = process.env
   const out = join(RUNNER_TEMP, 'release')
@@ -95,10 +105,7 @@ async function prepare() {
     .split('\n')
     .filter(Boolean)
   const notes = releaseNotes(CHANNEL, version, subjects)
-  const log = read('CHANGELOG.md')
-  const start = log.indexOf('\n## ')
-  assert(start > 0 && !log.includes('\n## ' + version + ' '))
-  writeFileSync('CHANGELOG.md', log.slice(0, start) + '\n' + notes + log.slice(start))
+  writeFileSync('CHANGELOG.md', updateChangelog(read('CHANGELOG.md'), version, notes))
   writeFileSync(join(out, 'notes.md'), notes)
   pkg.version = version
   pkg.publishConfig.tag = tag

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { nextRelease, releaseNotes } from '../../scripts/release/plan.mjs'
+import { nextRelease, releaseNotes, updateChangelog } from '../../scripts/release/plan.mjs'
 
 test('preview and RC advance independently before an explicit stable promotion', () => {
   assert.deepEqual(nextRelease('0.4.13-preview.1', 'preview'), {
@@ -34,6 +34,21 @@ test('notes pin the exact version, preserve changes and avoid user mentions', ()
   assert.match(text, /trees-agent@0\.4\.13-preview\.2/)
   assert.match(text, /fix: keep/)
   assert(!text.includes('@user'))
+})
+
+test('the preview owns its user-facing changes, and the next release preserves that boundary', () => {
+  const title = '# Changelog\n\n'
+  const previous = '## 1.0.0 · Stable · 正式版\n\n- Earlier change\n'
+  const changes = '- 两种压缩命令\n\n- English prompts\n\n'
+  const log = title + '## Unreleased · 未发布\n\n' + changes + previous
+  const version = '1.0.1-preview.1'
+  const preview = releaseNotes('preview', version, ['feat: add commands'])
+  const published = updateChangelog(log, version, preview)
+  const section = preview + '\n### Changes for users · 用户可见的变化\n\n' + changes
+  assert.equal(published, title + section + previous)
+  assert.throws(() => updateChangelog(published, version, preview))
+  const next = releaseNotes('rc', '1.0.1-rc.1', [])
+  assert.equal(updateChangelog(published, '1.0.1-rc.1', next), title + next + '\n' + section + previous)
 })
 
 test('privacy checks fail closed without configuration and do not echo matches', async () => {

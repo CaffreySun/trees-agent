@@ -35,19 +35,20 @@ export function jobImpact(s: View, b: Branch) {
     }) ?? []
   )
 }
-function complete(d: Draft, id: string, phase: 'cancelled' | 'done') {
+function complete(d: Draft, branch: string, id: string, phase: 'cancelled' | 'done') {
   const op = d.edit('operations', id)
   op.phase = phase
   delete op.error
-  const b = d.edit('branches', d.get('jobs', id).branch)
+  const b = d.edit('branches', branch)
   b.jobs = b.jobs?.filter((k) => k !== id)
+  d.forgetJob(id)
 }
 export function cancelJobs(d: Draft, b: Branch) {
-  for (const key of b.jobs ?? []) complete(d, key, 'cancelled')
+  for (const key of b.jobs ?? []) complete(d, b.id, key, 'cancelled')
 }
 export function reviseJob(d: Draft, id: string, retry: boolean) {
   const op = d.edit('operations', id)
-  if (!retry) complete(d, id, 'cancelled')
+  if (!retry) complete(d, d.get('jobs', id).branch, id, 'cancelled')
   else {
     requireThat(op.phase === 'failed', 'not_failed')
     op.phase = 'running'
@@ -64,7 +65,7 @@ function eligible(s: View, job: Job) {
   return !last.executionId || s.get('executions', last.executionId).finished
 }
 export function manualWork(db: Ledger, options: Options) {
-  const live = new Map<string, { abort: AbortController; attempt: number }>()
+  const live = new Map<string, { abort: AbortController; attempt: number; branch: string }>()
   const failures = new Map<string, unknown>()
   async function run(job: Job, controller: AbortController, attempt: number) {
     const s = db.state
@@ -112,7 +113,7 @@ export function manualWork(db: Ledger, options: Options) {
             { actor: 'user', from: b.id, sentAt: job.sentAt, reference: job.range },
           )
         } else op.result = replace(d, b.id, job.range, job.kind, summary)
-        complete(d, job.id, 'done')
+        complete(d, job.branch, job.id, 'done')
       })
     } catch (error) {
       if (controller.signal.aborted) return
@@ -125,8 +126,7 @@ export function manualWork(db: Ledger, options: Options) {
     }
   }
   function abort(branch?: string) {
-    for (const [id, handle] of live)
-      if (!branch || db.state.get('jobs', id).branch === branch) handle.abort.abort()
+    for (const handle of live.values()) if (!branch || handle.branch === branch) handle.abort.abort()
   }
   function wake(pending: Map<string, Promise<void>>, again: () => void) {
     for (const [id, handle] of live) {
@@ -140,7 +140,7 @@ export function manualWork(db: Ledger, options: Options) {
         if (!eligible(db.state, job)) continue
         const abort = new AbortController(),
           attempt = db.state.get('operations', id).attempt
-        live.set(id, { abort, attempt })
+        live.set(id, { abort, attempt, branch: b.id })
         const key = 'job:' + id
         pending.set(
           key,

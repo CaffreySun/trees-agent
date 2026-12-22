@@ -7,6 +7,86 @@ import { test } from 'node:test'
 import { createTreesCore, type Turn } from '../../src/core/index.ts'
 import { openSessionStore } from '../../src/sqlite/index.ts'
 
+for (const exit of ['取消', '中断']) {
+  test(`发送摘要在生效前${exit}，存储只保留操作凭据，不保留选区、重点和收件人`, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'trees-summary-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+      import {createTreesCore} from './src/core/index.ts'
+      import {openSessionStore} from './src/sqlite/index.ts'
+      const storage = openSessionStore(process.argv[1])
+      const started = Promise.withResolvers()
+      const tree = await createTreesCore({
+        storage, model: 'demo', sessionId: 'p', initialState: null,
+        async execute(io) { await io.respond('原回答') },
+        async generate() { started.resolve(); return new Promise(() => {}) }
+      })
+      const branch = tree.initialBranchId
+      await tree.send({to: branch, text: '原问题'})
+      await tree.idle()
+      const {branchId: to} = await tree.fork({from: {start: branch}})
+      const [one] = await tree.history({current: branch})
+      await tree.control({
+        kind: 'sendSummary', operationId: 's', guard: await tree.guard(branch, 'sendSummary'),
+        branch, to, focus: '特定的摘要重点',
+        range: {view: one.source, firstSegment: one.segment, lastSegment: one.segment}
+      })
+      await started.promise
+      if (process.argv[2] === '中断') process.exit(73)
+      await tree.control({kind: 'cancelJob', branch, jobId: 's', guard: await tree.guard(branch, 'cancelJob', 's')})
+      await tree.close()
+      storage.close()
+    `,
+        dir,
+        exit,
+      ],
+      { encoding: 'utf8', timeout: 5000 },
+    )
+    assert.equal(child.status, exit === '中断' ? 73 : 0, child.stderr)
+    const storage = openSessionStore(dir)
+    t.after(() => storage.close())
+    const saved = storage.load('p')
+    assert.ok(saved)
+    assert.equal(
+      saved.entries.some((e) => e.table === 'jobs'),
+      false,
+    )
+    assert.doesNotMatch(JSON.stringify(saved.entries), /特定的摘要重点/)
+    let calls = 0
+    const tree = await createTreesCore({
+      storage,
+      model: 'demo',
+      sessionId: 'p',
+      initialState: saved,
+      async generate() {
+        calls++
+        return '不应生成'
+      },
+    })
+    t.after(() => tree.close())
+    await tree.idle()
+    const op = await tree.operation('s')
+    assert.equal(op?.phase, 'cancelled')
+    assert.equal(op?.to, undefined)
+    assert.equal(calls, 0)
+    const [a, b] = (await tree.snapshot()).branches
+    assert.deepEqual(
+      (await tree.history({ current: a.id })).map((x) => x.text),
+      ['原问题', '原回答'],
+    )
+    assert.deepEqual(await tree.history({ current: b.id }), [])
+    assert.equal(
+      storage.load('p')?.entries.some((e) => e.table === 'jobs'),
+      false,
+    )
+  })
+}
+
 test('子进程写到半组工具后退出，重开不执行，能分别恢复两条分支', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'trees-reopen-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

@@ -98,12 +98,20 @@ export class View {
 }
 export class Draft extends View {
   readonly touched = new Map<Table, Set<string>>()
-  put<K extends Table>(table: K, key: string, value: Rows[K]) {
+  private touch(table: Table, key: string) {
     if (!this.touched.has(table)) {
       this.rows.set(table, new Map(this.rows.get(table)))
       this.touched.set(table, new Set())
     }
     this.touched.get(table)?.add(key)
+  }
+  forgetJob(key: string) {
+    if (!this.find('jobs', key)) return
+    this.touch('jobs', key)
+    this.rows.get('jobs')?.delete(key)
+  }
+  put<K extends Table>(table: K, key: string, value: Rows[K]) {
+    this.touch(table, key)
     this.rows.get(table)?.set(key, value)
     return value
   }
@@ -132,8 +140,9 @@ export class Ledger {
     )
     const state = new Draft(saved.version)
     for (const { table, key, value } of saved.entries) {
+      if (table === 'jobs') continue
       requireThat(value && !state.find(table, key), 'corrupt_store')
-      state.put(table, key, structuredClone(value))
+      state.put<Table>(table, key, structuredClone(value))
     }
     const root = state.get('session', 'main')
     requireThat(state.find('branches', root.initialBranchId), 'corrupt_root')
@@ -168,7 +177,11 @@ export class Ledger {
       format: 1,
       baseVersion: this.state.version,
       changeId: id(),
-      put: events.map((row) => ({ ...row, value: draft.get(row.table, row.key) })),
+      // A manual job's inputs belong to this process. The branch keeps the
+      // operation IDs needed to cancel unfinished work after a restart.
+      put: events
+        .filter((row) => row.table !== 'jobs')
+        .map((row) => ({ ...row, value: draft.get(row.table, row.key) })),
       remove: [],
       events,
     }
@@ -320,6 +333,7 @@ function validate(s: Draft) {
     )
   }
   const pending = new Set<string>()
+  const pendingJobs = new Set<string>()
   for (const b of s.all('branches')) {
     const src = s.find('sources', b.source)
     requireThat(src && !src.bounds && src.branch === b.id && src.tip === b.tip, 'corrupt_branch', b.id)
@@ -327,19 +341,21 @@ function validate(s: Draft) {
     if (b.acknowledged)
       requireThat(s.get('sources', b.acknowledged).branch === b.id, 'corrupt_acknowledgement')
     for (const job of b.jobs ?? []) {
-      const j = s.get('jobs', job)
       requireThat(
-        j.branch === b.id &&
-          s.find('sources', j.range.source)?.branch === b.id &&
-          ['running', 'failed'].includes(s.get('operations', job).phase),
+        !pendingJobs.has(job) && ['running', 'failed'].includes(s.get('operations', job).phase),
         'corrupt_job',
       )
+      pendingJobs.add(job)
     }
     for (const key of b.queue) {
       const m = s.find('deliveries', key)
       requireThat(m?.to === b.id && m.state === 'queued' && !pending.has(key), 'corrupt_queue')
       pending.add(key)
     }
+  }
+  for (const op of s.all('operations')) {
+    if (op.phase === 'running' || op.phase === 'failed')
+      requireThat(pendingJobs.has(op.operationId), 'corrupt_job')
   }
   for (const e of s.all('executions')) {
     requireThat(

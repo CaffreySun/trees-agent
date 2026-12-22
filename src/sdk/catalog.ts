@@ -105,10 +105,35 @@ export function openCatalog(data: string, workspace: string) {
       return { item, repeated: false }
     })
   }
+  // Two session changes can share a millisecond. Their order must not depend
+  // on random session IDs, including after the workbench is reopened.
+  function nextUpdate() {
+    const previous = db
+      .prepare('SELECT max(updated) AS stamp FROM sessions WHERE workspace=?')
+      .get(workspace)
+    return Math.max(Date.now(), Number(previous?.stamp ?? 0) + 1)
+  }
+  function activity(key: string) {
+    return atomic(() => {
+      const latest = db
+        .prepare(
+          "SELECT id,updated FROM sessions WHERE workspace=? AND phase='live' ORDER BY updated DESC,id ASC LIMIT 1",
+        )
+        .get(workspace)
+      if (!latest) return false
+      const moved = latest.id !== key
+      const updated = Math.max(Date.now(), Number(latest.updated) + Number(moved))
+      if (!moved && updated === latest.updated) return false
+      const change = db
+        .prepare("UPDATE sessions SET updated=? WHERE workspace=? AND id=? AND phase='live'")
+        .run(updated, workspace, key)
+      return moved && change.changes > 0
+    })
+  }
   function transition(key: string, phase: Phase) {
     db.prepare(
       "UPDATE sessions SET phase=?,revision=revision+1,updated=?,name=CASE WHEN ?='deleted' THEN '' ELSE name END WHERE id=? AND workspace=?",
-    ).run(phase, Date.now(), phase, key, workspace)
+    ).run(phase, nextUpdate(), phase, key, workspace)
     return get(key, true)
   }
   function check(input: Checked) {
@@ -149,7 +174,7 @@ export function openCatalog(data: string, workspace: string) {
       requireThat(x.phase === 'live' || x.phase === 'archived', 'not_ready')
       db.prepare('UPDATE sessions SET name=?,updated=?,revision=revision+1 WHERE id=?').run(
         name,
-        Date.now(),
+        nextUpdate(),
         x.id,
       )
       return get(x.id)
@@ -179,6 +204,7 @@ export function openCatalog(data: string, workspace: string) {
     create,
     list,
     rename,
+    activity,
     check,
     transition,
     perform,

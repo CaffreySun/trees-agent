@@ -91,7 +91,7 @@ function OpenProject() {
 type Life = 'rename' | 'archive' | 'restore' | 'delete'
 const titles = { rename: '重命名会话', archive: '归档会话', restore: '取消归档', delete: '删除会话' }
 export function SessionChange({ kind, info }: { kind: Life; info: SessionInfo }) {
-  const { space, go, session, online, refresh, notify } = useSite()
+  const { space, go, session, online, refresh, notify, directory } = useSite()
   const [name, set] = useState(info.name)
   const [op] = useState(() => crypto.randomUUID())
   const base = sessionPath(info.id)
@@ -130,7 +130,10 @@ export function SessionChange({ kind, info }: { kind: Life; info: SessionInfo })
         }
         await request(space, base + '/lifecycle', data)
         refresh()
-        if (kind === 'delete' && session === info.id) go(space.id)
+        if (kind === 'delete' && session === info.id) {
+          const active = directory.folders.find((f) => f.space.id === space.id)?.active
+          go(space.id, active?.find((other) => other.id !== info.id)?.id)
+        }
         if (kind === 'restore') go(space.id, info.id)
         notify(
           {

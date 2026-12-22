@@ -142,6 +142,11 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         catalog.transition(key, 'live')
         notify()
       }
+      // Subscribe only after restoration. Opening a session and looking up a
+      // receipt must not change its position. Refresh the list only on reorder.
+      tree.subscribe(({ events }) => {
+        if (events.some((e) => e.table === 'records') && catalog.activity(key)) notify()
+      })
       return { tree, store, epoch: id() }
     } catch (error) {
       store.close()

@@ -2,6 +2,33 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bench, button, click, shot } from '../support/browser.ts'
 
+test('另一会话有新问答时列表更新，删除当前会话后重新打开回到有新内容的会话', async (t) => {
+  const { window, app } = await bench(t)
+  const a = await app.sessions.create({ name: '甲' })
+  await app.sessions.create({ name: '乙' })
+  const c = await app.sessions.create({ name: '丙' })
+  const page = await window()
+  const rows = page.locator('.nav .session-row')
+  await rows.filter({ hasText: '丙' }).waitFor()
+  await click(page, '丙')
+  await page.locator('.session-row.here').filter({ hasText: '丙' }).waitFor()
+  await a.send({ to: a.initialBranchId, text: '甲的最新问答' })
+  await a.idle()
+  await rows.first().filter({ hasText: '甲' }).waitFor()
+  assert.deepEqual(await rows.allTextContents(), ['甲', '丙', '乙'])
+  assert.equal(await page.locator('.session-row.here').innerText(), '丙')
+  await app.sessions.delete({ ...(await app.sessions.preview(c.id, 'delete')), confirmed: true })
+  await button(page, '丙').waitFor({ state: 'hidden' })
+  await page.reload()
+  await page.getByText('甲的最新问答', { exact: true }).waitFor()
+  assert.equal(await page.locator('.session-row.here').innerText(), '甲')
+  await click(page, '会话操作')
+  await click(page, '删除会话')
+  await click(page, '确认永久删除')
+  await page.getByText('会话已删除', { exact: true }).waitFor()
+  await page.locator('.session-row.here').filter({ hasText: '乙' }).waitFor()
+})
+
 test('配对、会话、发送、按段分叉、草稿、关系、跨窗口同步与重开', async (t) => {
   const { window, provider, app } = await bench(t)
   const page = await window()

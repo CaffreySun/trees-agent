@@ -396,6 +396,56 @@ test('多面板共用一个执行实例，释放面板后会话继续，目录�
   await reopened.close()
 })
 
+test('最近更新计入创建、问答、改名、归档和恢复，打开和重复提交不影响顺序', async (t) => {
+  const options = env(t)
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const answer = Promise.withResolvers<Response>()
+  const started = Promise.withResolvers<void>()
+  const f = capture(async () => {
+    started.resolve()
+    return answer.promise
+  })
+  const open = () => openTrees({ ...options, fetch: f.fetch })
+  let app = await open()
+  t.after(() => app.close())
+  const names = async () => (await app.sessions.list()).items.map((x) => x.name)
+  const a = await app.sessions.create({ name: '甲' })
+  const b = await app.sessions.create({ name: '乙' })
+  const c = await app.sessions.create({ name: '丙' })
+  assert.deepEqual(await names(), ['丙', '乙', '甲'])
+  const before = (await a.snapshot()).info
+  const msg = { to: a.initialBranchId, text: '新内容', operationId: 'once' }
+  await a.send(msg)
+  try {
+    await started.promise
+    assert.deepEqual(await names(), ['甲', '丙', '乙'])
+    const item = (await a.snapshot()).info
+    assert.ok(item.updated > before.updated)
+    assert.equal(item.revision, before.revision)
+    await app.sessions.rename({ ...(await b.snapshot()).info, name: '乙改名' })
+    assert.deepEqual(await names(), ['乙改名', '甲', '丙'])
+  } finally {
+    answer.resolve(frames('稍后才到的答复'))
+  }
+  await a.idle()
+  assert.deepEqual(await names(), ['甲', '乙改名', '丙'])
+  const archived = await app.sessions.archive(await app.sessions.preview(c.id, 'archive'))
+  assert.deepEqual(await names(), ['甲', '乙改名'])
+  assert.ok(archived.updated > (await a.snapshot()).info.updated)
+  await app.sessions.restore(archived)
+  const list = await app.sessions.list()
+  assert.deepEqual(await names(), ['丙', '甲', '乙改名'])
+  await app.close()
+  app = await open()
+  const read = await app.sessions.open(a.id)
+  await read.history({ current: read.initialBranchId })
+  await read.send(msg)
+  await read.idle()
+  assert.deepEqual(await app.sessions.list(), list)
+  assert.equal(f.packets.length, 1)
+})
+
 test('归档预览须复核，中止后保留队列；恢复不重启，删除二次确认且只清理指定会话', async (t) => {
   const options = env(t)
   const start = Promise.withResolvers<void>()

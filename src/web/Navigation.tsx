@@ -45,6 +45,7 @@ import {
   Modal,
   Status,
   useDialogs,
+  useDrawer,
   useSite,
   useTree,
 } from './ui.tsx'
@@ -190,6 +191,7 @@ export function Sidebar({
   setLeft: (show: boolean) => void
   children: ReactNode
 }) {
+  const drawer = useDrawer(899)
   useEffect(() => {
     function esc(e: KeyboardEvent) {
       if (e.key === 'Escape' && !document.querySelector('dialog[open]') && innerWidth < 900)
@@ -203,10 +205,11 @@ export function Sidebar({
       <button
         aria-label="关闭导航"
         type="button"
+        tabIndex={-1}
         className="veil nav-veil"
         onClick={() => setLeft(false)}
       />
-      <aside className="nav" aria-label="工作区导航">
+      <aside ref={drawer} className="nav" aria-label="工作区导航">
         <div className="nav-head">
           <Mark />
           <span className="grow" />
@@ -429,7 +432,7 @@ export function Topbar({
       if (
         (e.metaKey || e.ctrlKey) &&
         e.key.toLowerCase() === 'k' &&
-        !document.querySelector('dialog[open]')
+        !document.querySelector('dialog[open], main[inert]')
       ) {
         e.preventDefault()
         open(<SearchRecords />)

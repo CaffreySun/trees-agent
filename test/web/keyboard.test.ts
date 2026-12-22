@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { bench, button } from '../support/browser.ts'
+
+for (const [toggle, sidebar] of [
+  ['切换导航', '.nav'],
+  ['分支关系', '.relations'],
+] as const) {
+  test('窄屏打开' + toggle + '时键盘不能发送遮罩下的草稿', async (t) => {
+    const { app, window, provider } = await bench(t)
+    await app.sessions.create({ name: '保留草稿' })
+    const page = await window(390)
+    const draft = page.getByRole('textbox', { name: '消息', exact: true })
+    await draft.fill('暂不发送')
+    const opener = button(page, toggle)
+    await opener.press('Enter')
+    await page.locator(sidebar).waitFor()
+    const outside = new Set<string>()
+    for (let i = 0; i < 28; i++) {
+      await page.keyboard.press('Tab')
+      const covered = await page.evaluate(() => {
+        const el = document.activeElement
+        if (el?.closest('main')) return el.getAttribute('aria-label') || el.tagName
+        return ''
+      })
+      if (covered) outside.add(covered)
+      if (covered === '发送消息') {
+        await page.keyboard.press('Enter')
+        await page.getByText('暂不发送', { exact: true }).first().waitFor()
+        break
+      }
+    }
+    assert.equal(provider.packets.length, 0)
+    assert.deepEqual([...outside], [])
+    await page.keyboard.press('Control+k')
+    assert.equal(await page.getByRole('dialog').count(), 0)
+    await page.keyboard.press('Escape')
+    await page.locator(sidebar).waitFor({ state: 'hidden' })
+    assert.ok(await opener.evaluate((el) => el === document.activeElement))
+    assert.equal(await draft.inputValue(), '暂不发送')
+  })
+}
+
+test('分支关系覆盖时一并隔离导航，放宽窗口后恢复键盘访问', async (t) => {
+  const { app, window } = await bench(t)
+  await app.sessions.create({ name: '改变宽度' })
+  const page = await window(1000)
+  await button(page, '分支关系').press('Enter')
+  await page.locator('.relations').waitFor()
+  const nav = page.locator('.nav button:visible').first()
+  const canFocus = () =>
+    nav.evaluate((button) => {
+      button.focus()
+      return document.activeElement === button
+    })
+  assert.equal(await canFocus(), false)
+  await button(page, '打开拓扑图').press('Enter')
+  await page.getByRole('dialog').waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await button(page, '关闭分支关系').waitFor()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.locator('.nav:not([inert])').waitFor()
+  assert.equal(await canFocus(), true)
+  await button(page, '切换导航').focus()
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '切换导航')
+  await page.setViewportSize({ width: 1000, height: 900 })
+  await page.locator('.nav[inert]').waitFor()
+  assert.equal(await canFocus(), false)
+  await button(page, '关闭分支关系').press('Enter')
+  assert.equal(await canFocus(), true)
+})

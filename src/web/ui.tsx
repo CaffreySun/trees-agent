@@ -285,6 +285,48 @@ export function Dialogs({
     </Stack.Provider>
   )
 }
+// A docked panel becomes a drawer at the same breakpoint as its veil in layout.css.
+export function useDrawer(maxWidth: number) {
+  const ref = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const panel = ref.current
+    const host = panel?.parentElement
+    if (!panel || !host) return
+    const narrow = matchMedia('(max-width: ' + maxWidth + 'px)')
+    const covered = new Set<HTMLElement>()
+    let previous: Element | null = null
+    const shield = () => {
+      // The loading placeholder can be replaced by the conversation while open.
+      for (const item of host.querySelectorAll<HTMLElement>(':scope > main, :scope > aside')) {
+        if (item === panel || item.inert) continue
+        item.inert = true
+        covered.add(item)
+      }
+    }
+    const observer = new MutationObserver(shield)
+    function release() {
+      observer.disconnect()
+      for (const item of covered) item.inert = false
+      covered.clear()
+    }
+    const adapt = () => {
+      if (!narrow.matches) return release()
+      previous = document.activeElement
+      shield()
+      observer.observe(host, { childList: true })
+      if (!panel.contains(previous)) panel.querySelector('button')?.focus()
+    }
+    adapt()
+    narrow.addEventListener('change', adapt)
+    return () => {
+      narrow.removeEventListener('change', adapt)
+      release()
+      if (narrow.matches && previous instanceof HTMLElement && previous.isConnected) previous.focus()
+    }
+  }, [maxWidth])
+  return ref
+}
+
 export function Modal({
   title,
   children,

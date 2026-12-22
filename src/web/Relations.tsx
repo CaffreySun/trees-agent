@@ -13,7 +13,17 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { type Coordinate, directions, geometry } from './state/graph.ts'
-import { Icon, lookup, Modal, receiptText, Status, short, useDialogs, useTree } from './ui.tsx'
+import {
+  Icon,
+  lookup,
+  Modal,
+  receiptText,
+  Status,
+  short,
+  useDialogs,
+  useDrawer,
+  useTree,
+} from './ui.tsx'
 
 function line(a: Coordinate, b: Coordinate) {
   const x = a.x + 164,
@@ -210,6 +220,7 @@ function Topology() {
 }
 
 export function Relations({ close }: { close: () => void }) {
+  const drawer = useDrawer(1119)
   const { snapshot: s, branch: b, visit, inspect, writable, edit } = useTree(),
     { open } = useDialogs()
   const [name, set] = useState(''),
@@ -236,8 +247,14 @@ export function Relations({ close }: { close: () => void }) {
   }, [close])
   return (
     <>
-      <button type="button" className="veil graph-veil" aria-label="收起关系列表" onClick={close} />
-      <aside className="relations" aria-label="会话关系">
+      <button
+        type="button"
+        tabIndex={-1}
+        className="veil graph-veil"
+        aria-label="收起关系列表"
+        onClick={close}
+      />
+      <aside ref={drawer} className="relations" aria-label="会话关系">
         <header className="row">
           <h2>分支关系</h2>
           <small>{s.branches.length}</small>

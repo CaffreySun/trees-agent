@@ -104,6 +104,60 @@ test('失败挡住后项和消息，重试后即使原记录还在，节点重�
   await tree.close()
 })
 
+for (const kind of ['replace', 'sendSummary'] as const) {
+  test(`同一分支重建 ${kind} 后，旧的分支停止和全会话确认都不能取消新任务`, async (t) => {
+    const started = [Promise.withResolvers<AbortSignal>(), Promise.withResolvers<AbortSignal>()]
+    let calls = 0
+    const tree = await createTreesCore({
+      model: 'm',
+      async execute(io) {
+        await io.respond('回复')
+      },
+      async generate(_, signal) {
+        started[calls++].resolve(signal)
+        return new Promise<string>((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason)),
+        )
+      },
+    })
+    t.after(() => tree.close())
+    const branch = tree.initialBranchId
+    const to = (await tree.fork({ from: { start: branch } })).branchId
+    await tree.send({ to: branch, text: '材料' })
+    await tree.idle()
+    const [first] = await tree.history({ current: branch })
+    const submit = async (focus: string) =>
+      tree.control({
+        ...(kind === 'replace' ? { kind } : { kind, to }),
+        branch,
+        range: range(first),
+        focus,
+        guard: await tree.guard(branch, kind),
+      })
+    const old = await submit('数字')
+    await started[0].promise
+    const stop = { kind: 'stop', branch, guard: await tree.guard(branch, 'stop') } as const
+    const preview = await tree.impact()
+    await tree.control({
+      kind: 'cancelJob',
+      branch,
+      jobId: old.operationId,
+      guard: await tree.guard(branch, 'cancelJob', old.operationId),
+    })
+    await tree.idle()
+    const current = await submit('日期')
+    const signal = await started[1].promise
+    await assert.rejects(tree.control(stop), /stale_action/)
+    await assert.rejects(tree.pauseAll(preview.guard), /impact_changed/)
+    assert.equal(signal.aborted, false)
+    assert.equal((await tree.operation(current.operationId))?.phase, 'running')
+    await tree.control({ ...stop, guard: await tree.guard(branch, 'stop') })
+    await tree.idle()
+    assert.equal(signal.aborted, true)
+    assert.equal((await tree.operation(current.operationId))?.phase, 'cancelled')
+  })
+}
+
 test('摘要发送只读旧选区，确认时的发送位置和接收位置彼此独立；停止时不允许迟到投递', async () => {
   const materials: Material[] = []
   const hold = Promise.withResolvers<string>(),

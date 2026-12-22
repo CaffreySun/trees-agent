@@ -27,6 +27,14 @@ export function submitJob(d: Draft, cmd: Extract<Control, { range: unknown }>, i
 export function hasReplacement(s: View, b: Branch) {
   return b.jobs?.some((k) => s.get('jobs', k).kind !== 'send')
 }
+export function jobImpact(s: View, b: Branch) {
+  return (
+    b.jobs?.map((id) => {
+      const { attempt, phase } = s.get('operations', id)
+      return [id, attempt, phase]
+    }) ?? []
+  )
+}
 function complete(d: Draft, id: string, phase: 'cancelled' | 'done') {
   const op = d.edit('operations', id)
   op.phase = phase

@@ -1,4 +1,4 @@
-import { cancelJobs } from './jobs.ts'
+import { cancelJobs, jobImpact } from './jobs.ts'
 import { type Draft, fingerprint, requireThat, type View } from './ledger.ts'
 import { finish } from './runner.ts'
 export function impact(s: View) {
@@ -28,7 +28,7 @@ export function impact(s: View) {
     b.automatic,
     b.interrupted,
     b.next,
-    b.jobs?.map((k) => s.get('operations', k).attempt),
+    jobImpact(s, b),
   ])
   return { running, waiting, queued: queued.length, pending, guard: fingerprint(basis) }
 }

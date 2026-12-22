@@ -1,5 +1,5 @@
 import { at, enqueue, fork, history } from './history.ts'
-import { cancelJobs, reviseJob, submitJob } from './jobs.ts'
+import { cancelJobs, jobImpact, reviseJob, submitJob } from './jobs.ts'
 import { type Draft, fingerprint, requireThat, TreesError, type View } from './ledger.ts'
 import { overflow, resolveQueue } from './queue.ts'
 import { finish } from './runner.ts'
@@ -22,7 +22,7 @@ export function actions(s: View, b: Branch, options: Options): Action[] {
     })
   }
   const work = [b.active, b.interrupted, b.next, b.epoch, b.stopped]
-  if (!b.stopped) offer('stop', work)
+  if (!b.stopped) offer('stop', [work, b.automatic, jobImpact(s, b)])
   if (b.stopped || b.paused) {
     if (b.interrupted || b.next) offer('continue', work)
     const limit = b.stopped && !b.active ? preview(s, b, options) : undefined

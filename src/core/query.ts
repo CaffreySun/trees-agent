@@ -180,11 +180,12 @@ function matchRecord(s: View, r: Line, needle: string): Hit | undefined {
   const matches: Hit['matches'] = []
   let preview: string | undefined
   function check(body: string | undefined, match: Hit['matches'][number]) {
-    if (!body) return
+    if (!body) return false
     const at = body.toLowerCase().indexOf(needle)
-    if (at < 0) return
+    if (at < 0) return false
     matches.push(match)
     preview ??= body.slice(Math.max(0, at - 60), at + 160)
+    return true
   }
   const original = r.attachment && r.messageId ? s.get('deliveries', r.messageId).text : undefined
   if (r.id === needle) matches.push({ field: 'record' })
@@ -193,7 +194,9 @@ function matchRecord(s: View, r: Line, needle: string): Hit | undefined {
   for (const c of r.calls ?? []) {
     check(c.name, { field: 'toolName', callId: c.id })
     check(JSON.stringify(c.args), { field: 'toolArgs', callId: c.id })
-    check(c.text, { field: 'toolResult', callId: c.id })
+    const result = { field: 'toolResult', callId: c.id } as const
+    if (!check(c.text, result) && c.page && c.exitCode !== undefined)
+      check('退出码 ' + c.exitCode, result)
   }
   if (!matches.length) return
   preview ??= (

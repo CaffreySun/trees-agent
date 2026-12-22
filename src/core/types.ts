@@ -216,11 +216,13 @@ export interface Page {
 export interface Outcome {
   state: 'done' | 'error' | 'aborted'
   text: string
+  exitCode?: number
   truncated?: boolean
   page?: Page
 }
 export interface Call extends Invocation {
   progress?: string
+  exitCode?: number
   omitted?: boolean
   state: Outcome['state'] | 'pending' | 'running' | 'unknown' | 'skipped'
   text?: string

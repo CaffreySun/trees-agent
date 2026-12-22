@@ -172,16 +172,19 @@ function expand(
               kind: 'historical_tools',
               interrupted: r.interrupted,
               text: r.text,
-              calls: calls.map(({ id, name, args, state, text, page, omitted, truncated }) => ({
-                id,
-                name,
-                args,
-                state,
-                text: omitted ? undefined : text,
-                page,
-                omitted,
-                truncated,
-              })),
+              calls: calls.map(
+                ({ id, name, args, state, text, exitCode, page, omitted, truncated }) => ({
+                  id,
+                  name,
+                  args,
+                  state,
+                  exitCode,
+                  text: omitted ? undefined : text,
+                  page,
+                  omitted,
+                  truncated,
+                }),
+              ),
             }),
           },
         ]
@@ -211,6 +214,7 @@ function expand(
           text: JSON.stringify({
             previousResponse: identity(r),
             state: c.state,
+            exitCode: c.exitCode,
             text: c.text,
             page: c.page,
             omitted: c.omitted,

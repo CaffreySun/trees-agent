@@ -133,9 +133,9 @@ function output(c: Call) {
   if (text === undefined) return {}
   // The local shell appends its exit status to the final saved output.
   // Only separate the last trailer. Never trim a partial page or progress.
-  if (c.name === 'bash' && !c.page && (c.state === 'done' || c.state === 'error')) {
-    const match = /\n\[退出码 (-?\d+)\]$/.exec(text)
-    if (match) return { body: text.slice(0, match.index).replace(/\n$/, ''), exit: match[1] }
+  if (c.name === 'bash' && !c.page && c.exitCode !== undefined) {
+    const status = '\n[退出码 ' + c.exitCode + ']'
+    if (text.endsWith(status)) return { body: text.slice(0, -status.length).replace(/\n$/, '') }
   }
   if (
     c.state === 'done' &&
@@ -194,7 +194,7 @@ function output(c: Call) {
 function Detail({ c, record }: { c: Call; record: string }) {
   const { inspect, snapshot } = useTree()
   const page = c.page
-  const { body, exit } = output(c)
+  const { body } = output(c)
   const command = c.name === 'bash' && typeof c.args.command === 'string' ? c.args.command : undefined
   const message = c.name === 'send_to_trees_branch' ? field(c.args.message, 'text') : undefined
   let parameters = ''
@@ -222,9 +222,7 @@ function Detail({ c, record }: { c: Call; record: string }) {
       {c.truncated && <p className="negative">其余输出未保存，无法续读。</p>}
       {page?.expired && <p className="negative">续读材料已失效，保留本次实际返回的片段。</p>}
       <div className="tool-links">
-        {exit !== undefined && (
-          <span className={exit === '0' ? 'muted' : 'negative'}>退出码 {exit}</span>
-        )}
+        {c.exitCode === 0 && <span className="muted">退出码 0</span>}
         {(c.state === 'done' || page) && !page?.expired && (
           <>
             <button type="button" onClick={() => inspect({ kind: 'result', record, result: c.id })}>
@@ -277,7 +275,8 @@ function Tool({ c, record, expanded }: { c: Call; record: string; expanded: bool
   const subject = preview || fallback
   const status = states[c.state]
   const problem = c.state !== 'done' && c.state !== 'pending' && c.state !== 'running'
-  const hint = action + ' · ' + status
+  const exit = c.exitCode !== undefined && c.exitCode !== 0 ? '退出码 ' + c.exitCode : undefined
+  const hint = [action, status, exit].filter(Boolean).join(' · ')
   return (
     <details
       className="call"
@@ -297,6 +296,7 @@ function Tool({ c, record, expanded }: { c: Call; record: string; expanded: bool
           {open && c.name === 'bash' ? fallback : subject}
         </bdi>
         {problem && <span className="negative">{status}</span>}
+        {exit && <span className="negative">{exit}</span>}
         {c.omitted && <span>已省略</span>}
         <ChevronRight className="tool-arrow" />
       </summary>

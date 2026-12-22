@@ -335,7 +335,7 @@ export function createPi(options: PiOptions) {
                 if (completed.has(id)) return
                 if (!started.has(id)) await io.startCall(id)
                 const result = event.result as {
-                  details?: { truncated?: boolean; truncation?: unknown }
+                  details?: { truncated?: boolean; truncation?: unknown; exitCode?: number }
                   content: { type: string; text?: string }[]
                 }
                 const text = result.content
@@ -343,6 +343,9 @@ export function createPi(options: PiOptions) {
                   .join('\n')
                 await io.finishCall(id, {
                   text,
+                  ...(event.toolName === 'bash' && Number.isSafeInteger(result.details?.exitCode)
+                    ? { exitCode: result.details?.exitCode }
+                    : {}),
                   truncated: result.details?.truncated || !!result.details?.truncation || undefined,
                   state: event.isError ? 'error' : 'done',
                 })

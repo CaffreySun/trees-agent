@@ -62,6 +62,7 @@ export function savePage(
       text: chars.slice(from, end).join(''),
       page,
       state: output.state,
+      ...(output.exitCode === undefined ? {} : { exitCode: output.exitCode }),
       truncated: source.truncated,
     }
   }

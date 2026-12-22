@@ -647,6 +647,59 @@ test('工具记录按调用展示命令、文件和输出，保留每次响应�
     .waitFor()
 })
 
+test('命令输出分页时，首屏、下一轮模型和搜索结果都有本次命令的退出码，续读不重跑', async (t) => {
+  const command = "printf '%020000d' 0; exit 7"
+  let runs = 0
+  let cursor: string | undefined
+  const { app, window, provider } = await bench(
+    t,
+    (_, i) => {
+      if (i === 0) return frames('', [{ id: 'log', name: 'bash', args: { command } }])
+      if (i === 2) return frames('', [{ id: 'more', name: 'read_tree', args: { target: { cursor } } }])
+      return frames('完成')
+    },
+    {
+      allowShell: true,
+      approveCommand: async (q) => {
+        runs++
+        return q.command === command
+      },
+    },
+  )
+  const session = await app.sessions.create({ name: '分页命令' })
+  const to = session.initialBranchId
+  await session.send({ to, text: '运行检查' })
+  await session.idle()
+  const [, row] = await session.history({ current: to })
+  const call = row.calls?.[0]
+  assert.equal(call?.state, 'error')
+  cursor = call.page?.cursor
+  assert.ok(cursor)
+  assert.equal(call.text, '0'.repeat(16384))
+  assert.equal(call.exitCode, 7)
+  const received = JSON.parse(provider.packets[1].messages.at(-1)?.content ?? '')
+  assert.equal(received.exitCode, 7)
+  assert.equal(received.text, call.text)
+  const hits = () => session.search({ scope: 'session', term: '退出码 7' })
+  assert.equal((await hits())[0].record, row.id)
+  const page = await window(375)
+  const shell = page.locator('.call').filter({ hasText: 'printf' })
+  const summary = shell.locator('summary')
+  await summary.getByText('失败', { exact: true }).waitFor()
+  await summary.getByText('退出码 7', { exact: true }).waitFor()
+  await summary.click()
+  await page.getByRole('button', { name: '续读', exact: true }).waitFor()
+  assert.equal(await page.locator('.tool-output').innerText(), call.text)
+  await session.send({ to, text: '续读' })
+  await session.idle()
+  assert.equal((await hits())[0].record, row.id)
+  const more = (await session.history({ current: to })).find((r) => r.calls?.[0].id === 'more')
+    ?.calls?.[0]
+  assert.equal(more?.page?.start, call.page?.end)
+  assert.equal(more?.page?.end, call.page?.total)
+  assert.equal(runs, 1)
+})
+
 test('工具进行中可单独展开，完成后保留展开状态、失败和完整多行命令', async (t) => {
   const release = Promise.withResolvers<boolean>()
   const command = "printf '%s\\n' '开始核对列表中的每一条记录并打印行号' {1..50}\nexit 7"

@@ -1,5 +1,5 @@
 import { allowance, exhausted, metered, restoreAllowance } from './allowance.ts'
-import { requestRecords } from './capacity.ts'
+import { requestRecords, retained } from './capacity.ts'
 import { applyControl, guard, present } from './control.ts'
 import { enqueue, fork, history } from './history.ts'
 import { fingerprint, id, Ledger, receipt, requireThat } from './ledger.ts'
@@ -123,7 +123,9 @@ export async function createTreesCore(options: Options) {
       const key = db.state.get('records', record).executionId
       requireThat(key, 'not_a_response')
       const e = db.state.get('executions', key)
-      return structuredClone({ ...e, lines: requestRecords(db.state, e.input) })
+      // The inspector needs the same omission markers, without the skill files
+      // added to the model request.
+      return structuredClone({ ...e, lines: retained(history(db.state, { source: e.input })) })
     },
     async referenceProgress(messageId: string) {
       return referenceProgress(db.state, messageId)

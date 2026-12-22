@@ -231,7 +231,7 @@ export function Queue() {
       disabled={!writable}
       onClick={() => go(control({ kind: 'continue' }))}
     >
-      续集
+      继续
     </button>
   )
   return (
@@ -332,7 +332,7 @@ export function Queue() {
         </div>
       ))}
       {continuing && b.queue.length > 0 && (
-        <p className="muted">续集会先按旧要求执行一轮。要先看补充，请恢复处理队列。</p>
+        <p className="muted">点「继续」会先按旧要求执行一轮。要先看补充，请恢复处理队列。</p>
       )}
       {b.overflow && !decision && <p>队首消息超过预算，可取消自己的消息或换模型。</p>}
       {(drain || resume || decision) && (

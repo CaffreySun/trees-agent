@@ -72,7 +72,7 @@ Use **+** in the composer to find files, branches, commands and skills. Type `@`
 
 **Compress a conversation (current source).** Choose **压缩** (Compress) from `/` or **+**, then press Enter or click Send to summarize the current branch’s entire context without a confirmation dialog. To keep recent turns intact, specify a focus or omit a passage, send **自定义压缩** (Custom compression). The dialog starts with all segments selected. Adjust the range and confirm. Both commands leave your draft and attachments in place. If the receipt is missing, **查询压缩结果** checks the original request without resubmitting it.
 
-Expand a tool row to check files, command output and exit status. Use **…** on the row to inspect the input for that turn. Repeated identical tool failures or duplicate branch messages can pause a branch. Choose **续集** to resume with the existing input for one turn, or **恢复处理队列** to include queued instructions as soon as the branch can process them. Your tasks can continue after you close the browser.
+Expand a tool row to check files, command output and exit status. Use **…** on the row to inspect the input for that turn. Repeated identical tool failures or duplicate branch messages can pause a branch. Choose **继续** to resume with the existing input for one turn, or **恢复处理队列** to include queued instructions as soon as the branch can process them. Your tasks can continue after you close the browser.
 
 ## Models
 

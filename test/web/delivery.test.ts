@@ -55,7 +55,7 @@ for (const action of ['新建分支', '分叉', '发送摘要', '分支发消息
   })
 }
 
-test('连续相同错误只提示分支暂停，可以直接继续原工作', async (t) => {
+test('连续相同错误只提示分支暂停，可以直接点继续', async (t) => {
   const { app, window, provider } = await bench(t, (_, i) =>
     i < 3
       ? frames('', [{ name: 'read', id: 'missing-' + i, args: { path: 'missing.txt' } }])
@@ -69,13 +69,13 @@ test('连续相同错误只提示分支暂停，可以直接继续原工作', as
   const notice = page.getByRole('status').filter({ hasText: '同一操作连续 3 次返回相同错误' })
   await notice.waitFor()
   const hint = await notice.boundingBox()
-  const action = await button(page, '续集').boundingBox()
+  const action = await button(page, '继续').boundingBox()
   assert.ok(hint && action)
   assert.ok(action.x >= hint.x + hint.width)
   assert.ok(action.y < hint.y + hint.height && hint.y < action.y + action.height)
   assert.equal(await button(page, '追加额度').count(), 0)
   await shot(page, 'repeated-failure')
-  await click(page, '续集')
+  await click(page, '继续')
   await page.getByText('换个办法完成了').first().waitFor()
   assert.equal(provider.packets.length, 4)
   assert.equal(await page.getByText(/同一操作连续 3 次返回相同错误/).count(), 0)

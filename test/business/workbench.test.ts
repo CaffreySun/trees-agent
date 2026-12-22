@@ -49,22 +49,39 @@ test('草稿基于分支隔离，发送后继续写下一条。断线只查回�
   assert.equal(input(state, { type: 'failed', operationId: 'one' }), state)
 })
 test('输入法候选按光标前文本识别，路径和邮箱留在正文。命令保留原草稿，分支标识随文字移动', () => {
-  for (const text of ['地址 a@b', 'src/web', 'https://a.com', '/tmp/one', '@x y'])
+  for (const text of [
+    '地址 a@b',
+    'src/web',
+    'https://a.com',
+    '/tmp/one',
+    '@x y',
+    '请查@接',
+    '文档/说明.md',
+    '用户@域名.com',
+    './目录',
+    '../文件',
+  ])
     assert.equal(trigger({ text }, text.length), undefined)
-  const token = trigger({ text: '请查@接的情况' }, 4)
-  assert.deepEqual(token, { symbol: '@', query: '接', start: 2, end: 4 })
+  for (const lead of ['', '请查 ', '请查\n', '请查，', '请查：', '请查「', 'check,', 'check(']) {
+    for (const symbol of ['@', '/']) {
+      const text = lead + symbol + '查'
+      assert.equal(trigger({ text }, text.length)?.start, lead.length)
+    }
+  }
+  const token = trigger({ text: '请查 @接的情况' }, 5)
+  assert.deepEqual(token, { symbol: '@', query: '接', start: 3, end: 5 })
   assert.ok(token)
-  const next = replaceToken({ text: '请查@接的情况', skills: ['审查'] }, token, {
+  const next = replaceToken({ text: '请查 @接的情况', skills: ['审查'] }, token, {
     kind: 'branch',
     label: '接口',
     id: '目标',
   })
-  assert.equal(next.text, '请查@接口 的情况')
-  assert.deepEqual(next.mentions, [{ kind: 'branch', id: '目标', span: [2, 5] }])
-  assert.equal(trigger(next, 4), undefined)
-  const draft = edit(next, '请先查@接口 的情况')
-  assert.deepEqual(draft.mentions?.[0].span, [3, 6])
-  assert.equal(edit(draft, '请先查@界面 的情况').mentions?.length, 0)
+  assert.equal(next.text, '请查 @接口 的情况')
+  assert.deepEqual(next.mentions, [{ kind: 'branch', id: '目标', span: [3, 6] }])
+  assert.equal(trigger(next, 5), undefined)
+  const draft = edit(next, '请先查 @接口 的情况')
+  assert.deepEqual(draft.mentions?.[0].span, [4, 7])
+  assert.equal(edit(draft, '请先查 @界面 的情况').mentions?.length, 0)
   const command = edit(draft, draft.text + ' /分叉')
   const match = trigger(command, command.text.length)
   assert.ok(match)

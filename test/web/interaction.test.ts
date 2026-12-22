@@ -3,6 +3,34 @@ import { test } from 'node:test'
 import { bench, button, chooseModel, click, launchBrowser, shot } from '../support/browser.ts'
 import { fixture, frames } from '../support/completions.ts'
 
+test('中文路径、邮箱和紧跟汉字的 @ 原样发送，空格或标点后才选择引用', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '中文输入' })
+  const a = session.initialBranchId
+  await session.fork({ from: { start: a }, name: '复查' })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const menu = page.locator('.suggestions')
+  const lines = ['请比较 文档/说明.md', '请核对 用户@域名.com', '请给@复查']
+  for (const [i, line] of lines.entries()) {
+    await input.fill(line)
+    assert.equal(await menu.count(), 0)
+    await input.press('Enter')
+    await page.getByText('收到，已完成复核。', { exact: true }).nth(i).waitFor()
+  }
+  assert.deepEqual(
+    (await session.history({ current: a })).filter((x) => x.kind === 'message').map((x) => x.text),
+    lines,
+  )
+  for (const text of ['请给 @复查', '请给，@复查']) {
+    await input.fill(text)
+    await menu.getByText('复查', { exact: true }).waitFor()
+    await input.press('Enter')
+    assert.equal(await input.inputValue(), text + ' ')
+  }
+  assert.equal(provider.packets.length, lines.length)
+})
+
 test('技能、文件与分支候选，输入法确认不发送，丢失回执时仅查原操作', async (t) => {
   const { app, window, provider } = await bench(t)
   const session = await app.sessions.create({ name: '输入交互' })

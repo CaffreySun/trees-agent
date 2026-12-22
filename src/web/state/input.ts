@@ -327,7 +327,8 @@ export interface Token {
 }
 export function trigger(draft: Input, caret: number): Token | undefined {
   const text = draft.text.slice(0, caret)
-  const found = /(?:^|[\s，。；、：！？（(【\p{Script=Han}])([@/])([^\s/@]*)$/u.exec(text)
+  // A path separator, repeated trigger, or ./ in a relative path stays literal.
+  const found = /(?:^|\s|(?![@/\\]|\.[/])\p{P})([@/])([^\s/@]*)$/u.exec(text)
   if (!found) return
   const start = caret - found[2].length - 1
   if (draft.mentions?.some((m) => m.span && m.span[0] <= start && start < m.span[1])) return

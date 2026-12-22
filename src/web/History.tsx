@@ -59,7 +59,7 @@ function Context() {
   const { value, error } = useLoad<{ source: string; segments: Segment[] }>(
     b.id,
     (signal) => read({ kind: 'segments', source: b.source }, signal),
-    b.source,
+    b.source + '/' + (b.active ?? ''),
   )
   const rows = value?.segments ?? []
   // During a refresh the visible previews still refer to the previous version.

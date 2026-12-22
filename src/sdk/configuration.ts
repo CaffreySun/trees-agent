@@ -11,7 +11,6 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
-import type { Line } from '../core/index.ts'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
 import { checkedRetry, type Profile, selectDefault } from '../policy/connections.ts'
 import { permitsPath } from '../policy/files.ts'
@@ -203,13 +202,10 @@ export async function openConfiguration(options: Configuration, profiles = conne
         return { path, source: x.source }
       })
   }
-  function instructions(records: Pick<Line, 'skills' | 'skillBodies'>[]) {
+  function instructions() {
     checkData()
     requireThat(trusted, 'untrusted_workspace')
     const available = list()
-    // Older messages stored only a version ID. Never substitute a newer body
-    // for a missing historical version, or block unrelated messages on it.
-    const legacy = new Set(records.flatMap((x) => (x.skillBodies ? [] : (x.skills ?? []))))
     return [
       'Workspace ' +
         root +
@@ -225,10 +221,6 @@ export async function openConfiguration(options: Configuration, profiles = conne
       ...instructionList().map((x) => x.source + ' AGENTS.md\n' + file(x.path)),
       'Use read with the full skill:// URI to load an available skill as needed.',
       ...[...available.values()].map((x) => 'skill://' + x.id + ' ' + x.name + ' ' + x.description),
-      ...[...legacy].flatMap((key) => {
-        const skill = available.get(key)
-        return skill ? ['Selected skill ' + key + '\n' + skill.body] : []
-      }),
     ].join('\n')
   }
   const details = () => ({

@@ -99,9 +99,9 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     connection: (model) => config.connection(model),
     attachment: (id) => uploads.prompt(id),
     toolSchemas: files.toolSchemas,
-    instructions: (io) => {
+    instructions: () => {
       verify()
-      return config.instructions(io.records)
+      return config.instructions()
     },
     tools: (io) => {
       verify()

@@ -51,17 +51,18 @@ test('只允许项目选择已授权的模型，指令和技能保留来源与�
     ['global', 'project'],
   )
   const key = view.skills[1].id
-  assert.match(c.instructions([{ skills: [key] }]), /通用指令[\s\S]*本地指令[\s\S]*本地方法/)
-  assert.doesNotMatch(c.instructions([]), /本地方法/)
-  assert.match(c.instructions([]), /share.*files/)
-  assert.match(c.instructions([]), /Shell commands are disabled/)
-  assert.match(
-    c.instructions([{ skills: [key] }]),
-    /Selected skill .+\n---\nname: review\ndescription: 复核\n---\n本地方法/,
-  )
+  const instructions = c.instructions()
+  assert.match(instructions, /通用指令[\s\S]*本地指令/)
+  assert.doesNotMatch(instructions, /本地方法|通用方法/)
+  assert.match(instructions, /share.*files/)
+  assert.match(instructions, /Shell commands are disabled/)
+  const sent = c.selectSkills([key])
+  assert.equal(sent[key], c.readSkill(key))
   writeFileSync(join(root, '.agents/skills/review/SKILL.md'), '已变化')
   assert.throws(() => c.readSkill(key), /skill_changed/)
-  assert.doesNotMatch(c.instructions([{ skills: [key] }]), /本地方法|已变化/)
+  assert.match(sent[key], /---\nname: review\ndescription: 复核\n---\n本地方法/)
+  assert.deepEqual(c.selectSkills([key]), { [c.view().skills[1].id]: '已变化' })
+  assert.doesNotMatch(c.instructions(), /本地方法|已变化/)
   writeFileSync(configPath, '{"model":"other"}')
   assert.throws(() => c.view(), /unknown_model/)
 })

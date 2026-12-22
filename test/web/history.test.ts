@@ -1,7 +1,86 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bench, click } from '../support/browser.ts'
+import { bench, button, click } from '../support/browser.ts'
 import { frames, pauseStream } from '../support/completions.ts'
+
+test('满页上方阅读时新问答不挤走首条可见记录，跳到最新后继续跟随', async (t) => {
+  const { app, window } = await bench(t, () => frames('简单回复'))
+  const session = await app.sessions.create({ name: '跨页阅读' })
+  async function append(n: number) {
+    await session.send({ to: session.initialBranchId, text: '问题' + n })
+    await session.idle()
+  }
+  for (let i = 1; i <= 40; i++) await append(i)
+  const page = await window()
+  const chat = page.locator('.chat-scroll')
+  const atTop = () =>
+    chat.evaluate((e) => {
+      const top = e.getBoundingClientRect().top
+      const first = Array.from(e.querySelectorAll('[data-record]')).find(
+        (x) => x.getBoundingClientRect().bottom > top,
+      )
+      return {
+        record: first?.getAttribute('data-record'),
+        offset: Math.round((first?.getBoundingClientRect().top ?? 0) - top),
+      }
+    })
+  const scrollTo = async (fraction: number) =>
+    chat.evaluate(async (e, fraction) => {
+      e.scrollTop = (e.scrollHeight - e.clientHeight) * fraction
+      await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    }, fraction)
+  await page.getByText('问题40', { exact: true }).waitFor()
+  await scrollTo(0)
+  const first = await atTop()
+  assert.ok(first.record)
+  assert.equal(first.record, (await session.history({ current: session.initialBranchId }))[0].id)
+  await append(41)
+  const more = button(page, '查看新消息')
+  await more.waitFor()
+  await page.locator('.paging small').first().filter({ hasText: '/ 82' }).waitFor()
+  assert.deepEqual(await atTop(), first)
+  await append(42)
+  await page.locator('.paging small').first().filter({ hasText: '/ 84' }).waitFor()
+  assert.deepEqual(await atTop(), first)
+  await more.click()
+  await page.getByText('问题42', { exact: true }).waitFor()
+  await append(43)
+  await page.getByText('问题43', { exact: true }).waitFor()
+  await page.locator('.paging small').first().filter({ hasText: '/ 86' }).waitFor()
+  assert.ok(await chat.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight < 2))
+  assert.equal(await more.count(), 0)
+  await scrollTo(0.5)
+  const middle = await atTop()
+  await append(44)
+  await more.waitFor()
+  await page.locator('.paging small').first().filter({ hasText: '/ 88' }).waitFor()
+  assert.deepEqual(await atTop(), middle)
+  await more.click()
+  await page.getByText('问题44', { exact: true }).waitFor()
+
+  // A read of the newest rows may already be in flight when the user scrolls up.
+  const requested = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>()
+  await page.route('**/read', async (route) => {
+    if (route.request().postDataJSON().kind === 'history') {
+      requested.resolve()
+      await release.promise
+    }
+    await route.continue()
+  })
+  try {
+    await append(45)
+    await requested.promise
+    await scrollTo(0)
+    const anchor = await atTop()
+    release.resolve()
+    await more.waitFor()
+    await page.locator('.paging small').first().filter({ hasText: '/ 90' }).waitFor()
+    assert.deepEqual(await atTop(), anchor)
+  } finally {
+    release.resolve()
+  }
+})
 
 for (const stop of [false, true]) {
   test(`上下文保持选区，${stop ? '手动停止' : '答复完成'}后移除响应中标记`, async (t) => {

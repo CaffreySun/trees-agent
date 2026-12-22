@@ -13,6 +13,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Line } from '../core/index.ts'
 import { Composer } from './Composer.tsx'
+import { Fault } from './client.ts'
 import { useLoad } from './live.ts'
 import { RecordView } from './Record.tsx'
 import { levelText } from './thinking.ts'
@@ -220,23 +221,49 @@ function adjacentReply(line: Line, other?: Line) {
   )
 }
 type Offset = { before?: string; after?: string; around?: string }
-const positions = new Map<string, { cursor: Offset; anchor?: string; top: number; bottom: boolean }>()
+const limit = 80
+const positions = new Map<
+  string,
+  { cursor: Offset; anchor?: string; center?: string; top: number; bottom: boolean }
+>()
 function Chat() {
   const { snapshot: s, branch: b, space, read, inspect } = useTree()
   const scroll = useRef<HTMLDivElement>(null)
-  const [cursor, load] = useState<Offset>(() => positions.get(b.id)?.cursor ?? {})
+  const [{ cursor, visit }, load] = useState<{ cursor: Offset; visit: number }>(() => ({
+    cursor: positions.get(b.id)?.cursor ?? {},
+    visit: 0,
+  }))
   const fixed = !!(cursor.before || cursor.after || cursor.around)
   const [fresh, mark] = useState(false)
   const keepBottom = useRef(positions.get(b.id)?.bottom ?? true)
   const last = useRef<Line | undefined>(undefined)
   const { value: page, error } = useLoad<Page>(
-    b.id + JSON.stringify(cursor),
-    (signal) => read({ kind: 'history', selection: { current: b.id }, limit: 80, ...cursor }, signal),
+    b.id + '/' + visit,
+    async (signal) => {
+      const query = { kind: 'history', selection: { current: b.id }, limit, ...cursor }
+      // Center the page on the same record while reading above the bottom.
+      const center = () => (fixed || keepBottom.current ? undefined : positions.get(b.id)?.center)
+      const fetchPage = async (around?: string) => {
+        if (!around) return read<Page>(query, signal)
+        try {
+          return await read<Page>({ ...query, around }, signal)
+        } catch (e) {
+          // A replacement can remove the middle record.
+          if (!(e instanceof Fault && e.message === 'stale_point')) throw e
+          return read<Page>(query, signal)
+        }
+      }
+      const requested = center()
+      const result = await fetchPage(requested)
+      // The reader may have scrolled after the request left the browser.
+      const current = center()
+      return current === requested ? result : fetchPage(current)
+    },
     s.version,
   )
   const show = (p: Offset) => {
     positions.delete(b.id)
-    load(p)
+    load({ cursor: p, visit: visit + 1 })
     keepBottom.current = !p.after
     mark(false)
   }
@@ -253,11 +280,12 @@ function Chat() {
           host.scrollTop +=
             anchor.getBoundingClientRect().top - host.getBoundingClientRect().top - old.top
       }
-      if (end && last.current && end.id !== last.current.id)
+      if (!fixed && page.end < page.total) mark(true)
+      else if (end && last.current && end.id !== last.current.id)
         mark(host.scrollHeight - host.clientHeight - host.scrollTop >= 35)
     }
     last.current = end
-  }, [page, b.id])
+  }, [page, b.id, fixed])
   useEffect(() => {
     const host = scroll.current,
       content = host?.firstElementChild
@@ -271,7 +299,10 @@ function Chat() {
   function remember(inspecting = false) {
     const host = scroll.current
     if (!host || !page) return
-    keepBottom.current = !inspecting && host.scrollHeight - host.clientHeight - host.scrollTop < 35
+    keepBottom.current =
+      !inspecting &&
+      (fixed || page.end === page.total) &&
+      host.scrollHeight - host.clientHeight - host.scrollTop < 35
     const top = host.getBoundingClientRect().top
     const first = Array.from(host.querySelectorAll<HTMLElement>('[data-record]')).find(
       (x) => x.getBoundingClientRect().bottom > top,
@@ -279,6 +310,7 @@ function Chat() {
     if (keepBottom.current && !fixed) mark(false)
     positions.set(b.id, {
       cursor,
+      center: page.lines[limit / 2]?.id,
       anchor: first?.dataset.record,
       top: first ? first.getBoundingClientRect().top - top : 0,
       bottom: keepBottom.current,

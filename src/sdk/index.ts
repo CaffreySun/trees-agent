@@ -132,6 +132,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         initialState: state,
         model,
         modelTarget: config.modelTarget,
+        selectSkills: config.selectSkills,
         thinking: creating?.thinking,
         maxCalls: options.maxCalls,
         pageChars: options.pageChars,
@@ -176,7 +177,6 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       if (write) verify()
     }
     async function input(body: Input) {
-      if (body.skills) for (const skill of body.skills) config.readSkill(skill)
       if (body.mentions) {
         const ids = new Set((await tree.snapshot()).branches.map((b) => b.id))
         for (const m of body.mentions) {

@@ -135,6 +135,104 @@ function env(t: TestContext) {
   return { home, workspace, dataDir, trusted: true, connections: [{ id: 'local', ...fixture }] }
 }
 
+test('技能正文随发送保存，排队期间更新、重开、分叉与删除文件不改变原消息', async (t) => {
+  const options = env(t)
+  const dir = join(options.workspace, '.agents/skills/check')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'SKILL.md')
+  const update = (rule: string) =>
+    writeFileSync(file, '---\nname: 复核\ndescription: 核对\n---\n' + rule)
+  update('只检查金额')
+  const provider = capture(() => frames('收到'))
+  const boot = () => openTrees({ ...options, readOnly: true, fetch: provider.fetch })
+  let app = await boot()
+  t.after(() => app.close())
+  const key = (await app.workspace()).skills[0].id
+  let session = await app.sessions.create({ name: '技能版本' })
+  const branch = session.initialBranchId
+  await session.control({ branch, kind: 'stop', guard: await session.guard(branch, 'stop') })
+  const input = { to: branch, text: '昨天的任务', skills: [key], operationId: 'selected' }
+  const queued = await session.send(input)
+  await session.idle()
+  assert.equal((await session.delivery(queued.messageId)).state, 'queued')
+  assert.doesNotMatch(JSON.stringify(await session.delivery(queued.messageId)), /只检查金额/)
+  assert.doesNotMatch(JSON.stringify(await app.workspace()), /只检查金额/)
+  update('只检查日期')
+  await app.close()
+  app = await boot()
+  session = await app.sessions.open(session.id)
+  const latest = (await app.workspace()).skills[0].id
+  assert.notEqual(latest, key)
+  await session.control({ branch, kind: 'drain', guard: await session.guard(branch, 'drain') })
+  await session.idle()
+  const sent = (index: number) => JSON.stringify(provider.packets[index]?.messages)
+  assert.equal(provider.packets.length, 1)
+  assert.match(sent(0), /只检查金额/)
+  assert.doesNotMatch(sent(0), /只检查日期/)
+  const [first, reply] = await session.history({ current: branch })
+  const fork = await session.fork({ from: { current: branch, record: reply.id } })
+  await session.send({ to: fork.branchId, text: '普通消息' })
+  await session.idle()
+  assert.match(sent(1), /只检查金额/)
+  assert.doesNotMatch(sent(1), /只检查日期/)
+  // The original window can still have the old menu entry at send time.
+  await session.send({ to: branch, text: '今天的任务', skills: [key] })
+  await session.idle()
+  assert.deepEqual((await session.history({ current: branch }))[2].skills, [latest])
+  const users = provider.packets[2].messages.filter((m) => m.role === 'user')
+  assert.match(users[0].content, /只检查金额/)
+  assert.doesNotMatch(users[0].content, /只检查日期/)
+  assert.match(users[1].content, /只检查日期/)
+  assert.doesNotMatch(users[1].content, /只检查金额/)
+  assert.doesNotMatch(provider.packets[2].messages[0].content, /只检查金额|只检查日期/)
+  rmSync(file)
+  assert.deepEqual(await session.send(input), queued)
+  await session.send({ to: branch, text: '继续' })
+  await session.idle()
+  assert.match(sent(3), /只检查金额.*只检查日期/)
+  assert.equal((await session.snapshot()).branches[0].queue.length, 0)
+  await session.control({
+    branch,
+    kind: 'replace',
+    mode: 'omit',
+    guard: await session.guard(branch, 'replace'),
+    range: { view: first.source, firstSegment: first.segment, lastSegment: first.segment },
+  })
+  await session.send({ to: branch, text: '只保留第二版' })
+  await session.idle()
+  assert.doesNotMatch(sent(4), /只检查金额/)
+  assert.match(sent(4), /只检查日期/)
+})
+
+test('同名技能只读原来源的版本，分叉任务随消息使用，未选择的任务不注入正文', async (t) => {
+  const options = env(t)
+  for (const directory of [options.home, options.workspace]) {
+    const dir = join(directory, '.agents/skills/review')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'SKILL.md'),
+      '---\nname: 复核\ndescription: 核对\n---\n' +
+        (directory === options.home ? '全局正文' : '项目正文'),
+    )
+  }
+  const f = capture(() => frames('已复核'))
+  const app = await openTrees({ ...options, readOnly: true, fetch: f.fetch })
+  t.after(() => app.close())
+  const s = await app.sessions.create({ name: '选择来源' })
+  const skill = (await app.workspace()).skills.find((x) => x.source === 'project')
+  assert.ok(skill)
+  const start = s.initialBranchId
+  await s.fork({ from: { start }, task: { text: '带技能', skills: [skill.id] } })
+  await s.idle()
+  assert.match(JSON.stringify(f.packets[0].messages.filter((m) => m.role === 'user')), /项目正文/)
+  assert.doesNotMatch(JSON.stringify(f.packets[0]), /全局正文/)
+  rmSync(join(options.workspace, '.agents/skills/review/SKILL.md'))
+  await assert.rejects(s.send({ to: start, text: '不能跳到全局', skills: [skill.id] }))
+  await s.send({ to: start, text: '普通对话' })
+  await s.idle()
+  assert.doesNotMatch(JSON.stringify(f.packets[1]), /全局正文|项目正文/)
+})
+
 test('普通对话先说明会话树和分工，提到分支不等于投递，未发生的异常不占用指引', async (t) => {
   const f = capture(() => frames('周六读书会'))
   const app = await openTrees({ ...env(t), readOnly: true, fetch: f.fetch })

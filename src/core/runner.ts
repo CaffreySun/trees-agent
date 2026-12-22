@@ -46,7 +46,7 @@ function register(
   for (const key of batch) {
     const m = d.edit('deliveries', key)
     requireThat(m.to === branch && m.state === 'queued', 'invalid_queue')
-    const { to: _, receivedAt: __, state: ___, sentAt: ____, ...input } = m
+    const { to: _, receivedAt: __, state: ___, sentAt: ____, skillBodies: _skills, ...input } = m
     if (byReference) delete input.attachments
     add(d, b, { ...input, ...(byReference ? referenceBody(m.text) : {}), kind: 'message' })
     m.receivedAs = byReference ? 'reference' : 'text'

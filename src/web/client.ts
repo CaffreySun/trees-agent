@@ -261,7 +261,7 @@ export const codeText: Record<string, string> = {
   model_target_changed: '模型服务已变化或旧目标未记录，请先切换模型并核对服务地址。',
   settings_too_large: '设置将超过 1 MiB。原配置已保留，可尝试使用临时连接。',
   settings_changed: '配置已改变，请重新核对。',
-  skill_changed: '技能文件有更新，请重新选择。',
+  missing_skill: '找不到所选技能，请移除或选择其他技能。',
   missing_path: '所选路径已不存在，请重新选择。',
   missing_attachment: '附件已不存在，请移除后重新添加。',
   invalid_attachment: '附件信息有误，请重新添加。',

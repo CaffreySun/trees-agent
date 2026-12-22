@@ -61,6 +61,7 @@ test('只允许项目选择已授权的模型，指令和技能保留来源与�
   )
   writeFileSync(join(root, '.agents/skills/review/SKILL.md'), '已变化')
   assert.throws(() => c.readSkill(key), /skill_changed/)
+  assert.doesNotMatch(c.instructions([{ skills: [key] }]), /本地方法|已变化/)
   writeFileSync(configPath, '{"model":"other"}')
   assert.throws(() => c.view(), /unknown_model/)
 })

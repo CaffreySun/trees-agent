@@ -89,7 +89,7 @@ export async function createTreesCore(options: Options) {
       return db.command(operationId, { kind: 'send', ...body }, (d) => {
         if (modelGuard !== undefined)
           requireThat(guard(d, body.to, 'model', options) === modelGuard, 'model_changed')
-        return enqueue(d, body)
+        return enqueue(d, body, undefined, options.selectSkills)
       })
     },
     async snapshot() {
@@ -129,7 +129,8 @@ export async function createTreesCore(options: Options) {
       return referenceProgress(db.state, messageId)
     },
     async delivery(messageId: string) {
-      return structuredClone(db.state.get('deliveries', messageId))
+      const { skillBodies: _, ...delivery } = db.state.get('deliveries', messageId)
+      return structuredClone(delivery)
     },
     async guard(branch: string, kind: Control['kind'], target?: string) {
       return guard(db.state, branch, kind, options, target)

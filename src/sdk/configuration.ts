@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
-import type { Input } from '../core/index.ts'
+import type { Line } from '../core/index.ts'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
 import { checkedRetry, type Profile, selectDefault } from '../policy/connections.ts'
 import { permitsPath } from '../policy/files.ts'
@@ -155,7 +155,7 @@ export async function openConfiguration(options: Configuration, profiles = conne
       : []),
   ]
   function list() {
-    const skills = new Map<string, Skill & { path: string }>()
+    const skills = new Map<string, Skill & { body: string }>()
     if (!trusted) return skills
     for (const item of sources) {
       const folder = controlPath(item.dir, '.agents/skills')
@@ -170,7 +170,7 @@ export async function openConfiguration(options: Configuration, profiles = conne
         const name = /^name:\s*(.+)$/m.exec(body)?.[1]?.trim() || entry.name
         const description = /^description:\s*(.+)$/m.exec(body)?.[1]?.trim() || ''
         const uid = item.source + '/' + entry.name + '@' + fingerprint(body).slice(0, 16)
-        skills.set(uid, { id: uid, name, description, source: item.source, path })
+        skills.set(uid, { id: uid, name, description, source: item.source, body })
       }
     }
     return skills
@@ -178,7 +178,21 @@ export async function openConfiguration(options: Configuration, profiles = conne
   function readSkill(key: string) {
     const skill = list().get(key)
     requireThat(skill, 'skill_changed', key)
-    return file(skill.path)
+    return skill.body
+  }
+  function selectSkills(keys: string[]) {
+    const available = list()
+    const location = (key: string) => key.replace(/@[0-9a-f]{16}$/, '')
+    const byLocation = new Map([...available.values()].map((s) => [location(s.id), s]))
+    return Object.fromEntries(
+      keys.map((key) => {
+        // The menu may predate an edit. Match only the same source and directory,
+        // and use the ID and body from one read at send time.
+        const skill = /@[0-9a-f]{16}$/.test(key) && byLocation.get(location(key))
+        requireThat(skill, 'missing_skill', key)
+        return [skill.id, skill.body]
+      }),
+    )
   }
   function instructionList() {
     if (!trusted) return []
@@ -189,10 +203,13 @@ export async function openConfiguration(options: Configuration, profiles = conne
         return { path, source: x.source }
       })
   }
-  function instructions(records: Pick<Input, 'skills'>[]) {
+  function instructions(records: Pick<Line, 'skills' | 'skillBodies'>[]) {
     checkData()
     requireThat(trusted, 'untrusted_workspace')
-    const selected = new Set(records.flatMap((x) => x.skills ?? []))
+    const available = list()
+    // Older messages stored only a version ID. Never substitute a newer body
+    // for a missing historical version, or block unrelated messages on it.
+    const legacy = new Set(records.flatMap((x) => (x.skillBodies ? [] : (x.skills ?? []))))
     return [
       'Workspace ' +
         root +
@@ -207,8 +224,11 @@ export async function openConfiguration(options: Configuration, profiles = conne
       'Diagnose tool errors before retrying. Change approach after repeated failures. If a prerequisite is missing, explain the blocker and wait for the user to supply it.',
       ...instructionList().map((x) => x.source + ' AGENTS.md\n' + file(x.path)),
       'Use read with the full skill:// URI to load an available skill as needed.',
-      ...[...list().values()].map((x) => 'skill://' + x.id + ' ' + x.name + ' ' + x.description),
-      ...[...selected].map((key) => 'Selected skill ' + key + '\n' + readSkill(key)),
+      ...[...available.values()].map((x) => 'skill://' + x.id + ' ' + x.name + ' ' + x.description),
+      ...[...legacy].flatMap((key) => {
+        const skill = available.get(key)
+        return skill ? ['Selected skill ' + key + '\n' + skill.body] : []
+      }),
     ].join('\n')
   }
   const details = () => ({
@@ -219,10 +239,21 @@ export async function openConfiguration(options: Configuration, profiles = conne
     allowShell,
     readOnly,
     instructions: instructionList(),
-    skills: [...list().values()].map(({ path: _, ...skill }) => skill),
+    skills: [...list().values()].map(({ body: _, ...skill }) => skill),
   })
   const models = await modelConfiguration(options, profiles, data, checkData, details, root)
-  return { ...models, readOnly, allowShell, data, checkData, workspaceId, root, readSkill, instructions }
+  return {
+    ...models,
+    readOnly,
+    allowShell,
+    data,
+    checkData,
+    workspaceId,
+    root,
+    readSkill,
+    selectSkills,
+    instructions,
+  }
 }
 
 // No workspace, project settings, instruction or skill discovery is needed on the home screen.

@@ -23,6 +23,8 @@ export interface Route {
   source: Id
 }
 export interface Delivery extends Input {
+  /** Explicit skill contents captured by the host at acceptance, keyed by version. */
+  skillBodies?: Record<string, string>
   messageId: Id
   to: Id
   actor: 'user' | 'agent'
@@ -106,6 +108,7 @@ export interface Options {
   modelInfo?: (model: string) => { provider: string; model: string }
   defaultThinking?: (model: string) => Thinking | undefined
   maxBatchBytes?: (model: string) => number | undefined
+  selectSkills?: (keys: string[]) => Record<string, string>
   generate?: (material: Material, signal: AbortSignal) => Promise<string>
   execute?: (turn: Turn) => Promise<void>
 }
@@ -175,6 +178,7 @@ export interface Item extends Input {
   reference?: Interval
 }
 export interface Line extends Item {
+  skillBodies?: Delivery['skillBodies']
   inProgress?: boolean
   node: Id
   source: Id

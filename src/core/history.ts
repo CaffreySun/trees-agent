@@ -22,6 +22,7 @@ export function enqueue(
     sentAt: Route
     reference?: import('./types.ts').Interval
   },
+  selectSkills?: Options['selectSkills'],
 ) {
   const { to, text, skills, mentions, attachments } = message
   checkAttachments(attachments)
@@ -29,7 +30,10 @@ export function enqueue(
   const messageId = id()
   const delivery: Delivery = { messageId, actor: 'user', to, text, state: 'queued', ...source }
   if (delivery.reference) delivery.reference = restrict(d, delivery.reference)
-  if (skills) delivery.skills = structuredClone(skills)
+  if (skills?.length && selectSkills) {
+    delivery.skillBodies = selectSkills(skills)
+    delivery.skills = Object.keys(delivery.skillBodies)
+  } else if (skills) delivery.skills = structuredClone(skills)
   if (mentions) delivery.mentions = structuredClone(mentions)
   if (attachments?.length) delivery.attachments = structuredClone(attachments)
   d.put('deliveries', messageId, delivery)
@@ -170,6 +174,7 @@ export function fork(
           d,
           { ...(typeof task === 'string' ? { text: task } : task), to: branchId },
           sender ? { actor: 'agent', from: sender.id, sentAt: at(d, sender) } : undefined,
+          options.selectSkills,
         )
       : {}
   return { branchId, ...sent }

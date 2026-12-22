@@ -63,7 +63,12 @@ function notice(record: string, call: string) {
   )
 }
 export function requestRecords(s: View, source: string) {
-  return retained(history(s, { source }))
+  const lines = retained(history(s, { source }))
+  for (const line of lines) {
+    if (line.messageId && line.skills?.length)
+      line.skillBodies = s.get('deliveries', line.messageId).skillBodies
+  }
+  return lines
 }
 export function retained(records: Line[]) {
   return records.map((r) =>

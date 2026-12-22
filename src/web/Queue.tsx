@@ -3,7 +3,7 @@ import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import type { Attachment, Delivery } from '../core/index.ts'
 import { AttachmentItems } from './Attachments.tsx'
 import { PendingCompression } from './Compression.tsx'
-import { describe, request } from './client.ts'
+import { describe, request, uncertain } from './client.ts'
 import { useLoad } from './live.ts'
 import type { Branch } from './types.ts'
 import {
@@ -128,6 +128,7 @@ function Pending({ operationId }: { operationId: string }) {
       dispatch({ type: 'ack', operationId })
     } catch (e) {
       notify(describe(e))
+      if (item.state === 'failed' && uncertain(e)) dispatch({ type: 'uncertain', operationId })
       check((x) => x + 1)
     } finally {
       setSending(false)
@@ -145,10 +146,11 @@ function Pending({ operationId }: { operationId: string }) {
               : '正在核对'}{' '}
         · {previewText(item.draft)}
       </span>
-      <CopyText text={item.draft.text} />
-      {code === 'not_found' && item.state === 'checking' && (
+      {item.draft.text && <CopyText text={item.draft.text} />}
+      {((code === 'not_found' && item.state === 'checking') ||
+        (item.state === 'failed' && !!item.draft.attachments?.length)) && (
         <button type="button" disabled={sending || !writable} onClick={confirm}>
-          {operationId.endsWith('.first') ? '确认发送首条' : '重试'}
+          {item.state === 'checking' && operationId.endsWith('.first') ? '确认发送首条' : '重试'}
         </button>
       )}
       {item.state === 'checking' && (

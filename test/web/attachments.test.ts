@@ -410,6 +410,79 @@ for (const text of ['', '相同正文']) {
   })
 }
 
+for (const lost of [false, true]) {
+  test(`只重试未投递的附件消息，保留下方新草稿 · ${lost ? '重试时丢回执' : '正常回执'}`, async (t) => {
+    const { app, window, provider } = await bench(t)
+    const session = await app.sessions.create({ name: '未投递的文件' })
+    const branch = session.initialBranchId
+    const page = await window()
+    const input = page.getByRole('textbox', { name: '消息', exact: true })
+    const first = Promise.withResolvers<void>(),
+      ready = Promise.withResolvers<void>()
+    const ids: string[] = []
+    let lookups = 0
+    await page.route('**/commands', async (route) => {
+      ids.push(route.request().postDataJSON().operationId)
+      if (ids.length === 1) {
+        first.resolve()
+        await ready.promise
+      } else if (lost) {
+        await route.fetch()
+        await route.abort()
+        return
+      }
+      await route.continue()
+    })
+    await page.route('**/operations/*', async (route) => {
+      if (++lookups === 1) await route.abort()
+      else await route.continue()
+    })
+    const attach = async (name: string) => {
+      await drop(input, [file(name, 'text/plain', name)])
+      await page.locator('.compose .attachment-item:not([data-status])').getByText(name).waitFor()
+    }
+    const text = lost ? '核对清单' : ''
+    await attach('清单.txt')
+    await input.fill(text)
+    await click(page, '发送消息')
+    try {
+      await first.promise
+      await input.fill('这句话是我接着写的')
+      await attach('下一份.txt')
+      await session.control({
+        kind: 'model',
+        model: 'B',
+        branch,
+        guard: await session.guard(branch, 'model'),
+      })
+      await button(page, '切换模型').filter({ hasText: 'small' }).waitFor()
+    } finally {
+      ready.resolve()
+    }
+    const row = page.locator('.queue-row').filter({ hasText: '未投递' })
+    await row.waitFor()
+    assert.equal(provider.packets.length, 0)
+    const retry = row.getByRole('button', { name: '重试', exact: true })
+    assert.equal(await retry.count(), 1)
+    if (!text) assert.equal(await row.getByRole('button', { name: '复制正文' }).count(), 0)
+    await retry.click()
+    await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+    await page.locator('.queue-row').waitFor({ state: 'hidden' })
+    assert.equal(await input.inputValue(), '这句话是我接着写的')
+    assert.deepEqual(await page.locator('.compose .attachment-meta b').allTextContents(), ['下一份.txt'])
+    assert.equal(provider.packets.length, 1)
+    assert.equal(ids.length, 2)
+    assert.equal(ids[0], ids[1])
+    assert.equal(lookups, lost ? 2 : 0)
+    const [line] = await session.history({ current: branch })
+    assert.equal(line.text, text)
+    assert.deepEqual(
+      line.attachments?.map((a) => a.name),
+      ['清单.txt'],
+    )
+  })
+}
+
 test('发送回执丢失时保留待核对状态，核对原投递后不重复发送', async (t) => {
   const { app, window, provider } = await bench(t)
   const session = await app.sessions.create({ name: '回执丢失' })

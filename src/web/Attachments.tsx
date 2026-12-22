@@ -2,7 +2,7 @@ import { FileText, Image as ImageIcon, LoaderCircle, RotateCcw, X } from 'lucide
 import { type ClipboardEvent, type DragEvent, useEffect, useMemo, useState } from 'react'
 import type { Attachment, AttachmentKind } from '../core/index.ts'
 import { attachmentBlob, describe, uploadAttachment } from './client.ts'
-import type { LocalFile, LocalTarget } from './state/input.ts'
+import { type LocalFile, type LocalTarget, orderedAttachments } from './state/input.ts'
 import type { Space } from './types.ts'
 import { Icon, Modal, useDialogs, useSite } from './ui.tsx'
 
@@ -156,57 +156,63 @@ export function AttachmentItems({
   if (!files?.length && !attachments?.length) return null
   return (
     <ul className="attachments" aria-label={label}>
-      {files?.map((file) => (
-        <li
-          className={'attachment-item' + (file.status === 'failed' ? ' failed' : '')}
-          key={file.key}
-          data-status={file.status}
-        >
-          <LocalThumb file={file} preview={preview} />
-          <span className="attachment-meta">
-            <b className="cut" title={file.name}>
-              {file.name}
-            </b>
-            <small className={file.status === 'failed' ? 'negative' : 'muted'}>
-              {file.status === 'failed'
-                ? '上传失败：' + (file.error || '请重试')
-                : '上传中… ' + formatSize(file.size)}
-            </small>
-          </span>
-          {file.status === 'failed' && onRetry && (
-            <Icon label={'重试上传 ' + file.name} onClick={() => onRetry(file.key)}>
-              <RotateCcw />
-            </Icon>
-          )}
-          {onRemove && (
-            <Icon label={'移除 ' + file.name} onClick={() => onRemove(file.key)}>
-              <X />
-            </Icon>
-          )}
-        </li>
-      ))}
-      {attachments?.map((attachment) => (
-        <li className="attachment-item" key={attachment.id}>
-          {attachment.kind === 'image' ? (
-            <RemoteImage space={space ?? active} attachment={attachment} preview={preview} />
-          ) : (
-            <span className="attachment-thumb file" aria-hidden="true">
-              <FileText />
+      {orderedAttachments({ files, attachments }).map((item) => {
+        if ('key' in item) {
+          const file = item
+          return (
+            <li
+              className={'attachment-item' + (file.status === 'failed' ? ' failed' : '')}
+              key={file.key}
+              data-status={file.status}
+            >
+              <LocalThumb file={file} preview={preview} />
+              <span className="attachment-meta">
+                <b className="cut" title={file.name}>
+                  {file.name}
+                </b>
+                <small className={file.status === 'failed' ? 'negative' : 'muted'}>
+                  {file.status === 'failed'
+                    ? '上传失败：' + (file.error || '请重试')
+                    : '上传中… ' + formatSize(file.size)}
+                </small>
+              </span>
+              {file.status === 'failed' && onRetry && (
+                <Icon label={'重试上传 ' + file.name} onClick={() => onRetry(file.key)}>
+                  <RotateCcw />
+                </Icon>
+              )}
+              {onRemove && (
+                <Icon label={'移除 ' + file.name} onClick={() => onRemove(file.key)}>
+                  <X />
+                </Icon>
+              )}
+            </li>
+          )
+        }
+        const attachment = item
+        return (
+          <li className="attachment-item" key={attachment.id}>
+            {attachment.kind === 'image' ? (
+              <RemoteImage space={space ?? active} attachment={attachment} preview={preview} />
+            ) : (
+              <span className="attachment-thumb file" aria-hidden="true">
+                <FileText />
+              </span>
+            )}
+            <span className="attachment-meta">
+              <b className="cut" title={attachment.name}>
+                {attachment.name}
+              </b>
+              <small className="muted">{formatSize(attachment.size)}</small>
             </span>
-          )}
-          <span className="attachment-meta">
-            <b className="cut" title={attachment.name}>
-              {attachment.name}
-            </b>
-            <small className="muted">{formatSize(attachment.size)}</small>
-          </span>
-          {onRemoveAttachment && (
-            <Icon label={'移除 ' + attachment.name} onClick={() => onRemoveAttachment(attachment.id)}>
-              <X />
-            </Icon>
-          )}
-        </li>
-      ))}
+            {onRemoveAttachment && (
+              <Icon label={'移除 ' + attachment.name} onClick={() => onRemoveAttachment(attachment.id)}>
+                <X />
+              </Icon>
+            )}
+          </li>
+        )
+      })}
     </ul>
   )
 }

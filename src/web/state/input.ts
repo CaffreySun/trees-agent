@@ -3,6 +3,7 @@ import type { CommandBody } from '../../protocol/index.ts'
 
 export interface LocalFile {
   key: string
+  position?: number
   name: string
   size: number
   mime: string
@@ -96,35 +97,38 @@ type CompressionEvent =
   | { type: 'compressProblem'; branch: string; operationId: string; problem: string }
   | { type: 'compressAck' | 'compressFail' | 'compressDrop'; branch: string; operationId: string }
 type Fields = { files?: LocalFile[]; attachments?: Attachment[] }
+// The wire format contains only completed attachments. While uploading, keep
+// each local file's place among them, including across retries and removals.
+export function orderedAttachments({ files, attachments }: Fields) {
+  const items: (LocalFile | Attachment)[] = [...(attachments ?? [])]
+  for (const file of files ?? []) items.splice(file.position ?? items.length, 0, file)
+  return items
+}
 function updateFields<T extends Fields>(draft: T, event: AttachmentEvent): T {
-  let files = draft.files
-  let attachments = draft.attachments
-  if (event.type === 'attach') {
-    files = [...(files ?? []), ...event.files]
-    return { ...draft, files }
+  const items = orderedAttachments(draft)
+  if (event.type === 'attach') items.push(...event.files)
+  else if (event.type === 'remove-attachment') {
+    const at = items.findIndex((x) => 'id' in x && x.id === event.id)
+    if (at === -1) return draft
+    items.splice(at, 1)
+  } else {
+    const at = items.findIndex((x) => 'key' in x && x.key === event.key)
+    const file = items[at]
+    if (!file || !('key' in file)) return draft
+    if (event.type === 'remove-file') items.splice(at, 1)
+    else if (event.type === 'uploaded') items[at] = event.attachment
+    else
+      items[at] = {
+        ...file,
+        status: event.type === 'upload-failed' ? 'failed' : 'uploading',
+        error: event.type === 'upload-failed' ? event.error : undefined,
+      }
   }
-  if (event.type === 'upload-failed' || event.type === 'upload-retry') {
-    if (!files?.some((f) => f.key === event.key)) return draft
-    files = files.map((f) =>
-      f.key === event.key
-        ? {
-            ...f,
-            status: event.type === 'upload-failed' ? ('failed' as const) : ('uploading' as const),
-            ...(event.type === 'upload-failed' ? { error: event.error } : { error: undefined }),
-          }
-        : f,
-    )
-  } else if (event.type === 'uploaded') {
-    if (!files?.some((f) => f.key === event.key)) return draft
-    files = files.filter((f) => f.key !== event.key)
-    attachments = [...(attachments ?? [])]
-    if (!attachments.some((a) => a.id === event.attachment.id)) attachments.push(event.attachment)
-  } else if (event.type === 'remove-file') {
-    if (!files?.some((f) => f.key === event.key)) return draft
-    files = files.filter((f) => f.key !== event.key)
-  } else if (event.type === 'remove-attachment') {
-    if (!attachments?.some((a) => a.id === event.id)) return draft
-    attachments = attachments.filter((a) => a.id !== event.id)
+  const files: LocalFile[] = [],
+    attachments: Attachment[] = []
+  for (const item of items) {
+    if ('key' in item) files.push({ ...item, position: files.length + attachments.length })
+    else if (!attachments.some((a) => a.id === item.id)) attachments.push(item)
   }
   const next = { ...draft }
   if (files?.length) next.files = files
@@ -143,15 +147,7 @@ function patchTarget(prev: Local, event: AttachmentEvent): Local {
   }
   const workspace = event.target.workspace
   const current = prev.openings[workspace] ?? { name: '', task: '' }
-  const fields = updateFields(
-    { text: current.task, attachments: current.attachments, files: current.files },
-    event,
-  )
-  const opening: Opening = { ...current }
-  if (fields.files) opening.files = fields.files
-  else delete opening.files
-  if (fields.attachments) opening.attachments = fields.attachments
-  else delete opening.attachments
+  const opening = updateFields(current, event)
   return { ...prev, openings: { ...prev.openings, [workspace]: opening } }
 }
 export function outgoing(draft: Pick<Input, 'text' | 'skills' | 'mentions' | 'attachments'>): Input {

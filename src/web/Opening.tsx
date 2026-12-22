@@ -5,7 +5,7 @@ import { AttachmentItems, useAttachmentInput } from './Attachments.tsx'
 import { command, describe, Fault, request, sessionPath, uncertain } from './client.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
-import { failedFiles, type Opening, uploadingFiles } from './state/input.ts'
+import { failedFiles, type Opening, orderedAttachments, uploadingFiles } from './state/input.ts'
 import type { Space } from './types.ts'
 import { Icon, Modal, useDialogs, useSite } from './ui.tsx'
 
@@ -53,10 +53,7 @@ function useOpening(target: Space) {
   const prepare = (change: Partial<Opening>) =>
     dispatch({ type: 'prepare', workspace, value: { ...draft, model, ...change } })
   const first = !!(task.trim() || draft.files?.length || draft.attachments?.length)
-  const fallback =
-    draft.attachments?.[0]?.name ??
-    draft.files?.[0]?.name ??
-    Array.from(task.trim().split(/\r?\n/)[0]).slice(0, 28).join('')
+  const fallback = orderedAttachments(draft)[0]?.name ?? task.trim().split(/\r?\n/)[0]
   const title = name.trim() || Array.from(fallback).slice(0, 28).join('')
   const disabled =
     !title ||

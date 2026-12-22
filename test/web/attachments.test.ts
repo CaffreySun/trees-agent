@@ -134,6 +134,85 @@ for (const stage of ['首页', '已上传', '上传中', '上传失败']) {
   })
 }
 
+for (const stage of ['先完成第二个', '重试第一个', '先完成第一个']) {
+  test(`批量附件在预览、消息与模型中始终按拖入顺序排列 · ${stage}`, async (t) => {
+    const { app, window, provider } = await bench(t)
+    const session = await app.sessions.create({ name: '附件顺序' })
+    const page = await window()
+    const input = page.getByRole('textbox', { name: '消息', exact: true })
+    const release = Promise.withResolvers<void>()
+    const names = ['first.txt', 'second.txt']
+    const slow = stage === '先完成第一个' ? 1 : 0
+    await page.route('**/v1/attachments**', async (route) => {
+      if (new URL(route.request().url()).searchParams.get('name') === names[slow]) {
+        if (stage === '重试第一个' && !retried) return route.abort()
+        await release.promise
+      }
+      return route.continue()
+    })
+    let retried = false
+    const compose = page.locator('.compose')
+    try {
+      await drop(input, [
+        file(names[0], 'text/plain', '第一份内容'),
+        file(names[1], 'text/plain', '第二份内容'),
+      ])
+      await compose
+        .locator('.attachment-item:not([data-status])')
+        .getByText(names[1 - slow])
+        .waitFor()
+      assert.deepEqual(await compose.locator('.attachment-meta b').allTextContents(), names)
+      if (stage === '重试第一个') {
+        retried = true
+        await click(page, '重试上传 first.txt')
+      }
+    } finally {
+      release.resolve()
+    }
+    await compose.locator('.attachment-item:not([data-status])').nth(1).waitFor()
+    assert.deepEqual(await compose.locator('.attachment-meta b').allTextContents(), names)
+    await input.fill('只看第一个文件')
+    await click(page, '发送消息')
+    await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+    const [message] = await session.history({ current: session.initialBranchId })
+    assert.deepEqual(
+      message.attachments?.map((a) => a.name),
+      names,
+    )
+    assert.match(JSON.stringify(provider.packets[0].messages), /第一份内容.*第二份内容/)
+  })
+}
+
+test('新会话分次添加文件并在上传中移除前项，剩余位置和默认标题仍按拖入顺序', async (t) => {
+  const { window, provider } = await bench(t)
+  const page = await window()
+  const task = page.getByLabel('新会话任务')
+  const release = Promise.withResolvers<void>()
+  await page.route('**/v1/attachments**', async (route) => {
+    if (route.request().url().includes('slow.txt')) await release.promise
+    await route.continue()
+  })
+  try {
+    await drop(task, [file('remove.txt', 'text/plain', '去掉'), file('slow.txt', 'text/plain', '先读')])
+    await page.locator('.attachment-item:not([data-status])').getByText('remove.txt').waitFor()
+    await click(page, '移除 remove.txt')
+    await drop(task, [file('last.txt', 'text/plain', '后读')])
+    await page.locator('.attachment-item:not([data-status])').getByText('last.txt').waitFor()
+    assert.deepEqual(await page.locator('.attachment-meta b').allTextContents(), [
+      'slow.txt',
+      'last.txt',
+    ])
+  } finally {
+    release.resolve()
+  }
+  await page.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
+  await task.press('Enter')
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  await button(page, 'slow.txt').waitFor()
+  assert.match(JSON.stringify(provider.packets[0].messages), /先读.*后读/)
+  assert.doesNotMatch(JSON.stringify(provider.packets[0].messages), /remove\.txt/)
+})
+
 test('已有分支可粘贴截图、拖入文件并移除，发送后清空且模型读取保留附件', async (t) => {
   const { app, window, provider } = await bench(t)
   const session = await app.sessions.create({ name: '附件输入' })

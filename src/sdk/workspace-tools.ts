@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
@@ -252,8 +253,9 @@ export function workspaceTools(directory: string, options: Permissions) {
               checkWrite()
               if (name === 'edit') {
                 requireThat(before, 'read_before_edit')
-                const text = readRegular(path).toString('utf8')
-                uniqueEdits(text, args.edits)
+                const contents = readRegular(path)
+                requireThat(isUtf8(contents), 'unsupported_file', 'edit requires UTF-8 text')
+                uniqueEdits(contents.toString('utf8'), args.edits)
               }
             }
             let expected = before

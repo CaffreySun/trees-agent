@@ -40,6 +40,28 @@ test('命令必须等本次批准，批准之前撤销或取消不产生副作�
   await run.execute('3', { command })
   assert.equal(readFileSync(join(root, 'output'), 'utf8'), 'ok\n')
 })
+test('局部编辑拒绝损坏非 UTF-8 字节，合法的替换字符与 BOM 原样保留', async (t) => {
+  const { root, tools } = sandbox(t)
+  const branch = tools.forBranch('edit')
+  for (const [path, bytes, valid] of [
+    ['gbk.txt', Buffer.from('d6d0cec40a6e3d310a', 'hex'), false],
+    ['invalid.txt', Buffer.from('6e3d310ae4b8', 'hex'), false],
+    ['utf8.txt', Buffer.from('\ufeff中文\ufffd\r\nn=1\r\n'), true],
+  ] as const) {
+    const target = join(root, path)
+    writeFileSync(target, bytes)
+    await branch.read.execute('read', { path })
+    const edited = branch.edit.execute('edit', { path, edits: [{ oldText: 'n=1', newText: 'n=2' }] })
+    if (valid) {
+      await edited
+      assert.deepEqual(readFileSync(target), Buffer.from('\ufeff中文\ufffd\r\nn=2\r\n'))
+    } else {
+      await assert.rejects(edited, /unsupported_file/)
+      assert.deepEqual(readFileSync(target), bytes)
+    }
+  }
+})
+
 test('两条分支先读后改只允许一条生效，文件版本变化要重新读取，新文件不能覆盖', async (t) => {
   const { root, tools } = sandbox(t)
   const a = tools.forBranch('a'),

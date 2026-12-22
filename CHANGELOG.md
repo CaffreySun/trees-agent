@@ -8,7 +8,7 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 - Unfinished manual summaries keep their instructions in memory. If saving a stop fails, Trees reuses a completed summary when available. 未生效的手动摘要任务只在内存中保留选区、重点和接收分支。停止状态保存失败时，已有摘要可直接复用。
 - Attachments stay with the intended project and keep their original order. Retrying a failed message leaves the next draft intact. 附件上传到新会话所属的项目，发送顺序与添加顺序一致。重试失败消息时保留下一条草稿。
 - Trees saves the selected skill text locally with each message. Queued work keeps that version. Typing `/` or `@` right after Chinese text keeps it literal, and summaries preserve the identity of selected branches. 所选技能的正文随消息保存在本地，排队任务沿用发送时的版本。输入中文路径或邮箱时减少误触候选，生成摘要时能区分引用的同名分支。
-- Session order tracks conversation activity. Search results identify matching fields and refresh as records change. Paged command output shows the exit code. 会话顺序随对话更新。搜索结果标明命中位置并随记录刷新。分页查看命令输出时也能看到退出码。
+- Session order tracks conversation activity. The search tool reports matching fields. Open searches refresh as records change. Paged command output shows the exit code. 会话顺序随对话更新。搜索工具返回命中字段，已打开的搜索窗口随记录刷新。分页查看命令输出时也能看到退出码。
 - New messages preserve your reading position. Open sidebars block keyboard actions on covered controls, and assistive technology can identify the highlighted suggestion. 新消息到达时保留阅读位置。键盘不能再触发侧栏遮住的控件，辅助功能可以识别高亮的候选项。
 - File edits reject invalid UTF-8. Trees verifies replacement files before overwriting originals and checks for missing execution and delivery records when reopening a session. 编辑工具拒绝改写无效的 UTF-8 文件。覆盖文件前先校验新内容，重开会话时检查历史引用的执行和投递记录是否缺失。
 

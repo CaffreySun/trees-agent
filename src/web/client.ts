@@ -311,7 +311,7 @@ export const codeText: Record<string, string> = {
   summary_failed: '摘要生成失败，原文已保留。',
   summary_too_large: '摘要所需材料超过模型窗口，原文已保留。',
   call_limit: '本会话调用次数已用完。',
-  repeated_tool_failure: '同一操作连续 3 次返回相同错误，已暂停此分支。可以补充要求或继续原工作。',
+  repeated_tool_failure: '同一操作连续 3 次返回相同错误，已暂停此分支。可以补充要求或点「续集」继续。',
   repeated_send: '连续 3 次向同一分支发送相同消息，已暂停这个分支。已发送的消息仍然保留。',
   unauthorized: '模型服务拒绝了凭据，请检查密钥。',
   provider_context_limit: '模型服务报告超出窗口，请整理上下文或更换模型。',

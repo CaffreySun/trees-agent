@@ -218,7 +218,7 @@ test('超时排查 · 人工从工作台分工，共享执行中止隔离，忙�
     await button(page, '恢复处理队列').waitFor()
     pending.resolve()
     const count = provider.packets.length
-    await click(page, '继续原工作')
+    await click(page, '续集')
     await page.getByText('补充已收到。').waitFor()
     assert.doesNotMatch(JSON.stringify(provider.packets[count]), /先别改文件/)
     assert.match(JSON.stringify(provider.packets[count + 1]), /先别改文件/)

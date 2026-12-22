@@ -297,13 +297,13 @@ test('工作台切换模型后延续原顺序，拒绝时只手动继续，从�
     .first()
     .waitFor()
   assert.equal(provider.packets.length, 2)
-  await click(page, '继续原工作')
+  await click(page, '续集')
   await page
     .getByText(/模型服务拒绝了凭据/)
     .first()
     .waitFor()
   assert.equal(provider.packets.length, 3)
-  await click(page, '继续原工作')
+  await click(page, '续集')
   await page.getByText('分支已分出', { exact: true }).waitFor()
   await session.idle()
   const branches = (await session.snapshot()).branches

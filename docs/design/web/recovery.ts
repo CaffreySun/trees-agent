@@ -13,7 +13,7 @@ export function recoveryOptions(b: Branch, canWrite: boolean): Choice[] {
   for (const {kind,guard} of b.actions) {
     const action = (kind: Resume) => ({kind,branch:b.id,guard})
     if (kind==='continue' && !b.executionId && b.task==='interrupted') {
-      choices.push({action:action(kind),label:'继续原工作',firstBatch:[],
+      choices.push({action:action(kind),label:'续集',firstBatch:[],
         explanation:b.queue.length ? '先按已写入的要求执行一轮，暂不处理排队消息。' : '从已写入的进度继续。'})
     }
     if (kind==='drain' && b.queue.length) {

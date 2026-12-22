@@ -224,6 +224,16 @@ export function Queue() {
     b.automatic
   if (!show) return null
   const go = (task: Promise<unknown>) => task.catch((e) => notify(describe(e)))
+  const continueButton = continuing && (
+    <button
+      type="button"
+      className="secondary"
+      disabled={!writable}
+      onClick={() => go(control({ kind: 'continue' }))}
+    >
+      续集
+    </button>
+  )
   return (
     <section ref={queue} className="queue" aria-label="分支工作与队列" onClickCapture={guardClick}>
       {waiting && <p>正在等「{lookup(s, b.initiator)}」的共享响应结束。</p>}
@@ -233,11 +243,19 @@ export function Queue() {
         </p>
       )}
       {b.stopped && (
-        <p className="muted" role="status">
-          {describe(b.stopped)}
-        </p>
+        <div className="row wrap">
+          <p className="muted" role="status">
+            {describe(b.stopped)}
+          </p>
+          {continueButton}
+        </div>
       )}
-      {b.paused && !b.stopped && <p>上次退出时仍有未完成工作。发送新消息会一起处理保留的队列。</p>}
+      {b.paused && !b.stopped && (
+        <div className="row wrap">
+          <p>上次退出时仍有未完成工作。发送新消息会一起处理保留的队列。</p>
+          {continueButton}
+        </div>
+      )}
       {work.map((j, i) => (
         <div className="queue-row" key={j.id}>
           <span>
@@ -314,21 +332,11 @@ export function Queue() {
         </div>
       ))}
       {continuing && b.queue.length > 0 && (
-        <p className="muted">继续原工作会先按旧要求执行一轮。要先看补充，请恢复处理队列。</p>
+        <p className="muted">续集会先按旧要求执行一轮。要先看补充，请恢复处理队列。</p>
       )}
       {b.overflow && !decision && <p>队首消息超过预算，可取消自己的消息或换模型。</p>}
-      {(drain || continuing || resume || decision) && (
+      {(drain || resume || decision) && (
         <div className="row wrap">
-          {continuing && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={!writable}
-              onClick={() => go(control({ kind: 'continue' }))}
-            >
-              继续原工作
-            </button>
-          )}
           {drain && (
             <button
               type="button"

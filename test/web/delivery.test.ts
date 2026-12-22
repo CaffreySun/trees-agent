@@ -3,6 +3,58 @@ import { test } from 'node:test'
 import { bench, button, click, shot } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 
+for (const action of ['新建分支', '分叉', '发送摘要', '分支发消息', '修改消息']) {
+  test(`${action}回执和查询都丢失，原弹窗重试只执行一次，修改后才创建新操作`, async (t) => {
+    const { app, window, provider } = await bench(t, (packet) =>
+      frames(packet.tools ? '任务结束' : '只有一份'),
+    )
+    const session = await app.sessions.create({ name: '操作核对' })
+    const branch = session.initialBranchId
+    await session.send({ to: branch, text: '段落' })
+    await session.idle()
+    const { branchId: to } = await session.fork({ from: { start: branch }, name: '收信人' })
+    const page = await window()
+    const changed = action === '修改消息'
+    const kind = changed ? '分支发消息' : action
+    await click(page, '分支操作')
+    await click(page, kind)
+    const message = page.getByRole('textbox', { name: '消息正文' })
+    const fork = kind === '新建分支' || kind === '分叉'
+    if (fork) {
+      await page.getByLabel('分支名称').fill('分派')
+      await page.getByRole('textbox', { name: '首条任务（可选）' }).fill('只有一份')
+    } else {
+      await page.getByLabel('接收分支').selectOption(to)
+      if (kind === '分支发消息') await message.fill('只有一份')
+    }
+    const label = fork ? '创建分支' : kind === '发送摘要' ? '生成并投递' : '确认投递'
+    const ids: string[] = []
+    await page.route('**/commands', async (route) => {
+      ids.push(route.request().postDataJSON().operationId)
+      if (ids.length > 1) return route.continue()
+      assert.ok((await route.fetch()).ok())
+      await route.abort()
+    })
+    await page.route('**/operations/*', (route) => route.abort(), { times: 1 })
+    await click(page, label)
+    const error = page.locator('dialog [role="alert"]')
+    await error.waitFor()
+    assert.match(await error.innerText(), /核对/)
+    await session.idle()
+    if (changed) await message.fill('另一份')
+    await click(page, label)
+    await page.locator('dialog').waitFor({ state: 'hidden' })
+    await session.idle()
+    const { branches } = await session.snapshot()
+    assert.equal(branches.length, fork ? 3 : 2)
+    const lines = (await Promise.all(branches.map((b) => session.history({ current: b.id })))).flat()
+    assert.equal(lines.filter((r) => r.text === '只有一份').length, 1)
+    assert.equal(lines.filter((r) => r.text === '另一份').length, changed ? 1 : 0)
+    assert.equal(new Set(ids).size, changed ? 2 : 1)
+    assert.equal(provider.packets.length, kind === '发送摘要' || changed ? 3 : 2)
+  })
+}
+
 test('连续相同错误只提示分支暂停，可以直接继续原工作', async (t) => {
   const { app, window, provider } = await bench(t, (_, i) =>
     i < 3

@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useSubmitCompression } from './Compression.tsx'
+import { Fault, uncertain } from './client.ts'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
@@ -47,8 +48,36 @@ function Recipient({ from, value, set }: { from: Branch; value: string; set: (s:
     </label>
   )
 }
+// Keep an unresolved operation tied to its original form and service instance.
+// The server checks for a receipt before accepting any replay.
+function useDialogControl(from: Branch) {
+  const {
+    command,
+    snapshot: { epoch },
+  } = useTree()
+  const pending = useRef(new Map<string, { id: string; epoch: string }>())
+  return async (intent: Parameters<typeof guarded>[1]) => {
+    const body = guarded(from, intent)
+    const key = JSON.stringify(body)
+    const attempt = pending.current.get(key) ?? { id: crypto.randomUUID(), epoch }
+    try {
+      const result = await command(body, attempt.id, attempt.epoch)
+      if (result?.operationId !== attempt.id) throw new Fault('incomplete_reply')
+      pending.current.delete(key)
+      return result
+    } catch (error) {
+      if (uncertain(error)) {
+        pending.current.set(key, attempt)
+        throw new Fault('no_receipt')
+      }
+      if (error instanceof Fault && error.message === 'stale_epoch') pending.current.delete(key)
+      throw error
+    }
+  }
+}
 export function Direct({ from }: { from: Branch }) {
-  const { control, snapshot: s, writable } = useTree(),
+  const control = useDialogControl(from)
+  const { snapshot: s, writable } = useTree(),
     { notify } = useSite()
   const [to, set] = useState(''),
     [text, write] = useState('')
@@ -58,7 +87,7 @@ export function Direct({ from }: { from: Branch }) {
       submit="确认投递"
       disabled={!to || !text.trim() || !writable}
       onSubmit={async () => {
-        await control({ kind: 'sendDirect', to, text }, from)
+        await control({ kind: 'sendDirect', to, text })
         notify('已投递给「' + lookup(s, to) + '」，可在分支关系中核对写入位置。')
       }}
     >
@@ -203,7 +232,8 @@ export function EditDialog({
   from: Branch
   range: PickRange
 }) {
-  const { snapshot: s, space, writable, read, control, visit, inspect } = useTree(),
+  const control = useDialogControl(from)
+  const { snapshot: s, space, writable, read, visit, inspect } = useTree(),
     { notify, dispatch, local } = useSite()
   const submitCompression = useSubmitCompression()
   // 同一次确认只绑定一个操作 ID：回执不明时重复确认复用原请求，由服务端去重。
@@ -246,24 +276,18 @@ export function EditDialog({
   const title = { fork: '分叉', blank: '新建分支', replace: '压缩上下文', sendSummary: '发送摘要' }[mode]
   const commit = async () => {
     if (forking) {
-      const result = await control(
-        {
-          kind: 'forkSegment',
-          at: root ? 'root' : { view: range.source, segment: end.id },
-          name: name.trim() || undefined,
-          model: model === from.model ? undefined : model,
-          task: task.trim() ? task : undefined,
-        },
-        from,
-      )
+      const result = await control({
+        kind: 'forkSegment',
+        at: root ? 'root' : { view: range.source, segment: end.id },
+        name: name.trim() || undefined,
+        model: model === from.model ? undefined : model,
+        task: task.trim() ? task : undefined,
+      })
       if (result.branchId) visit(result.branchId)
     } else {
       const selection = { view: range.source, firstSegment: start.id, lastSegment: end.id }
       if (sending)
-        await control(
-          { kind: 'sendSummary', range: selection, to, focus: focus.trim() || undefined },
-          from,
-        )
+        await control({ kind: 'sendSummary', range: selection, to, focus: focus.trim() || undefined })
       else {
         const body = guarded(live, {
           kind: 'replace',

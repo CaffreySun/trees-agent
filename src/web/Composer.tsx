@@ -107,6 +107,16 @@ export function Composer() {
   }
   const visible = !!token
   const fromButton = !!shortcut
+  const listId = menuId + '-items'
+  const selectionProps =
+    visible && selected >= 0
+      ? {
+          'aria-autocomplete': 'list' as const,
+          'aria-haspopup': 'grid' as const,
+          'aria-controls': listId,
+          'aria-activedescendant': listId + '-' + selected,
+        }
+      : undefined
   useEffect(() => {
     if (!visible) return
     function outside(e: Event) {
@@ -345,6 +355,7 @@ export function Composer() {
                       ref={query}
                       className="grow"
                       aria-label="筛选候选项"
+                      {...selectionProps}
                       placeholder={filters.find(([symbol]) => symbol === shortcut.symbol)?.[2]}
                       autoComplete="off"
                       spellCheck={false}
@@ -395,38 +406,51 @@ export function Composer() {
                     {parent}
                   </button>
                 )}
-                {options.map((x, i) => (
-                  <div key={x.kind + '/' + x.id}>
-                    {x.group !== options[i - 1]?.group && <small>{x.group}</small>}
-                    <div className="option row" data-active={selected === i}>
-                      <button
-                        type="button"
-                        className="grow"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => pick(x)}
-                      >
-                        {x.kind === 'branch' ? (
-                          <GitBranch />
-                        ) : x.kind === 'path' ? (
-                          x.folder ? (
-                            <Folder />
-                          ) : (
-                            <FileText />
-                          )
-                        ) : (
-                          <span>/</span>
-                        )}
-                        <span className="cut">{x.label}</span>
-                        <span className="muted cut">{x.hint}</span>
-                      </button>
-                      {x.folder && (
-                        <Icon label={'进入目录 ' + x.label} onClick={() => go(x.id)}>
-                          <ChevronRight />
-                        </Icon>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                {!!options.length && (
+                  // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: Arrow keys select rows in this grid. Directory rows also have an independent browse button.
+                  <table role="grid" aria-label="候选项" id={listId}>
+                    <tbody>
+                      {options.map((x, i) => (
+                        <tr
+                          key={x.kind + '/' + x.id}
+                          id={listId + '-' + i}
+                          aria-selected={selected === i}
+                        >
+                          <td>
+                            {x.group !== options[i - 1]?.group && <small>{x.group}</small>}
+                            <div className="option row" data-active={selected === i}>
+                              <button
+                                type="button"
+                                className="grow"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => pick(x)}
+                              >
+                                {x.kind === 'branch' ? (
+                                  <GitBranch />
+                                ) : x.kind === 'path' ? (
+                                  x.folder ? (
+                                    <Folder />
+                                  ) : (
+                                    <FileText />
+                                  )
+                                ) : (
+                                  <span>/</span>
+                                )}
+                                <span className="cut">{x.label}</span>
+                                <span className="muted cut">{x.hint}</span>
+                              </button>
+                              {x.folder && (
+                                <Icon label={'进入目录 ' + x.label} onClick={() => go(x.id)}>
+                                  <ChevronRight />
+                                </Icon>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
                 {!options.length && (
                   <small>
                     {entries.error ??
@@ -489,6 +513,7 @@ export function Composer() {
           )}
           <textarea
             aria-label="消息"
+            {...(!shortcut && selectionProps)}
             ref={ref}
             value={draft.text}
             rows={1}

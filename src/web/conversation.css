@@ -743,6 +743,14 @@ button.attachment-thumb:hover:enabled {
   overflow: auto;
   overscroll-behavior: contain;
 }
+.suggestion-list table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+}
+.suggestion-list td {
+  padding: 0;
+}
 .filter-options {
   padding-bottom: 7px;
   border-bottom: 1px solid var(--line);

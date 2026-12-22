@@ -54,8 +54,8 @@ export function checkedPath(root: string, path: string) {
   return actual
 }
 function version(path: string) {
-  if (!existsSync(path)) return null
-  const file = lstatSync(path)
+  const file = lstatSync(path, { throwIfNoEntry: false })
+  if (!file) return null
   requireThat(file.nlink === 1, 'linked_file')
   requireThat(file.isFile() && file.size <= maxFileBytes, 'unsupported_file')
   return digest(readRegular(path))
@@ -236,6 +236,9 @@ export function workspaceTools(directory: string, options: Permissions) {
             checkRoot()
             requireThat(allowedPath(args.path, name !== 'read') === path, 'outside_workspace')
             const before = version(path)
+            // Only a fresh read can acknowledge an external deletion. A later
+            // create must still find the path empty and open it exclusively.
+            if (name === 'read' && before === null) seen.delete(path)
             function checkWrite() {
               signal?.throwIfAborted()
               checkRoot()

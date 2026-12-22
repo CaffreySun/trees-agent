@@ -83,6 +83,26 @@ test('两条分支先读后改只允许一条生效，文件版本变化要重�
   await a.edit.execute('ok', { path, edits: [{ oldText: 'external', newText: 'checked' }] })
   assert.equal(readFileSync(join(root, path), 'utf8'), 'checked')
 })
+test('外部删除后先拒绝旧版本，原分支重新读取确认缺失后才能重建并保护重现的文件', async (t) => {
+  const { root, tools } = sandbox(t)
+  const branch = tools.forBranch('a')
+  const path = 'recreate.txt'
+  const file = join(root, path)
+  writeFileSync(file, '旧内容')
+  await branch.read.execute('read', { path })
+  rmSync(file)
+  const write = () => branch.write.execute('write', { path, content: '明确新内容' })
+  await assert.rejects(write(), /file_changed/)
+  await assert.rejects(branch.read.execute('missing', { path }), /ENOENT/)
+  await write()
+  assert.equal(readFileSync(file, 'utf8'), '明确新内容')
+  rmSync(file)
+  await assert.rejects(branch.read.execute('missing-again', { path }), /ENOENT/)
+  writeFileSync(file, '外部恢复的文件')
+  await assert.rejects(write(), /file_changed/)
+  assert.equal(readFileSync(file, 'utf8'), '外部恢复的文件')
+})
+
 test('读写和浏览均限制在实际工作区，不跟随越界目录链接', async (t) => {
   const { root, base, tools } = sandbox(t)
   const a = tools.forBranch('a')

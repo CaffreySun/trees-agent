@@ -161,8 +161,11 @@ export function outgoing(draft: Pick<Input, 'text' | 'skills' | 'mentions' | 'at
   if (draft.attachments?.length) value.attachments = draft.attachments
   return value
 }
-export function hasDraft(draft: { text?: string; files?: LocalFile[]; attachments?: Attachment[] }) {
-  return !!(draft.text?.trim() || draft.files?.length || draft.attachments?.length)
+export function hasAttachments(draft: Fields) {
+  return !!(draft.files?.length || draft.attachments?.length)
+}
+export function hasDraft(draft: Fields & { text?: string }) {
+  return !!draft.text?.trim() || hasAttachments(draft)
 }
 export function uploadingFiles(draft: { files?: LocalFile[] }) {
   return !!draft.files?.some((x) => x.status === 'uploading')
@@ -218,8 +221,7 @@ export function input(prev: Local, event: Event): Local {
       !current?.text &&
       !current?.skills?.length &&
       !current?.mentions?.length &&
-      !current?.attachments?.length &&
-      !current?.files?.length &&
+      !(current && hasAttachments(current)) &&
       !current?.command
     ) {
       delete outbox[key]

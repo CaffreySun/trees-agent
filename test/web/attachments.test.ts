@@ -87,6 +87,53 @@ test('在另一项目的页面新建会话，上传、创建和首条消息都�
   assert.match(JSON.stringify(provider.packets[0].messages), /项目甲的附件/)
 })
 
+for (const stage of ['首页', '已上传', '上传中', '上传失败']) {
+  test(`后台版本更新时保留纯附件草稿和上传状态 · ${stage}`, async (t) => {
+    const { app, window, provider } = await bench(t)
+    if (stage !== '首页') await app.sessions.create({ name: '草稿测试' })
+    const page = await window()
+    const input = page.getByRole('textbox', {
+      name: stage === '首页' ? '新会话任务' : '消息',
+      exact: true,
+    })
+    await input.waitFor()
+    let version = 'before'
+    await page.route('**/v1/desktop', async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { ...(await response.json()), serviceVersion: version } })
+    })
+    await page.reload()
+    const release = Promise.withResolvers<void>()
+    if (stage === '上传中' || stage === '上传失败') {
+      await page.route('**/v1/attachments**', async (route) => {
+        if (stage === '上传中') await release.promise
+        await route.abort()
+      })
+    }
+    try {
+      await drop(input, [file('only.txt', 'text/plain', '唯一的草稿')])
+      const original = page.locator('.attachment-item').filter({ hasText: 'only.txt' })
+      await original.waitFor()
+      if (stage === '上传失败') await button(page, '重试上传 only.txt').waitFor()
+      else if (stage !== '上传中')
+        await page.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
+      const status = await original.getAttribute('data-status')
+      const { revision, value } = await app.settings.appearance()
+      version = 'after'
+      await app.settings.setAppearance({ revision, value: { ...value, theme: 'dark' } })
+      await page.locator('html[data-theme=dark]').waitFor()
+      // A second directory update makes sure the first one's reload effect has run.
+      await app.settings.setAppearance({ revision: revision + 1, value: { ...value, theme: 'light' } })
+      await page.locator('html[data-theme=light]').waitFor()
+      assert.equal(await original.count(), 1)
+      assert.equal(await original.getAttribute('data-status'), status)
+      assert.equal(provider.packets.length, 0)
+    } finally {
+      release.resolve()
+    }
+  })
+}
+
 test('已有分支可粘贴截图、拖入文件并移除，发送后清空且模型读取保留附件', async (t) => {
   const { app, window, provider } = await bench(t)
   const session = await app.sessions.create({ name: '附件输入' })

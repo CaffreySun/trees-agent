@@ -14,7 +14,7 @@ import { ApprovalNotice } from './Projects.tsx'
 import { Relations } from './Relations.tsx'
 import { Settings } from './Settings.tsx'
 import { type CompressionNotice, compressionText } from './state/compression.ts'
-import { initial, input } from './state/input.ts'
+import { hasAttachments, initial, input } from './state/input.ts'
 import type { Appearance, Position } from './types.ts'
 import {
   Dialogs,
@@ -232,9 +232,11 @@ export function App() {
       previous &&
       !Object.keys(local.outbox).length &&
       !Object.keys(local.compressions).length &&
-      !Object.values(local.openings).some((x) => x.name || x.task || x.operationId) &&
+      !Object.values(local.openings).some(
+        (x) => x.name || x.task || x.operationId || hasAttachments(x),
+      ) &&
       !Object.values(local.drafts).some(
-        (x) => x.text || x.skills?.length || x.mentions?.length || x.command,
+        (x) => x.text || x.skills?.length || x.mentions?.length || x.command || hasAttachments(x),
       ) &&
       !document.querySelector('dialog[open]')
     )

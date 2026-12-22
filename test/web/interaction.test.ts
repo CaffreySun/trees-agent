@@ -261,6 +261,30 @@ test('上下文按内容选择，反向连选、同文区分和分叉范围一�
   assert.equal((await session.history({ current: child.id })).length, 8)
 })
 
+for (const scope of ['会话', '分支']) {
+  test(`搜索窗口保留关键词和${scope}范围，自动显示新写入的记录`, async (t) => {
+    const { app, window } = await bench(t)
+    const session = await app.sessions.create({ name: '搜索中的变化' })
+    const to = session.initialBranchId
+    const other = await session.fork({ from: { start: to } })
+    const page = await window()
+    await click(page, '搜索记录')
+    const query = page.getByLabel('关键词或记录编号')
+    const range = page.getByLabel('搜索范围')
+    if (scope === '分支') await range.selectOption(to)
+    await query.fill('落雨')
+    await page.getByText('0 条记录', { exact: true }).waitFor()
+    await session.send({ to: other.branchId, text: '别处落雨' })
+    await session.idle()
+    await session.send({ to, text: '今晚会落雨吗' })
+    await session.idle()
+    await page.locator('.hit-text').filter({ hasText: '今晚会落雨吗' }).waitFor()
+    assert.equal(await query.inputValue(), '落雨')
+    assert.equal(await range.inputValue(), scope === '会话' ? 'session' : to)
+    assert.equal(await page.locator('.hit-text').count(), scope === '会话' ? 2 : 1)
+  })
+}
+
 test('整段省略、搜索旧版、回查原文与输入，再从原出处发送摘要和分叉', async (t) => {
   const { app, provider, window } = await bench(t, (p) =>
     p.tools?.length ? frames('接口约定已经保存。') : frames('保留错误码 E104 与字段 next_cursor'),

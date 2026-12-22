@@ -36,22 +36,26 @@ export function SearchRecords() {
     [index, point] = useState(0)
   const term = query.trim()
   const key = term && JSON.stringify([term, scope, references])
-  const { value, error } = useLoad<{ hits: Hit[] }>(key || undefined, (signal) =>
-    read(
-      {
-        kind: 'search',
-        branch: b.id,
-        query: { term, scope: scope === 'session' ? scope : { current: scope }, references },
-      },
-      signal,
-    ),
+  const { value, error } = useLoad<{ hits: Hit[] }>(
+    key || undefined,
+    (signal) =>
+      read(
+        {
+          kind: 'search',
+          branch: b.id,
+          query: { term, scope: scope === 'session' ? scope : { current: scope }, references },
+        },
+        signal,
+      ),
+    s.version,
   )
   const rows = value?.hits ?? []
   const host = useRef<HTMLDivElement>(null)
   const focus = rows[Math.min(index, rows.length - 1)]
   useEffect(() => {
-    if (focus) host.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
-  }, [focus])
+    if (focus?.record)
+      host.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [focus?.record])
   function select(hit: Hit) {
     if (hit.locations.length !== 1) return inspect({ kind: 'locations', record: hit.record })
     const p = hit.locations[0]
@@ -109,7 +113,7 @@ export function SearchRecords() {
       <div className="hits" ref={host}>
         {!term ? (
           <p className="muted">输入关键词后，选择记录所在的分支与上下文版本。</p>
-        ) : !value ? (
+        ) : !value || error ? (
           <Load error={error} />
         ) : (
           <small>{rows.length} 条记录</small>

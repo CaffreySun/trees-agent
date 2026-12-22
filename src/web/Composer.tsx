@@ -82,7 +82,7 @@ export function Composer() {
     b.executionModel &&
     (b.executionModel !== b.model || b.executionThinking !== (b.thinking ?? model?.recommended))
   const selected = Math.min(index, options.length - 1)
-  const sending = useRef<string | undefined>(undefined)
+  const sending = useRef<Draft | undefined>(undefined)
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
   const pending = pendingCompression(local, b.id, draft)
@@ -278,11 +278,11 @@ export function Composer() {
       open(<ControlDialog target={b} kind="model" />)
       return
     }
-    if (sending.current === draft.text && ref.current?.value === '') return
+    if (sending.current === draft) return
     const input = outgoing(draft)
     const op = crypto.randomUUID()
     const branch = b.id
-    sending.current = draft.text
+    sending.current = draft
     dispatch({ type: 'begin', branch, operationId: op, draft: input })
     close()
     ref.current?.focus()
@@ -293,7 +293,7 @@ export function Composer() {
       dispatch({ type: uncertain(e) ? 'uncertain' : 'failed', operationId: op })
       notify(uncertain(e) ? '正在核对原投递，不会自动重发。' : describe(e))
     } finally {
-      sending.current = undefined
+      if (sending.current === draft) sending.current = undefined
     }
   }
   function press(e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) {

@@ -345,6 +345,52 @@ test('上传部分失败时保留整条草稿并阻止发送，重试补齐后�
   assert.equal(rows.find((r) => r.text === '哪天试营业，谁负责？')?.attachments?.length, 2)
 })
 
+for (const text of ['', '相同正文']) {
+  test(`首条回执未到时另一份附件可直接发送，两次各投递一条 · ${text || '无正文'}`, async (t) => {
+    const { app, window, provider } = await bench(t)
+    const session = await app.sessions.create({ name: '连续发附件' })
+    const page = await window()
+    const first = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>()
+    const sent: string[] = []
+    await page.route('**/commands', async (route) => {
+      const { body } = route.request().postDataJSON()
+      sent.push(body.attachments[0].name)
+      const response = await route.fetch()
+      if (body.attachments[0].name === 'one.txt') {
+        first.resolve()
+        await release.promise
+      }
+      await route.fulfill({ response })
+    })
+    const input = page.getByRole('textbox', { name: '消息', exact: true })
+    const send = async (name: string) => {
+      await drop(input, [file(name, 'text/plain', name)])
+      await page.locator('.compose .attachment-item:not([data-status])').getByText(name).waitFor()
+      if (text) await input.fill(text)
+      await click(page, '发送消息')
+    }
+    try {
+      await send('one.txt')
+      await first.promise
+      await session.idle()
+      await send('two.txt')
+      assert.equal(await page.locator('.compose .attachment-item').count(), 0)
+      await page.getByText('收到，已完成复核。', { exact: true }).nth(1).waitFor()
+    } finally {
+      release.resolve()
+    }
+    await page.locator('.queue-row').filter({ hasText: '正在投递' }).waitFor({ state: 'hidden' })
+    assert.deepEqual(sent, ['one.txt', 'two.txt'])
+    const rows = await session.history({ current: session.initialBranchId })
+    assert.deepEqual(
+      rows.flatMap((r) => r.attachments?.map((a) => a.name) ?? []),
+      sent,
+    )
+    assert.equal(provider.packets.length, 2)
+  })
+}
+
 test('发送回执丢失时保留待核对状态，核对原投递后不重复发送', async (t) => {
   const { app, window, provider } = await bench(t)
   const session = await app.sessions.create({ name: '回执丢失' })

@@ -341,6 +341,10 @@ export interface Hit {
   record: string
   kind: Item['kind']
   preview: string
+  matches: (
+    | { field: 'record' | 'text' | 'reference' }
+    | { field: 'toolName' | 'toolArgs' | 'toolResult'; callId: string }
+  )[]
   locations: Place[]
 }
 export interface ReadResult {

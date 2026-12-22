@@ -8,6 +8,52 @@ async function use(io: Turn, id: string, name: string, args: Record<string, unkn
   return io.invoke(id)
 }
 
+test('search_tree 标明同一响应中正文、参数、结果各自的命中和调用编号', async (t) => {
+  let turn = 0
+  const tree = await createTreesCore({
+    model: 'm',
+    async execute(io) {
+      if (++turn === 1) {
+        await io.respond('答复 A123 共用', [
+          { id: 'file1', name: 'read', args: { path: 'B456共用.txt' } },
+          { id: 'file2', name: 'read', args: { path: 'other.txt' } },
+        ])
+        for (const id of ['file1', 'file2']) {
+          await io.startCall(id)
+          await io.finishCall(id, { state: 'done', text: '日志 C789 共用' })
+        }
+      } else if (turn === 2) {
+        for (const term of ['A123', 'b456', 'C789', '共用'])
+          await use(io, term, 'search_tree', { term, scope: 'session' })
+      } else await io.respond('结束')
+    },
+  })
+  t.after(() => tree.close())
+  const to = tree.initialBranchId
+  await tree.send({ to, text: '核对' })
+  await tree.idle()
+  const [, record, search] = await tree.history({ current: to })
+  assert.ok(search.calls)
+  const hits = search.calls.map((call) => {
+    assert.equal(call.state, 'done')
+    const [hit] = JSON.parse(call.text ?? '')
+    assert.equal(hit.record, record.id)
+    assert.equal(hit.locations[0].branch, to)
+    return hit
+  })
+  const text = { field: 'text' }
+  const args = { field: 'toolArgs', callId: 'file1' }
+  const results = ['file1', 'file2'].map((callId) => ({ field: 'toolResult', callId }))
+  assert.deepEqual(
+    hits.map((hit) => hit.matches),
+    [[text], [args], results, [text, args, ...results]],
+  )
+  assert.deepEqual(
+    hits.slice(0, 3).map((hit) => hit.preview),
+    ['答复 A123 共用', '{"path":"B456共用.txt"}', '日志 C789 共用'],
+  )
+})
+
 test('Agent 查位置和搜索都以本轮输入为当前对话，保留同一记录在省略前的出处', async (t) => {
   const tree = await createTreesCore({
     model: 'm',

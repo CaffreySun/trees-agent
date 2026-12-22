@@ -176,6 +176,29 @@ export function read(s: View, target: ReadTarget, scope: Scope): ReadResult {
         : lines.slice(0, index + 1),
   }
 }
+function matchRecord(s: View, r: Line, needle: string): Hit | undefined {
+  const matches: Hit['matches'] = []
+  let preview: string | undefined
+  function check(body: string | undefined, match: Hit['matches'][number]) {
+    if (!body) return
+    const at = body.toLowerCase().indexOf(needle)
+    if (at < 0) return
+    matches.push(match)
+    preview ??= body.slice(Math.max(0, at - 60), at + 160)
+  }
+  const original = r.attachment && r.messageId ? s.get('deliveries', r.messageId).text : undefined
+  if (r.id === needle) matches.push({ field: 'record' })
+  check(original, { field: 'reference' })
+  check(r.text, { field: 'text' })
+  for (const c of r.calls ?? []) {
+    check(c.name, { field: 'toolName', callId: c.id })
+    check(JSON.stringify(c.args), { field: 'toolArgs', callId: c.id })
+    check(c.text, { field: 'toolResult', callId: c.id })
+  }
+  if (!matches.length) return
+  preview ??= (original || r.text || r.calls?.[0]?.name || '').slice(0, 160)
+  return { record: r.id, kind: r.kind, matches, preview, locations: [] }
+}
 export function search(s: View, query: Search, scope: Scope) {
   const { term, scope: where } = query
   requireThat(typeof term === 'string' && term.trim(), 'empty_search')
@@ -193,22 +216,10 @@ export function search(s: View, query: Search, scope: Scope) {
       seen.add(key)
       if (query.references && where !== 'session' && r.reference)
         parts.push(area(s, { originalOf: r.id }, scope))
-      const original = r.attachment && r.messageId ? s.get('deliveries', r.messageId).text : undefined
-      const body = [
-        ...(original ? [original] : []),
-        r.text,
-        ...(r.calls ?? []).flatMap((c) => [c.name, JSON.stringify(c.args), c.text]),
-      ].join('\n')
-      const at = body.toLowerCase().indexOf(needle)
-      if (at < 0 && r.id !== needle) continue
       let hit = hits.get(r.id)
       if (!hit) {
-        hit = {
-          record: r.id,
-          kind: r.kind,
-          preview: body.slice(Math.max(0, at - 60), Math.max(at, 0) + 160),
-          locations: [],
-        }
+        hit = matchRecord(s, r, needle)
+        if (!hit) continue
         hits.set(r.id, hit)
       }
       hit.locations.push(place(s, part, r.id, scope))

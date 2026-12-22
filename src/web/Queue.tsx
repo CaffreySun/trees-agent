@@ -148,7 +148,7 @@ function Pending({ operationId }: { operationId: string }) {
       <CopyText text={item.draft.text} />
       {code === 'not_found' && item.state === 'checking' && (
         <button type="button" disabled={sending || !writable} onClick={confirm}>
-          {operationId.endsWith('.first') ? '确认发送首条' : '按原请求投递'}
+          {operationId.endsWith('.first') ? '确认发送首条' : '重试'}
         </button>
       )}
       {item.state === 'checking' && (

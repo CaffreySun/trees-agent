@@ -31,6 +31,43 @@ test('中文路径、邮箱和紧跟汉字的 @ 原样发送，空格或标点�
   assert.equal(provider.packets.length, lines.length)
 })
 
+test('服务未收到消息，切换模型后只需点重试，沿用原编号投递一次', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '重试' })
+  const branch = session.initialBranchId
+  const page = await window()
+  const ids: string[] = []
+  await page.route('**/commands', async (route) => {
+    ids.push(route.request().postDataJSON().operationId)
+    if (ids.length === 1) await route.abort()
+    else await route.continue()
+  })
+  await page.getByRole('textbox', { name: '消息', exact: true }).fill('示例')
+  await click(page, '发送消息')
+  await page.getByText(/未查到回执，请核对历史/).waitFor()
+  await session.control({
+    kind: 'model',
+    model: 'B',
+    branch,
+    guard: await session.guard(branch, 'model'),
+  })
+  await button(page, '切换模型').filter({ hasText: 'small' }).waitFor()
+  const row = page.locator('.queue-row')
+  assert.equal(await row.getByRole('button', { name: '重试', exact: true }).count(), 1)
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  assert.equal(provider.packets.length, 0)
+  await row.getByRole('button', { name: '重试', exact: true }).click()
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  assert.equal(ids.length, 2)
+  assert.ok(ids[0])
+  assert.equal(ids[0], ids[1])
+  assert.deepEqual(
+    provider.packets.map((packet) => packet.model),
+    ['small'],
+  )
+  assert.equal((await session.history({ current: branch }))[0].text, '示例')
+})
+
 test('技能、文件与分支候选，输入法确认不发送，丢失回执时仅查原操作', async (t) => {
   const { app, window, provider } = await bench(t)
   const session = await app.sessions.create({ name: '输入交互' })

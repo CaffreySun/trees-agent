@@ -44,7 +44,7 @@ export const command = z.strictObject({
     z.strictObject({
       kind: z.literal('replace'),
       ...common,
-      range,
+      range: range.extend({ confirmed: z.literal(true).optional() }),
       focus,
       mode: z.enum(['omit', 'summary']).optional(),
     }),

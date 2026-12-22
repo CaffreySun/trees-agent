@@ -20,6 +20,85 @@ function materials(packets: { tools?: unknown[]; messages: { content: string }[]
     .map((p) => JSON.parse(p.messages.at(-1)?.content ?? '{}') as SummaryMaterial)
 }
 
+for (const action of ['压缩', '自定义压缩', '主动省略', '按原范围重新提交', '确认前增长']) {
+  test(`${action}只包含确认时选中段内已有的记录`, async (t) => {
+    const started = Promise.withResolvers<void>(),
+      reply = Promise.withResolvers<void>()
+    const sent = Promise.withResolvers<void>(),
+      accept = Promise.withResolvers<void>()
+    const { app, window, provider } = await bench(t, async (packet, index) => {
+      if (!index) {
+        started.resolve()
+        await reply.promise
+      }
+      return frames(packet.tools ? '刚到的回答' : '选区摘要')
+    })
+    const session = await app.sessions.create({ name: '边界测试' }),
+      to = session.initialBranchId
+    await session.send({ to, text: '第一个问题' })
+    await started.promise
+    const page = await window()
+    const retry = action === '按原范围重新提交'
+    const before = action === '确认前增长'
+    const command = retry || action === '压缩' ? '压缩' : '自定义压缩'
+    if (retry) await page.route('**/operations/*', (r) => r.abort(), { times: 1 })
+    await page.route(
+      '**/commands',
+      async (route) => {
+        sent.resolve()
+        if (retry) return route.abort()
+        await accept.promise
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    try {
+      await page.getByRole('textbox', { name: '消息', exact: true }).fill('/' + command)
+      await page.locator('.suggestions').getByText(command, { exact: true }).click()
+      await click(page, '发送消息')
+      if (command === '自定义压缩') {
+        await page.getByText('已选 1 条记录', { exact: true }).waitFor()
+        if (before) {
+          reply.resolve()
+          await session.idle()
+          await session.send({ to, text: '不在选区的新段' })
+          await session.idle()
+          await page.getByText('已选 2 条记录', { exact: true }).waitFor()
+        }
+        if (action === '主动省略') await click(page, '主动省略')
+        await click(page, action === '主动省略' ? '确认省略' : '确认压缩')
+      }
+      await sent.promise
+      if (retry) {
+        await click(page, '查询压缩结果')
+        await button(page, '按原范围重新提交').waitFor()
+      }
+      reply.resolve()
+      await session.idle()
+    } finally {
+      reply.resolve()
+      accept.resolve()
+    }
+    if (retry) await click(page, '按原范围重新提交')
+    await page.locator('.entry.replaced-entry').waitFor()
+    await session.idle()
+    const [first, ...rest] = await session.history({ current: to })
+    const expected = before ? ['第一个问题', '刚到的回答'] : ['第一个问题']
+    const original = await session.read({ range: { originalOf: first.id } })
+    assert.deepEqual(
+      original.lines?.map((x) => x.text),
+      expected,
+    )
+    assert.deepEqual(
+      rest.map((x) => x.text),
+      before ? ['不在选区的新段', '刚到的回答'] : ['刚到的回答'],
+    )
+    assert.equal(first.kind, action === '主动省略' ? 'omit' : 'summary')
+    if (first.kind === 'summary')
+      assert.equal(materials(provider.packets)[0].selection.length, expected.length)
+  })
+}
+
 test('压缩命令选中只保留可移除标签，再次发送一次摘要压缩全部对话并核对原文', async (t) => {
   const { app, window, provider } = await bench(t)
   const session = await app.sessions.create({ name: '压缩命令' })

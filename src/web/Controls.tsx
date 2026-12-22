@@ -223,7 +223,15 @@ export function EditDialog({
     root ? undefined : range.source,
     (signal) => read({ kind: 'segments', source: range.source }, signal),
   )
-  const rows = data?.segments ?? []
+  // Keep the original choices. Only the contents of an existing segment can
+  // grow before confirmation, never the selection's first or last segment.
+  const view = mode === 'replace' ? live.source : range.source
+  const changed = view !== range.source
+  const refreshed = useLoad<{ segments: Segment[] }>(changed ? view : undefined, (signal) =>
+    read({ kind: 'segments', source: view }, signal),
+  )
+  const latest = new Map(refreshed.value?.segments.map((row) => [row.id, row]))
+  const rows = (data?.segments ?? []).map((row) => latest.get(row.id) ?? row)
   const [first, setFirst] = useState(range.first),
     [last, setLast] = useState(range.last ?? range.first)
   // Compression without an explicit range starts with the whole context. Keep the two
@@ -234,6 +242,7 @@ export function EditDialog({
   const start = rows[i],
     end = rows[j]
   const chosen = rows.slice(forking ? 0 : i, j + 1)
+  const stale = changed && chosen.some((row) => !latest.has(row.id))
   const title = { fork: '分叉', blank: '新建分支', replace: '压缩上下文', sendSummary: '发送摘要' }[mode]
   const commit = async () => {
     if (forking) {
@@ -258,7 +267,7 @@ export function EditDialog({
       else {
         const body = guarded(live, {
           kind: 'replace',
-          range: selection,
+          range: { ...selection, view, confirmed: true },
           mode: omit ? 'omit' : 'summary',
           focus: omit ? undefined : focus.trim() || undefined,
         })
@@ -289,7 +298,7 @@ export function EditDialog({
       notify('已提交摘要，生成后可在分支关系中核对投递。')
     }
   }
-  const invalid = !writable || (!root && (!start || !end || j < i)) || (sending && !to)
+  const invalid = !writable || stale || (!root && (!start || !end || j < i)) || (sending && !to)
   const options = contextLabels(s, rows).map(({ choice }, n) => (
     <option key={rows[n].id} value={rows[n].id}>
       {choice}
@@ -306,7 +315,7 @@ export function EditDialog({
         {lookup(s, from.id)} ·{' '}
         {root
           ? '从会话起点开始，不继承记录'
-          : (range.source === live.source ? '当前上下文' : '指定版本') + ' ' + short(range.source)}
+          : (view === live.source ? '当前上下文' : '指定版本') + ' ' + short(view)}
       </p>
       {forking && (
         <label className="field">
@@ -377,7 +386,7 @@ export function EditDialog({
                   onClick={() =>
                     inspect({
                       kind: 'source',
-                      source: range.source,
+                      source: view,
                       branch: from.id,
                       record: end?.last,
                       title: '核对选区结束位置',
@@ -394,9 +403,8 @@ export function EditDialog({
                     : '选区含进行中的响应，将等待整组工具结束。'}
                 </p>
               )}
-              {mode === 'replace' && range.source !== live.source && (
-                <p>对话已更新。确认时会包含所选内容中新追加的回复。如果原来的位置已失效，请重新选择。</p>
-              )}
+              {changed && !refreshed.value && <Load error={refreshed.error} />}
+              {stale && refreshed.value && <p>原选区已被替换，请回到当前路径重新选择。</p>}
               {sending && <p>固定所选原文，从当前末端 {short(live.tip.record)} 投递。</p>}
             </section>
           </>

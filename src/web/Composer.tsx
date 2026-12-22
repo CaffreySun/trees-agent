@@ -231,7 +231,7 @@ export function Composer() {
       }
       const body = guarded(b, {
         kind: 'replace',
-        range: { view: data.source, firstSegment: first.id, lastSegment: last.id },
+        range: { view: data.source, firstSegment: first.id, lastSegment: last.id, confirmed: true },
         mode: 'summary',
       })
       const span = {

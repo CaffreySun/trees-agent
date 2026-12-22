@@ -273,6 +273,8 @@ export interface ManualRange {
   view: string
   firstSegment: string
   lastSegment: string
+  /** The host has already shown and confirmed this exact view. */
+  confirmed?: true
 }
 export interface Interval {
   first: string

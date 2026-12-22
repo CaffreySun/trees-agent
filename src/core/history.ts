@@ -189,7 +189,9 @@ export function manual(s: View, branch: string, range: ManualRange, current = tr
     const i = live.findIndex((v) => v.node === first),
       j = live.findIndex((v) => v.node === last)
     requireThat(i !== -1 && j >= i, 'stale_range')
-    last = live[live.findLastIndex((r) => r.segment === live[j].segment)].node
+    // Direct core callers can confirm at submission. A remote confirmation may
+    // already be in transit when the rest of the selected segment arrives.
+    if (!range.confirmed) last = live[live.findLastIndex((r) => r.segment === live[j].segment)].node
   }
   return { first, last, source: current ? s.get('branches', branch).source : range.view }
 }

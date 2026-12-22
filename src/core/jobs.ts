@@ -67,24 +67,31 @@ function eligible(s: View, job: Job) {
 export function manualWork(db: Ledger, options: Options) {
   const live = new Map<string, { abort: AbortController; attempt: number; branch: string }>()
   const failures = new Map<string, unknown>()
+  // A stop interrupts generation immediately, but storage can still reject it.
+  // Keep a completed answer only for this job and attempt while that is decided.
+  const interrupted = new WeakMap<Job, { attempt: number; summary?: string }>()
   async function run(job: Job, controller: AbortController, attempt: number) {
     const s = db.state
-    if (
-      controller.signal.aborted ||
-      !eligible(s, job) ||
-      s.get('operations', job.id).attempt !== attempt
-    )
-      return
+    if (controller.signal.aborted) return db.tail
+    if (!eligible(s, job) || s.get('operations', job.id).attempt !== attempt) return
     const b = s.get('branches', job.branch)
     const current = (d: Draft) =>
       !controller.signal.aborted && d.get('operations', job.id).attempt === attempt && eligible(d, job)
+    const previous = interrupted.get(job)
+    let summary = previous?.attempt === attempt ? previous.summary : undefined
     try {
-      if (job.kind !== 'omit') checkTarget(options, b)
+      if (previous?.attempt === attempt && !summary) {
+        await db.write((d) => {
+          if (current(d)) d.edit('operations', job.id).attempt++
+        })
+        return
+      }
+      if (job.kind !== 'omit' && !summary) checkTarget(options, b)
       const lines =
         job.kind === 'send' ? history(s, { source: job.range.source }) : requestRecords(s, b.source)
       const part = selected(lines, job.range)
       const purpose = job.kind
-      const summary =
+      summary ??=
         purpose === 'omit'
           ? ''
           : await interruptible(controller, () =>
@@ -102,6 +109,7 @@ export function manualWork(db: Ledger, options: Options) {
                 controller.signal,
               ),
             )
+      const text = summary
       await db.write((d) => {
         if (!current(d)) return
         const op = d.edit('operations', job.id)
@@ -109,10 +117,10 @@ export function manualWork(db: Ledger, options: Options) {
           requireThat(job.to && job.sentAt, 'invalid_target')
           op.result = enqueue(
             d,
-            { to: job.to, text: summary },
+            { to: job.to, text },
             { actor: 'user', from: b.id, sentAt: job.sentAt, reference: job.range },
           )
-        } else op.result = replace(d, b.id, job.range, job.kind, summary)
+        } else op.result = replace(d, b.id, job.range, job.kind, text)
         complete(d, job.branch, job.id, 'done')
       })
     } catch (error) {
@@ -123,6 +131,11 @@ export function manualWork(db: Ledger, options: Options) {
         op.phase = 'failed'
         op.error = error instanceof TreesError ? error.code : 'generation_failed'
       })
+    } finally {
+      if (controller.signal.aborted) {
+        if (job.kind !== 'omit') interrupted.set(job, { attempt, summary })
+        await db.tail
+      }
     }
   }
   function abort(branch?: string) {

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createTreesCore, type Line, type Material, type Tree } from '../../src/core/index.ts'
+import {
+  type Commit,
+  createTreesCore,
+  type Line,
+  type Material,
+  type Tree,
+} from '../../src/core/index.ts'
 
 function range(r: Line) {
   return { view: r.source, firstSegment: r.segment, lastSegment: r.segment }
@@ -105,6 +111,122 @@ test('失败挡住后项和消息，重试后即使原记录还在，节点重�
 })
 
 for (const kind of ['replace', 'sendSummary'] as const) {
+  for (const [scenario, generated, stopped] of [
+    ['停止保存失败，记录再次生成的尝试', false, false],
+    ['停止保存失败，复用已生成的摘要', true, false],
+    ['停止已保存，丢弃待写入的摘要', true, true],
+  ] as const) {
+    test(`${kind} ${scenario}`, async (t) => {
+      const started = Promise.withResolvers<AbortSignal>()
+      const answer = Promise.withResolvers<string>()
+      const hold = Promise.withResolvers<void>()
+      const stopSeen = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      let calls = 0
+      let confirm = false,
+        pending: Commit | undefined
+      const includes = (c: Commit, id: string) =>
+        c.events.some((e) => e.table === 'operations' && e.key === id)
+      const tree = await createTreesCore({
+        model: 'm',
+        maxCalls: 5,
+        storage: {
+          async confirmChange(c) {
+            if (includes(c, 'rename')) await hold.promise
+            if (includes(c, 'stop')) {
+              stopSeen.resolve()
+              await release.promise
+              pending = c
+              if (kind === 'sendSummary') return { kind: 'unknown' }
+              if (!stopped) return { kind: 'rejected', reason: 'full' }
+            }
+            return { kind: 'committed', changeId: c.changeId, version: c.version }
+          },
+          async resolveChange() {
+            if (!confirm || !pending) return { kind: 'unknown' }
+            return stopped
+              ? { kind: 'committed', changeId: pending.changeId, version: pending.version }
+              : { kind: 'rejected', reason: 'full' }
+          },
+        },
+        sessionId: 'test',
+        initialState: null,
+        async execute(io) {
+          await io.respond('答复')
+        },
+        async generate(_, signal) {
+          if (++calls > 1) return '再次生成'
+          started.resolve(signal)
+          return answer.promise
+        },
+      })
+      t.after(() => tree.close())
+      const branch = tree.initialBranchId
+      const to = (await tree.fork({ from: { start: branch } })).branchId
+      await tree.send({ to: branch, text: '原文' })
+      await tree.idle()
+      const [line] = await tree.history({ current: branch })
+      const job = await tree.control({
+        branch,
+        guard: await tree.guard(branch, kind),
+        range: range(line),
+        ...(kind === 'replace' ? { kind } : { kind, to }),
+      })
+      const signal = await started.promise
+      // Hold the writer so a finished summary is still waiting for its turn to commit.
+      const rename = tree.control({
+        branch,
+        kind: 'rename',
+        name: '改名',
+        operationId: 'rename',
+        guard: await tree.guard(branch, 'rename'),
+      })
+      if (generated) answer.resolve('已生成')
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      const stop = tree.control({
+        branch,
+        kind: 'stop',
+        operationId: 'stop',
+        guard: await tree.guard(branch, 'stop'),
+      })
+      hold.resolve()
+      await rename
+      await stopSeen.promise
+      assert.ok(signal.aborted)
+      assert.equal(calls, 1)
+      release.resolve()
+      if (kind === 'sendSummary') {
+        await assert.rejects(stop, /storage_unknown/)
+        assert.equal(calls, 1)
+        confirm = true
+        if (stopped) await tree.reconcile()
+        else await assert.rejects(tree.reconcile(), /storage_rejected/)
+      } else if (stopped) await stop
+      else await assert.rejects(stop, /storage_rejected/)
+      await tree.idle()
+      const op = await tree.operation(job.operationId)
+      if (stopped) {
+        assert.equal(op?.phase, 'cancelled')
+        assert.equal(calls, 1)
+        assert.equal((await tree.snapshot()).allowance?.used, 2)
+        assert.deepEqual(
+          (await tree.history({ current: branch })).map((x) => x.text),
+          ['原文', '答复'],
+        )
+        assert.deepEqual(await tree.history({ current: to }), [])
+        return
+      }
+      assert.equal(op?.phase, 'done')
+      assert.equal(calls, generated ? 1 : 2)
+      assert.equal(op.attempt, calls)
+      assert.equal((await tree.snapshot()).allowance?.used, 1 + calls + Number(kind === 'sendSummary'))
+      assert.deepEqual(
+        (await tree.history({ current: kind === 'sendSummary' ? to : branch })).map((x) => x.text),
+        [generated ? '已生成' : '再次生成', ...(kind === 'sendSummary' ? ['答复'] : [])],
+      )
+    })
+  }
+
   test(`同一分支重建 ${kind} 后，旧的分支停止和全会话确认都不能取消新任务`, async (t) => {
     const started = [Promise.withResolvers<AbortSignal>(), Promise.withResolvers<AbortSignal>()]
     let calls = 0

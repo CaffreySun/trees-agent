@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { openTrees } from '../../src/sdk/index.ts'
+import { checkPoster } from '../support/invitation.ts'
 import { inspect, live } from '../support/model.ts'
 
 test('读书会分工只继承最初约定，海报分支主动把文案发回一次', async (t) => {
@@ -33,9 +34,7 @@ test('读书会分工只继承最初约定，海报分支主动把文案发回�
     assert.equal(relations.length, 2)
     const replies = rows.filter((r) => r.from === poster.id)
     assert.equal(replies.length, 1)
-    assert.match(replies[0].text, /周六|星期六|礼拜六/)
-    assert.match(replies[0].text, /15|十五|下午.{0,3}[三3]/)
-    assert.match(replies[0].text, /28|二十八/)
+    checkPoster(replies[0].text)
     assert.ok(branches.every((b) => b.state === 'idle'))
   } finally {
     await app.close()

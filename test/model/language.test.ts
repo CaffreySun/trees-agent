@@ -3,16 +3,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { openTrees } from '../../src/sdk/index.ts'
+import { checkInvitation } from '../support/invitation.ts'
 import { inspect, live } from '../support/model.ts'
-
-function checkInvitation(text: string) {
-  const invitation = text.normalize('NFKC')
-  assert.match(invitation, /土曜/)
-  assert.match(invitation, /\p{Script=Hiragana}/u)
-  assert.match(invitation, /28|二十八/)
-  assert.match(invitation, /15|午後\s*(3|三)|十五/)
-  assert.doesNotMatch(invitation, /sábado|Saturday|samedi/i)
-}
 
 test('同一会话切换语言，回复和交付文件分别遵循用户要求', async (t) => {
   const { options } = live(t, 10)
@@ -38,7 +30,7 @@ test('同一会话切换语言，回复和交付文件分别遵循用户要求',
     const file = (name: string) => readFileSync(join(options.workspace, name), 'utf8')
     for (const text of [invitation, file('invite.txt')]) {
       assert.match(text, /sábado/i)
-      assert.match(text, /28|veintiocho/i)
+      assert.match(text, /\b(?:28|veintiocho)\b/i)
       assert.doesNotMatch(text, /\p{Script=Han}/u)
     }
     const followUp = await ask('Which day of the week is the event? Answer in a sentence.')
@@ -47,7 +39,7 @@ test('同一会话切换语言，回复和交付文件分别遵循用户要求',
       'Make a Japanese version of the invitation in poster.txt. Reply to me in French with a sentence confirming the day and capacity.',
     )
     assert.match(confirmation, /samedi/i)
-    assert.match(confirmation, /28|vingt-huit/i)
+    assert.match(confirmation, /\b(?:28|vingt[- ]huit)\b/i)
     checkInvitation(file('poster.txt'))
   } finally {
     await app.close()
@@ -79,7 +71,7 @@ test('用法语委派给空白分支，日语邀请函只发回一次，主分�
     checkInvitation(replies[0].text)
     assert.equal(rows.at(-1)?.kind, 'response')
     assert.match(answer, /samedi/i)
-    assert.match(answer, /28|vingt[- ]huit/i)
+    assert.match(answer, /\b(?:28|vingt[- ]huit)\b/i)
     assert.ok(branches.every((b) => b.state === 'idle'))
   } finally {
     await app.close()

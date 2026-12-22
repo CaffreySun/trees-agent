@@ -66,11 +66,18 @@ In **上下文** (Context), select consecutive exchanges. Choose **压缩** (Com
 
 Trees saves a local copy in its data directory when you add a file. The copy may remain after you remove the file from a draft. Check that your model provider can receive the contents before sending. Choose a model that supports images for screenshots. Trees sends only the beginning of very long text files. Convert PDF and Office documents to text or screenshots first.
 
+**Changes in the current source tree**
+
+- Type `@` or `/` at the start of a line or after whitespace or punctuation. Add a space after Chinese text, as in `请查 @复查`. Use the arrow keys to highlight a suggestion and Enter to select it.
+- Trees saves a local copy of each selected skill with the message when you send it. Queued work uses that copy even if the file changes. Select the skill again to use the updated file.
+- Trees sends files in the order you added them. If a message with attachments fails while you write the next one, click **重试** (Retry) beside the failed message. Trees retries just that message with the branch’s current model settings and leaves your new draft intact.
+- Recently updated sessions appear first. New conversation content moves a session up, as does creating, renaming, archiving or restoring it. Simply opening a session leaves it in place.
+
 ### Follow a long task
 
 Use **+** in the composer to find files, branches, commands and skills. Type `@` for files or branches and `/` for commands or skills. Hover over the ring beside Send or focus it with Tab to see the share of the context window in use. Click it for token estimates. A dashed ring means the percentage is unknown.
 
-**Compress a conversation (current source).** Choose **压缩** (Compress) from `/` or **+**, then press Enter or click Send to summarize the current branch’s entire context without a confirmation dialog. To keep recent turns intact, specify a focus or omit a passage, send **自定义压缩** (Custom compression). The dialog starts with all segments selected. Adjust the range and confirm. Both commands leave your draft and attachments in place. If the receipt is missing, **查询压缩结果** checks the original request without resubmitting it.
+**Compress a conversation.** Choose **压缩** (Compress) from `/` or **+**, then press Enter or click Send to summarize the current branch’s entire context without a confirmation dialog. To keep recent turns intact, specify a focus or omit a passage, send **自定义压缩** (Custom compression). The dialog starts with all segments selected. Adjust the range and confirm. Both commands leave your draft and attachments in place. If the receipt is missing, **查询压缩结果** checks the original request without resubmitting it.
 
 Expand a tool row to check files, command output and exit status. Use **…** on the row to inspect the input for that turn. Repeated identical tool failures or duplicate branch messages can pause a branch. Choose **继续** to resume with the existing input for one turn, or **恢复处理队列** to include queued instructions as soon as the branch can process them. Your tasks can continue after you close the browser.
 
@@ -127,7 +134,7 @@ Choose **添加项目** (Add project) and check the resolved directory. On macOS
 - Different names for the same directory resolve to one project. A parent directory and its child cannot be open together.
 - Ordinary file tools reject common credential files, `.git`, `.trees`, files with multiple hard links and paths outside the workspace. They cannot change `AGENTS.md` or `.agents`. Filename filters can miss secrets in code, example configs and outputs. They do not constrain shell commands.
 - The shared service searches the current Node directory and standard system directories first, then `~/.local/bin`, `~/.cargo/bin` and `~/go/bin`. It does not inherit the launching shell's custom `PATH` or `TMPDIR`. Verify paths for project-specific tools.
-- Sessions, settings and preferences default to `~/.trees`. Session data is unencrypted and may contain file contents and command output. Use a separate `--data-dir` outside the project to separate model connections and global instructions. Projects on one service share connections and appearance settings.
+- Sessions, settings and preferences default to `~/.trees`. Session data is unencrypted and may contain selected skill text, file contents and command output. Use a separate `--data-dir` outside the project to separate model connections and global instructions. Projects on one service share connections and appearance settings.
 - Global instructions come from `AGENTS.md` in the data directory. Project instructions come from the workspace root. Trees loads `.agents/skills/<name>/SKILL.md` from your home directory and the workspace. Project `.trees/settings.json` can select a configured model.
 - To sign out of a shared browser, choose **退出此浏览器** under **设置 → 项目与技能** (Settings → Projects and Skills) or under **外观** (Appearance) when no project is open. This signs out the other tabs in that browser profile. Other browsers and background tasks can continue. Stopping the service alone retains the login. See the [local security review](../verification/本机安全评估.md) for limitations.
 
@@ -149,7 +156,7 @@ If the default shared service is running, the installer asks to stop and restart
 - Sessions, settings and recent projects persist. For projects last saved by 0.4.5 or earlier, confirm trust on the first browser reopen. Restart manually to restore environment-based models or custom limits from before 0.3.3.
 - From 0.4.2 onward, signed-in tabs reconnect after upgrades. Idle tabs reload. Copy important drafts before upgrading. For earlier versions, use the new browser page or run `trees` to sign in again.
 
-**Workbench recovery in the current source tree.** After a restart or upgrade the shared service reopens projects in their previous order. Each existing tab keeps its own place. A new window without a specific destination returns to the last project, session and branch you used. Closed, missing or replaced directories stay closed. Interrupted tasks and queues wait for your input.
+**Workbench recovery.** After a restart or upgrade the shared service reopens projects in their previous order. Each existing tab keeps its own place. A new window without a specific destination returns to the last project, session and branch you used. Closed, missing or replaced directories stay closed. Interrupted tasks and queues wait for your input.
 
 Trees verifies each directory and its saved trust before restoring trusted access. Read-only locks persist on open projects. Temporary write access, command approval mode and one-time trust expire, leaving those projects read-only. Standalone foreground services keep their own access rules.
 

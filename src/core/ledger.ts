@@ -364,6 +364,10 @@ function validate(s: Draft) {
     )
     if (!e.finished) requireThat(s.get('branches', e.owner).active === e.id, 'corrupt_owner')
     if (e.record) requireThat(s.find('records', e.record)?.executionId === e.id, 'corrupt_response')
+    for (const id of e.batch) {
+      const m = s.find('deliveries', id)
+      requireThat(m?.state === 'written' && m.to === e.owner, 'corrupt_delivery', id)
+    }
     if (e.pendingReplacement) {
       const { replacement, callId } = e.pendingReplacement
       const effect = s.get('replacements', replacement)
@@ -382,6 +386,18 @@ function validate(s: Draft) {
     }
   }
   for (const r of s.all('records')) {
+    if (r.kind === 'response') {
+      const e = r.executionId && s.find('executions', r.executionId)
+      requireThat(e && e.owner === r.branch && e.record === r.id, 'corrupt_response', r.id)
+    }
+    if (r.kind === 'message') {
+      const m = r.messageId && s.find('deliveries', r.messageId)
+      requireThat(
+        m && m.state === 'written' && m.to === r.branch && m.receivedAt?.record === r.id,
+        'corrupt_delivery',
+        r.id,
+      )
+    }
     try {
       checkAttachments(r.attachments)
     } catch {

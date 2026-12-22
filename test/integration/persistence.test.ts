@@ -228,6 +228,48 @@ test('省略早期段后两份前文可分别分叉，重开仍可按旧出处�
   await b.close()
 })
 
+for (const table of ['executions', 'deliveries'] as const) {
+  test(`问答引用的 ${table} 缺失时拒绝打开，不能写入会话`, async (t) => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const dir = mkdtempSync(join(tmpdir(), 'trees-missing-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const storage = openSessionStore(dir)
+    const options = { model: 'm', sessionId: 'test' }
+    const tree = await createTreesCore({
+      ...options,
+      storage,
+      initialState: null,
+      async execute(io) {
+        await io.respond('答复')
+      },
+    })
+    const sent = await tree.send({ to: tree.initialBranchId, text: '待查询' })
+    await tree.idle()
+    const [, response] = await tree.history({ current: tree.initialBranchId })
+    const key = table === 'executions' ? response.executionId : sent.messageId
+    assert.ok(key)
+    await tree.close()
+    const version = storage.load('test')?.version
+    storage.close()
+    const db = new DatabaseSync(join(dir, 'state.db'))
+    try {
+      assert.equal(db.prepare('DELETE FROM entries WHERE kind=? AND key=?').run(table, key).changes, 1)
+    } finally {
+      db.close()
+    }
+    const reopened = openSessionStore(dir)
+    t.after(() => reopened.close())
+    const initialState = reopened.load('test')
+    assert.ok(initialState)
+    assert.equal(initialState.version, version)
+    await assert.rejects(
+      createTreesCore({ ...options, storage: reopened, initialState }),
+      table === 'executions' ? /corrupt_response/ : /corrupt_delivery/,
+    )
+    assert.deepEqual(reopened.load('test'), initialState)
+  })
+}
+
 test('加载断开的节点引用要失败，不能覆盖持久化会话', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'trees-invalid-'))
   const storage = openSessionStore(dir)

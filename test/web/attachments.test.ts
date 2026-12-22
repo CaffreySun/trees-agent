@@ -47,6 +47,25 @@ function contentParts(packet: any) {
   }
 }
 
+test('按编号搜索纯附件消息，预览按发送顺序显示文件名', async (t) => {
+  const { app, window } = await bench(t)
+  const session = await app.sessions.create({ name: '查清单' })
+  const page = await window()
+  const names = ['清单.txt', '计划.txt']
+  await drop(
+    page.getByRole('textbox', { name: '消息', exact: true }),
+    names.map((name) => file(name, 'text/plain', '正文不应泄露到预览')),
+  )
+  await page.locator('.attachment-item[data-status]').first().waitFor({ state: 'detached' })
+  await click(page, '发送消息')
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  const [line] = await session.history({ current: session.initialBranchId })
+  assert.equal(line.text, '')
+  await page.keyboard.press('Control+k')
+  await page.getByLabel('关键词或记录编号').fill(line.id)
+  assert.equal(await page.locator('.hit-text').innerText(), names.join('、'))
+})
+
 test('在另一项目的页面新建会话，上传、创建和首条消息都使用弹窗指定的项目', async (t) => {
   let folder = ''
   const { home, window, server, provider } = await bench(t, undefined, {

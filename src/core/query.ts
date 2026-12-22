@@ -196,7 +196,13 @@ function matchRecord(s: View, r: Line, needle: string): Hit | undefined {
     check(c.text, { field: 'toolResult', callId: c.id })
   }
   if (!matches.length) return
-  preview ??= (original || r.text || r.calls?.[0]?.name || '').slice(0, 160)
+  preview ??= (
+    original ||
+    r.text.trim() ||
+    r.attachments?.map((a) => a.name).join('、') ||
+    r.calls?.[0]?.name ||
+    ''
+  ).slice(0, 160)
   return { record: r.id, kind: r.kind, matches, preview, locations: [] }
 }
 export function search(s: View, query: Search, scope: Scope) {

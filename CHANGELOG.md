@@ -2,6 +2,28 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## 0.4.13-preview.5 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.5`
+
+- docs: describe compression commands, range confirmation and recovery
+- fix(web): keep compression retries scoped and reconcile late receipts
+- docs: explain language preferences and multilingual verification
+- feat(agent): use English prompts and follow the requested output language
+- docs: compare prompts across models and six user languages
+- docs: compare prompt and reply languages on English conversation tasks
+- docs: compare Chinese and English prompts on conversation tree tasks
+- fix(web): prevent compression misclicks and sync operation results
+- docs: record conversation branch names and Git disambiguation checks
+- fix(agent): distinguish Trees conversation branches from Git
+- docs: present Trees as a general AI agent and record conversation tests
+- fix(agent): explain branch decisions and show conversation guidance when needed
+- test(model): cover branch handoffs and fork history with natural language tasks
+- fix(web): make compression queries read-only and re-confirm resubmission
+- fix(core): mark current history against the calling branch’s turn input
+- fix(web): guard compression submissions and range edits
+- fix(web): split direct and custom compression commands
+
 ## Unreleased · 未发布
 
 - Send **压缩** to summarize the current branch’s entire context. **自定义压缩** opens a dialog with all segments selected. Both commands keep your draft and attachments. 发送「压缩」直接为当前分支的全部上下文生成摘要。发送「自定义压缩」打开默认全选的弹窗，可调整范围和方式。两种命令都保留草稿和附件。

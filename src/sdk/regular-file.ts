@@ -1,15 +1,21 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   closeSync,
   constants,
+  fchmodSync,
+  fchownSync,
   fstatSync,
-  ftruncateSync,
+  fsyncSync,
   lstatSync,
   openSync,
   readSync,
   realpathSync,
+  renameSync,
+  type Stats,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { requireThat } from '../core/ledger.ts'
 import { maxFileBytes } from '../policy/files.ts'
 
@@ -51,18 +57,69 @@ export function readRegular(path: string, limit = maxFileBytes) {
     closeSync(fd)
   }
 }
-export function writeRegular(path: string, content: string, before: string | null) {
-  const access =
-    before === null ? constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL : constants.O_RDWR
-  const fd = openSync(path, flags | access)
+function removeOwned(path: string, file: Stats) {
+  const named = lstatSync(path, { throwIfNoEntry: false })
+  if (named && named.dev === file.dev && named.ino === file.ino) unlinkSync(path)
+}
+function createFile(path: string, content: string, original?: Stats) {
+  const fd = openSync(
+    path,
+    flags | constants.O_RDWR | constants.O_CREAT | constants.O_EXCL,
+    original ? 0o600 : 0o666,
+  )
+  let created: Stats | undefined
   try {
-    if (before !== null) requireThat(digest(bytes(fd, path, maxFileBytes)) === before, 'file_changed')
-    verify(fd, path, maxFileBytes)
-    // Positional reads do not advance the descriptor. Replace at offset zero
-    // and remove any old suffix only after the new content has been written.
-    writeFileSync(fd, content, 'utf8')
-    ftruncateSync(fd, Buffer.byteLength(content))
-  } finally {
-    closeSync(fd)
+    try {
+      created = verify(fd, path, maxFileBytes)
+      writeFileSync(fd, content, 'utf8')
+      requireThat(bytes(fd, path, maxFileBytes).equals(Buffer.from(content)), 'file_changed')
+      if (original && process.platform !== 'win32') {
+        if (original.uid !== created.uid || original.gid !== created.gid)
+          fchownSync(fd, original.uid, original.gid)
+        fchmodSync(fd, original.mode & 0o777)
+      }
+      fsyncSync(fd)
+      return verify(fd, path, maxFileBytes)
+    } finally {
+      closeSync(fd)
+    }
+  } catch (error) {
+    if (created) removeOwned(path, created)
+    throw error
+  }
+}
+export function writeRegular(path: string, content: string, before: string | null) {
+  if (before === null) {
+    createFile(path, content)
+    return
+  }
+  // Stage a complete replacement in the same directory. The original must
+  // still be writable and match the branch's read immediately before rename.
+  const temp = join(dirname(path), '.trees-' + randomUUID() + '.tmp')
+  const fd = openSync(path, flags | constants.O_RDWR)
+  let staged: Stats | undefined
+  try {
+    try {
+      const original = verify(fd, path, maxFileBytes)
+      staged = createFile(temp, content, original)
+      requireThat(
+        digest(bytes(fd, path, maxFileBytes)) === before && fstatSync(fd).ctimeMs === original.ctimeMs,
+        'file_changed',
+      )
+      const named = lstatSync(temp)
+      requireThat(
+        named.dev === staged.dev &&
+          named.ino === staged.ino &&
+          named.nlink === 1 &&
+          named.ctimeMs === staged.ctimeMs,
+        'file_changed',
+      )
+    } finally {
+      closeSync(fd)
+    }
+    renameSync(temp, path)
+  } catch (error) {
+    if (staged) removeOwned(temp, staged)
+    throw error
   }
 }

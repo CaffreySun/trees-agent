@@ -346,13 +346,16 @@ function patch(draft: Draft, start: number, end: number, insert: string): Draft 
   }
   return { ...draft, text, mentions }
 }
-export function edit(draft: Draft, text: string): Draft {
+export function edit(draft: Draft, text: string, caret = text.length): Draft {
   const old = draft.text
   if (text === old) return draft
   let start = 0,
     tail = 0
   const length = Math.min(text.length, old.length)
-  while (start < length && text[start] === old[start]) start++
+  // A repeated prefix can extend past the actual edit (e.g. deleting the
+  // first of two identical mentions). Anchor the diff at the new caret.
+  const prefix = Math.min(length, caret - Math.max(0, text.length - old.length))
+  while (start < prefix && text[start] === old[start]) start++
   while (tail < length - start && text.at(-tail - 1) === old.at(-tail - 1)) tail++
   return patch(draft, start, old.length - tail, text.slice(start, text.length - tail))
 }

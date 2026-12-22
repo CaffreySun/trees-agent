@@ -74,6 +74,28 @@ test('输入法候选按光标前文本识别，路径和邮箱留在正文。�
   assert.deepEqual(kept.skills, ['审查'])
 })
 
+test('重复的引用按实际光标位置移动，前面有表情也保留原标识', () => {
+  const draft = {
+    text: '📎 @复查 @复查 ',
+    mentions: ['A', 'B'].map((id, i) => ({
+      kind: 'branch' as const,
+      id,
+      span: [3 + i * 4, 6 + i * 4] as [number, number],
+    })),
+  }
+  const removed = '📎 @复查 '
+  assert.deepEqual(edit(draft, removed, 3).mentions, [{ kind: 'branch', id: 'B', span: [3, 6] }])
+  assert.deepEqual(edit(draft, removed, 7).mentions, [{ kind: 'branch', id: 'A', span: [3, 6] }])
+  const inserted = edit(draft, '📎 @复查 @复查 @复查 ', 7)
+  assert.deepEqual(
+    inserted.mentions?.map((x) => x.span),
+    [
+      [7, 10],
+      [11, 14],
+    ],
+  )
+})
+
 test('空上下文从会话根分出，深层后代不重叠，消息按投递 ID 和方向计数', () => {
   const rows = [
     { id: 'A' },

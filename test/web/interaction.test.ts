@@ -76,6 +76,51 @@ test('技能、文件与分支候选，输入法确认不发送，丢失回执�
   assert.match(JSON.stringify(provider.packets[0].messages), /仅复核测试材料/)
 })
 
+for (const [other, remove] of [
+  ['复查', 0],
+  ['复查', 1],
+  ['校验', 0],
+  ['复核', 0],
+] as const) {
+  test(`相邻引用 @复查 @${other} 删除第 ${remove + 1} 个时保留另一个标识`, async (t) => {
+    const { app, window, provider } = await bench(t)
+    const session = await app.sessions.create({ name: '编辑引用' })
+    const current = session.initialBranchId
+    const names = ['复查', other]
+    for (const name of names) await session.fork({ from: { start: current }, name })
+    const page = await window()
+    const input = page.getByRole('textbox', { name: '消息', exact: true })
+    for (const [index, name] of names.entries()) {
+      await input.fill((await input.inputValue()) + '@' + name)
+      await page
+        .locator('.suggestions')
+        .getByText(name, { exact: true })
+        .nth(other === '复查' ? index : 0)
+        .click()
+    }
+    const ids = () =>
+      page
+        .locator('.compose .chips span[title]')
+        .evaluateAll((list) => list.map((el) => el.getAttribute('title')))
+    const before = await ids()
+    assert.equal(new Set(before).size, 2)
+    const kept = 1 - remove
+    await input.evaluate(
+      (el: HTMLTextAreaElement, index) => el.setSelectionRange(index * 4, index * 4 + 4),
+      remove,
+    )
+    await input.press('Backspace')
+    assert.equal(await input.inputValue(), '@' + names[kept] + ' ')
+    assert.deepEqual(await ids(), [before[kept]])
+    await click(page, '发送消息')
+    await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+    const [message] = await session.history({ current })
+    assert.deepEqual(message.mentions, [{ kind: 'branch', id: before[kept], span: [0, 3] }])
+    const user = provider.packets[0].messages.find((m) => m.role === 'user')
+    assert.deepEqual(JSON.parse(user?.content ?? '{}').mentions, message.mentions)
+  })
+}
+
 test('上下文按内容选择，反向连选、同文区分和分叉范围一致', async (t) => {
   const { app, window } = await bench(t)
   const session = await app.sessions.create({ name: '排查登录问题' })

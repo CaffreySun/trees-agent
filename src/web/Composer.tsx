@@ -494,7 +494,7 @@ export function Composer() {
             rows={1}
             placeholder={b.active ? '补充任务，发送后按序排队…' : '给当前分支发消息…'}
             onChange={(e) => {
-              const next = edit(draft, e.target.value)
+              const next = edit(draft, e.target.value, e.target.selectionStart)
               set(next)
               move(e.target.selectionStart)
               hide(false)

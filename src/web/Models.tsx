@@ -15,7 +15,9 @@ import { defaultRetry, maxInterval, maxRetries } from '../policy/retry.ts'
 import { LocalModels, Probe } from './ConnectionChecks.tsx'
 import { describe, Fault, request } from './client.ts'
 import { GatewayModels, useGatewayModels } from './GatewayModels.tsx'
+import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
+import { activeLocale } from './locale.ts'
 import { draftModel, ModelOptions, profile } from './ModelOptions.tsx'
 import { levelList, levelText, windowText } from './thinking.ts'
 import type { Connection, Provider, Space } from './types.ts'
@@ -42,9 +44,10 @@ function Mark({ id }: { id?: string }) {
   )
 }
 function KeyField({ value, set }: { value: string; set: (s: string) => void }) {
+  const tr = useT()
   return (
     <label className="field">
-      API 密钥
+      {tr('models.field.apiKey')}
       <input
         type="password"
         autoComplete="new-password"
@@ -53,7 +56,7 @@ function KeyField({ value, set }: { value: string; set: (s: string) => void }) {
         maxLength={8192}
         value={value}
         onChange={(e) => set(e.target.value)}
-        placeholder="粘贴服务商提供的 API Key"
+        placeholder={tr('models.field.apiKeyPlaceholder')}
       />
     </label>
   )
@@ -67,35 +70,36 @@ function Privacy({
   set: (b: boolean) => void
   keyless?: boolean
 }) {
+  const tr = useT()
   return (
     <div className="privacy">
       <label className="tick">
         <input type="checkbox" checked={remember} onChange={(e) => set(e.target.checked)} />
-        记住连接地址和模型参数
+        {tr('models.privacy.remember')}
       </label>
       <p className="muted">
         <LockKeyhole />
-        {keyless ? '不发送密钥。本机服务也可能将请求转给云端。' : '密钥只在本次服务中使用。'}
-        已信任的工作区共用连接，项目指令、对话和工具结果可能发送给该服务商。
+        {keyless ? tr('models.privacy.noKey') : tr('models.privacy.sessionKey')}
+        {tr('models.privacy.shared')}
       </p>
     </div>
   )
 }
 function groupNames(space: Pick<Space, 'connections'>, target: Connection) {
-  return space.connections
-    .filter((m) => m.group === target.group)
-    .map((m) => m.model)
-    .join('、')
+  return new Intl.ListFormat(activeLocale(), { type: 'conjunction', style: 'narrow' }).format(
+    space.connections.filter((m) => m.group === target.group).map((m) => m.model),
+  )
 }
 function Credentials({ target, forget = false }: { target: Connection; forget?: boolean }) {
+  const tr = useT()
   const { space, online, refresh } = useSettings()
   const [apiKey, set] = useState('')
   const [version] = useState(space.version)
   return (
     <Modal
-      title={forget ? '清除本次密钥' : '更新密钥'}
+      title={forget ? tr('models.credentials.clearTitle') : tr('models.credentials.updateTitle')}
       danger={forget}
-      submit={forget ? '确认清除' : '确认更新'}
+      submit={forget ? tr('models.credentials.clearSubmit') : tr('models.credentials.updateSubmit')}
       disabled={!online || (!forget && !apiKey.trim())}
       onSubmit={async () => {
         await request(space, forget ? '/credentials/forget' : '/credentials', {
@@ -116,23 +120,24 @@ function Credentials({ target, forget = false }: { target: Connection; forget?: 
         </div>
       </div>
       <p>
-        {target.shared > 1 ? '同时影响 ' + target.shared + ' 个模型' : '适用于以下模型'} ·{' '}
-        {groupNames(space, target)}
+        {target.shared > 1
+          ? tr('models.credentials.shared', { count: target.shared })
+          : tr('models.credentials.appliesTo')}{' '}
+        · {groupNames(space, target)}
       </p>
       {forget ? (
-        <p className="notice">
-          所有已打开的工作区将无法再使用这把密钥。不删除连接和对话，已发出的请求仍可能完成。启动时提供的凭据下次仍可加载。
-        </p>
+        <p className="notice">{tr('models.credentials.clearNotice')}</p>
       ) : (
         <>
           <KeyField value={apiKey} set={set} />
-          <p className="muted">请核对服务地址。更新只在本次服务内生效，原密钥不会返回浏览器。</p>
+          <p className="muted">{tr('models.credentials.updateHint')}</p>
         </>
       )}
     </Modal>
   )
 }
 function PresetForm({ provider, done }: { provider: Provider; done: () => void }) {
+  const tr = useT()
   const { space, online, refresh } = useSettings()
   const [version] = useState(space.version)
   const existing = space.connections.find((m) => m.preset === provider.id && m.available)
@@ -149,8 +154,8 @@ function PresetForm({ provider, done }: { provider: Provider; done: () => void }
   return (
     <Modal
       medium
-      title={'添加 ' + provider.name}
-      submit={amount ? '添加 ' + amount + ' 个模型' : '添加模型'}
+      title={tr('models.preset.addProvider', { provider: provider.name })}
+      submit={amount ? tr('models.action.addModels', { count: amount }) : tr('models.action.addModel')}
       disabled={!online || !amount || (!current && !apiKey.trim())}
       onSubmit={async () => {
         await request(space, '/presets', {
@@ -184,15 +189,15 @@ function PresetForm({ provider, done }: { provider: Provider; done: () => void }
               setReuse(e.target.checked)
             }}
           />
-          使用 {existing.model} 的密钥
+          {tr('models.preset.useExistingKey', { model: existing.model })}
         </label>
       )}
       {!current && <KeyField value={apiKey} set={key} />}
       <section className="model-picker">
         <div className="row">
-          <h3 className="grow">选择模型</h3>
+          <h3 className="grow">{tr('models.picker.choose')}</h3>
           <small className="muted">
-            已选 {amount} / {provider.models.length}
+            {tr('models.picker.selected', { count: amount, total: provider.models.length })}
           </small>
         </div>
         {provider.models.length > 5 && (
@@ -200,8 +205,8 @@ function PresetForm({ provider, done }: { provider: Provider; done: () => void }
             <Search />
             <input
               type="search"
-              placeholder="搜索模型名称或 ID"
-              aria-label="搜索模型"
+              placeholder={tr('models.preset.searchNamePlaceholder')}
+              aria-label={tr('models.picker.search')}
               value={filter}
               onChange={(e) => search(e.target.value)}
             />
@@ -225,23 +230,31 @@ function PresetForm({ provider, done }: { provider: Provider; done: () => void }
                 <span className="grow">
                   <b>{m.model}</b>
                   <small>
-                    窗口 {windowText(m.contextWindow)} · 思考 {levelList(m.levels)}
+                    {tr('models.preset.windowMeta', {
+                      window: windowText(m.contextWindow),
+                      levels: levelList(m.levels),
+                    })}
                   </small>
                 </span>
                 <small className="model-default">
-                  {added ? '已添加' : m.recommended ? '推荐 · ' + levelText[m.recommended] : ''}
+                  {added
+                    ? tr('models.preset.added')
+                    : m.recommended
+                      ? tr('models.preset.recommended', { level: levelText[m.recommended] })
+                      : ''}
                 </small>
               </label>
             )
           })}
-          {!list.length && <p className="muted">没有匹配的模型，请换个关键词。</p>}
+          {!list.length && <p className="muted">{tr('models.picker.empty')}</p>}
         </div>
         <p className="muted">
-          目录来自本地预设，实际可用模型取决于你的账号。{amount > 1 && '勾选的模型共用密钥。'}
+          {tr('models.preset.catalogNote')}
+          {amount > 1 && tr('models.preset.sharedKeyNote')}
         </p>
       </section>
       {current ? (
-        <p className="muted">沿用原连接的保存方式。新模型也会使用上方的同一服务地址。</p>
+        <p className="muted">{tr('models.preset.storedLikeOriginal')}</p>
       ) : (
         <Privacy remember={remember} set={save} />
       )}
@@ -256,18 +269,19 @@ function usePresets(enabled = true) {
   )
 }
 function Directory({ done }: { done: () => void }) {
+  const tr = useT()
   const { online } = useSettings()
   const { open } = useDialogs()
   const { value, error } = usePresets()
   return (
     <>
       <div className="provider-intro">
-        <h3>选择服务商</h3>
-        <p className="muted">选择服务商后可添加多个模型。每个模型有自己的窗口和思考选项。</p>
+        <h3>{tr('models.directory.choose')}</h3>
+        <p className="muted">{tr('models.directory.intro')}</p>
       </div>
       <div className="local-services row wrap">
         <Server />
-        <span>本机服务</span>
+        <span>{tr('models.directory.localServices')}</span>
         {localServices.map((service) => (
           <button
             type="button"
@@ -292,21 +306,21 @@ function Directory({ done }: { done: () => void }) {
               <Mark id={p.id} />
               <span className="grow">
                 <b>{p.name}</b>
-                <small>{p.models.length} 个模型</small>
+                <small>{tr('models.directory.modelCount', { count: p.models.length })}</small>
               </span>
               <ChevronRight />
             </button>
           ))}
           <button
             type="button"
-            aria-label="自定义兼容服务"
+            aria-label={tr('models.custom.title')}
             disabled={!online}
             onClick={() => open(<CustomForm presets={value} done={done} />)}
           >
             <Mark />
             <span className="grow">
-              <b>自定义兼容服务</b>
-              <small>本地模型或代理</small>
+              <b>{tr('models.custom.title')}</b>
+              <small>{tr('models.directory.customHint')}</small>
             </span>
             <ChevronRight />
           </button>
@@ -315,7 +329,7 @@ function Directory({ done }: { done: () => void }) {
         <Load error={error} />
       )}
       <p className="muted">
-        <LockKeyhole /> 选择服务商不会发出模型请求。添加后可在输入框旁调整思考等级。
+        <LockKeyhole /> {tr('models.directory.noRequest')}
       </p>
     </>
   )
@@ -332,6 +346,7 @@ function CustomForm({
   template?: Connection
   presets?: Provider[]
 }) {
+  const tr = useT()
   const { space, online, refresh } = useSettings()
   const [apiKey, key] = useState(''),
     [base, url] = useState<string>(template?.baseUrl ?? service?.baseUrl ?? ''),
@@ -341,7 +356,9 @@ function CustomForm({
   const address = URL.parse(base.trim())
   const local = address && loopback(address)
   const named = localServices.find((s) => s.baseUrl === base.trim())
-  const [provider, label] = useState<string>(template?.provider ?? service?.name ?? 'OpenAI 兼容')
+  const [provider, label] = useState<string>(
+    template?.provider ?? service?.name ?? tr('models.custom.defaultProvider'),
+  )
   const [remember, save] = useState(!template?.temporary)
   function set(value: string) {
     edit({ ...manual, model: value, reasoning: value.trim() === model.trim() ? manual.reasoning : '' })
@@ -363,13 +380,13 @@ function CustomForm({
   return (
     <Modal
       medium
-      title={service?.name ?? '自定义兼容服务'}
+      title={service?.name ?? tr('models.custom.title')}
       submit={
         gateway.models
           ? gateway.chosen.length
-            ? '添加 ' + gateway.chosen.length + ' 个模型'
-            : '添加模型'
-          : '确认连接'
+            ? tr('models.action.addModels', { count: gateway.chosen.length })
+            : tr('models.action.addModel')
+          : tr('models.custom.connect')
       }
       disabled={!online || !valid || gateway.busy || changed}
       onSubmit={async () => {
@@ -400,12 +417,10 @@ function CustomForm({
         done()
       }}
     >
-      <p className="muted">
-        使用 Chat Completions 接口。填写 HTTPS 或本机回环地址，根地址会自动补上 /v1。
-      </p>
+      <p className="muted">{tr('models.custom.apiHint')}</p>
       <div className="custom-endpoint">
         <label className="field">
-          服务地址
+          {tr('models.custom.address')}
           <input
             data-focus
             type="url"
@@ -423,13 +438,13 @@ function CustomForm({
           />
         </label>
         <label className="field">
-          服务商
+          {tr('models.custom.provider')}
           <input required value={provider} onChange={(e) => label(e.target.value)} />
         </label>
       </div>
       {base.trim() && !baseUrl && (
         <small role="alert" className="negative">
-          请用 HTTPS 或本机回环地址，不要包含账号、查询参数或片段。
+          {tr('models.custom.invalidUrl')}
         </small>
       )}
       {local && (
@@ -443,7 +458,7 @@ function CustomForm({
               key('')
             }}
           />
-          本机服务不需要密钥
+          {tr('models.custom.keyless')}
         </label>
       )}
       {!keyless && (
@@ -466,10 +481,12 @@ function CustomForm({
               disabled={!baseUrl || !online || gateway.busy}
               onClick={() => baseUrl && gateway.load(baseUrl, apiKey.trim() || undefined)}
             >
-              {gateway.busy ? '正在读取…' : '获取模型'}
+              {gateway.busy ? tr('common.reading') : tr('models.custom.fetch')}
             </button>
             <small className="muted">
-              {apiKey.trim() ? '仅向上方地址发送当前密钥，读取模型列表。' : '读取公开列表，不附带密钥。'}
+              {apiKey.trim()
+                ? tr('models.custom.fetchWithKeyHint')
+                : tr('models.custom.fetchPublicHint')}
             </small>
           </div>
         )
@@ -481,19 +498,19 @@ function CustomForm({
       )}
       {gateway.public && !keyless && !apiKey.trim() && (
         <small className="muted">
-          已读取公开列表。添加模型前请填写 API 密钥{local && '，或确认本机服务无需密钥'}。
+          {local ? tr('models.custom.publicNeedKeyOrLocal') : tr('models.custom.publicNeedKey')}
         </small>
       )}
       {gateway.public && apiKey.trim() && !gateway.chosen.length && (
         <div className="row wrap">
-          <small className="muted grow">当前为公开列表。</small>
+          <small className="muted grow">{tr('models.custom.publicList')}</small>
           <button
             type="button"
             className="secondary"
             disabled={!online || !baseUrl}
             onClick={() => baseUrl && gateway.load(baseUrl, apiKey.trim())}
           >
-            用密钥重新获取
+            {tr('models.custom.refetch')}
           </button>
         </div>
       )}
@@ -502,23 +519,28 @@ function CustomForm({
       ) : (
         <>
           <label className="field">
-            模型标识
-            <input required value={model} onChange={(e) => set(e.target.value)} placeholder="模型 ID" />
+            {tr('models.custom.modelId')}
+            <input
+              required
+              value={model}
+              onChange={(e) => set(e.target.value)}
+              placeholder={tr('models.custom.modelIdPlaceholder')}
+            />
           </label>
           <ModelOptions value={manual} set={edit} presets={catalog} duplicate={duplicate} />
         </>
       )}
       {changed && (
         <div className="row wrap notice" role="alert">
-          <small className="grow">连接设置已更新。请核对所选模型和连接名称。</small>
+          <small className="grow">{tr('models.custom.changed')}</small>
           <button type="button" className="secondary" onClick={() => review(space.version)}>
-            已核对
+            {tr('models.custom.reviewed')}
           </button>
         </div>
       )}
       {!keyless && gateway.chosen.length > 1 && (
         <small className="muted">
-          这 {gateway.chosen.length} 个模型共用密钥，后续更新或清除将同时生效。
+          {tr('models.custom.sharedKey', { count: gateway.chosen.length })}
         </small>
       )}
       <Privacy remember={remember} set={save} keyless={keyless} />
@@ -534,6 +556,7 @@ export function EditModel({
   version: string
   focusCapacity?: boolean
 }) {
+  const tr = useT()
   const { space, online, refresh } = useSettings()
   const [value, set] = useState(() => draftModel(target.model, target))
   const catalog = usePresets()
@@ -542,8 +565,8 @@ export function EditModel({
   const stale = space.version !== version
   return (
     <Modal
-      title="编辑模型"
-      submit="保存设置"
+      title={tr('models.edit.title')}
+      submit={tr('models.action.saveSettings')}
       disabled={!online || invalid || stale}
       onSubmit={async () => {
         await request(
@@ -575,16 +598,15 @@ export function EditModel({
         editing
         focusCapacity={focusCapacity}
       />
-      {invalid && <p className="negative">输出预留须小于上下文窗口。</p>}
-      {stale && <p className="notice">设置已在其他窗口更新，请重新打开编辑。</p>}
-      <small className="muted">
-        仅修改这个模型，保留原密钥和会话。更改思考方式后，使用此连接的旧分支会提示核对模型服务。
-      </small>
+      {invalid && <p className="negative">{tr('models.edit.reserveInvalid')}</p>}
+      {stale && <p className="notice">{tr('models.edit.stale')}</p>}
+      <small className="muted">{tr('models.edit.hint')}</small>
     </Modal>
   )
 }
 
 function RetryDialog() {
+  const tr = useT()
   const { space, online, refresh } = useSettings()
   const [version] = useState(space.version)
   const [count, setCount] = useState(String(space.retry.count))
@@ -592,8 +614,8 @@ function RetryDialog() {
   const stale = version !== space.version
   return (
     <Modal
-      title="模型自动重试"
-      submit="保存设置"
+      title={tr('models.retry.title')}
+      submit={tr('models.action.saveSettings')}
       disabled={!online || stale}
       onSubmit={async () => {
         await request(
@@ -606,10 +628,10 @@ function RetryDialog() {
         refresh()
       }}
     >
-      <p>遇到网络中断、服务繁忙或限流时，自动重试尚未输出正文或调用工具的模型请求。</p>
+      <p>{tr('models.retry.dialogHint')}</p>
       <div className="row field-row">
         <label className="field grow">
-          最多重试次数
+          {tr('models.retry.count')}
           <input
             type="number"
             data-focus
@@ -620,10 +642,10 @@ function RetryDialog() {
             value={count}
             onChange={(e) => setCount(e.target.value)}
           />
-          <small>0 至 {maxRetries} 次，0 表示关闭</small>
+          <small>{tr('models.retry.countHint', { max: maxRetries })}</small>
         </label>
         <label className="field grow">
-          重试间隔（秒）
+          {tr('models.retry.interval')}
           <input
             type="number"
             required
@@ -633,13 +655,10 @@ function RetryDialog() {
             value={interval}
             onChange={(e) => setInterval(e.target.value)}
           />
-          <small>1 至 {maxInterval} 秒</small>
+          <small>{tr('models.retry.intervalHint', { max: maxInterval })}</small>
         </label>
       </div>
-      <p className="muted">
-        适用于所有项目的后续请求。服务要求等待更久时会延长间隔，超过 {maxInterval}{' '}
-        秒会暂停。重试可能产生额外费用。
-      </p>
+      <p className="muted">{tr('models.retry.applies', { max: maxInterval })}</p>
       <div className="row">
         <button
           type="button"
@@ -648,36 +667,41 @@ function RetryDialog() {
             setInterval(String(defaultRetry.interval))
           }}
         >
-          恢复默认
+          {tr('models.action.resetDefaults')}
         </button>
       </div>
-      {stale && <p className="notice">设置已更新，请重新打开核对。</p>}
+      {stale && <p className="notice">{tr('models.retry.stale')}</p>}
     </Modal>
   )
 }
 function RetryButton() {
+  const tr = useT()
   const { space, online } = useSettings()
   const { open } = useDialogs()
   return (
     <button
       type="button"
       className="retry-option row"
-      aria-label="自动重试"
+      aria-label={tr('models.retry.button')}
       disabled={!online}
       onClick={() => open(<RetryDialog />)}
     >
       <RefreshCw />
-      <span className="grow">自动重试</span>
+      <span className="grow">{tr('models.retry.button')}</span>
       <small>
         {space.retry.count
-          ? '最多 ' + space.retry.count + ' 次 · 间隔 ' + space.retry.interval + ' 秒'
-          : '已关闭'}
+          ? tr('models.retry.summary', {
+              count: space.retry.count,
+              interval: space.retry.interval,
+            })
+          : tr('models.retry.off')}
       </small>
       <ChevronRight />
     </button>
   )
 }
 export function Models() {
+  const tr = useT()
   const { space, online, refresh } = useSettings()
   const { open } = useDialogs()
   const project = 'id' in space
@@ -711,7 +735,7 @@ export function Models() {
           <div className="row">
             <button type="button" onClick={() => add(false)}>
               <ArrowLeft />
-              已添加的模型
+              {tr('models.list.added')}
             </button>
           </div>
         )}
@@ -723,9 +747,9 @@ export function Models() {
     <>
       <header className="model-head">
         <div className="grow">
-          <h3>模型连接</h3>
+          <h3>{tr('models.list.heading')}</h3>
           <p className="muted">
-            {project ? '项目默认优先，已有分支保留原选择。' : '这些连接供本机工作台的所有项目使用。'}
+            {project ? tr('models.list.projectNote') : tr('models.list.globalNote')}
           </p>
         </div>
         <button
@@ -738,7 +762,7 @@ export function Models() {
           }}
         >
           <Plus />
-          添加模型
+          {tr('models.action.addModel')}
         </button>
       </header>
       <RetryButton />
@@ -747,36 +771,34 @@ export function Models() {
           {problem}
         </p>
       )}
-      {space.missingDefault && (
-        <p className="notice">默认连接缺失，请补充连接或重新选择同一范围的默认模型。</p>
-      )}
+      {space.missingDefault && <p className="notice">{tr('models.list.missingDefault')}</p>}
       {(space.source === 'project' || space.explicitGlobal) && (
         <div className="row wrap default-row">
           <small className="grow">
             {!project
-              ? '已设置全局默认模型。'
+              ? tr('models.list.globalDefaultSet')
               : space.source === 'project'
-                ? '本项目单独指定了默认模型。'
-                : '本项目使用全局默认模型。'}
+                ? tr('models.list.projectDefaultOwn')
+                : tr('models.list.projectUsesGlobal')}
           </small>
           {project && space.source === 'project' && (
             <button
               type="button"
               disabled={busy || !online || space.readOnly}
-              title={space.readOnly ? '项目只读' : undefined}
+              title={space.readOnly ? tr('models.project.readOnly') : undefined}
               onClick={() => choose(null, 'project')}
             >
-              恢复跟随全局
+              {tr('models.list.followGlobal')}
             </button>
           )}
           {space.explicitGlobal && (
             <button
               type="button"
               disabled={busy || !online}
-              title="清除后按启动参数和连接顺序选择"
+              title={tr('models.list.clearGlobalHint')}
               onClick={() => choose(null, 'global')}
             >
-              取消全局默认
+              {tr('models.list.clearGlobal')}
             </button>
           )}
         </div>
@@ -786,8 +808,8 @@ export function Models() {
           <Search />
           <input
             type="search"
-            placeholder="搜索服务商、模型、连接名称或地址"
-            aria-label="筛选已添加的模型"
+            placeholder={tr('models.list.searchPlaceholder')}
+            aria-label={tr('models.list.filter')}
             value={filter}
             onChange={(e) => search(e.target.value)}
           />
@@ -795,7 +817,7 @@ export function Models() {
       )}
       {!visible.length && (
         <p className="muted" role="status">
-          没有匹配的连接。
+          {tr('models.list.noMatch')}
         </p>
       )}
       {space.connections
@@ -809,7 +831,11 @@ export function Models() {
                 <p className="muted">{p.baseUrl}</p>
               </div>
               <span className={p.available ? 'accent' : 'negative'}>
-                {p.keyless ? '本机免密' : p.available ? '已配置密钥' : '缺少密钥'}
+                {p.keyless
+                  ? tr('models.key.keyless')
+                  : p.available
+                    ? tr('models.key.configured')
+                    : tr('models.key.missing')}
               </span>
             </div>
             {visible
@@ -824,23 +850,32 @@ export function Models() {
                       <span className="chip accent">
                         <Check />
                         {space.source === 'project'
-                          ? '项目默认'
+                          ? tr('models.list.defaultProject')
                           : space.explicitGlobal
-                            ? '全局默认'
-                            : '默认'}
+                            ? tr('models.list.defaultGlobal')
+                            : tr('models.list.defaultPlain')}
                       </span>
                     )}
                     {space.source === 'project' && m.id === space.globalModel && (
-                      <span className="chip">全局默认</span>
+                      <span className="chip">{tr('models.list.defaultGlobal')}</span>
                     )}
                   </div>
                   <p className="muted">
-                    窗口 {m.contextWindow?.toLocaleString() ?? '未知'} · 输出预留{' '}
-                    {m.maxTokens.toLocaleString()}
-                    {m.maxBatchBytes ? ' · 正文上限 ' + m.maxBatchBytes + ' 字节' : ''} · 思考{' '}
-                    {m.preset || m.protocol
-                      ? (!m.preset && !m.reasoning ? '自动 · ' : '') + levelList(m.levels)
-                      : '服务默认'}
+                    {[
+                      tr('models.list.window', {
+                        window: m.contextWindow?.toLocaleString() ?? tr('common.unknown'),
+                      }),
+                      tr('models.list.reserve', { reserve: m.maxTokens.toLocaleString() }),
+                      ...(m.maxBatchBytes ? [tr('models.list.batch', { bytes: m.maxBatchBytes })] : []),
+                      tr('models.list.thinking', {
+                        thinking:
+                          m.preset || m.protocol
+                            ? m.preset || m.reasoning
+                              ? levelList(m.levels)
+                              : tr('models.mode.auto', { mode: levelList(m.levels) })
+                            : tr('models.mode.serviceDefault'),
+                      }),
+                    ].join(' · ')}
                   </p>
                   <div className="row wrap model-actions">
                     {m.editable && (
@@ -850,7 +885,7 @@ export function Models() {
                         disabled={!online || busy}
                         onClick={() => open(<EditModel target={m} version={space.version} />)}
                       >
-                        编辑模型
+                        {tr('models.edit.title')}
                       </button>
                     )}
                     <button
@@ -858,7 +893,7 @@ export function Models() {
                       disabled={!m.available || busy || !online}
                       onClick={() => open(<Probe target={m} />)}
                     >
-                      测试连接
+                      {tr('models.list.test')}
                     </button>
                     {!m.preset && (
                       <button
@@ -866,12 +901,12 @@ export function Models() {
                         disabled={!online}
                         onClick={() => open(<CustomForm template={m} done={() => add(false)} />)}
                       >
-                        按此配置新增
+                        {tr('models.list.addFrom')}
                       </button>
                     )}
                     {!m.preset && m.id !== m.model && <small className="muted">{m.id}</small>}
                     {m.temporary ? (
-                      <small>临时连接</small>
+                      <small>{tr('models.list.temporary')}</small>
                     ) : (
                       <>
                         <button
@@ -879,16 +914,16 @@ export function Models() {
                           disabled={busy || !online || !m.available}
                           onClick={() => choose(m.id, 'global')}
                         >
-                          设为全局默认
+                          {tr('models.list.setGlobal')}
                         </button>
                         {project && (
                           <button
                             type="button"
                             disabled={busy || !online || !m.available || space.readOnly}
-                            title={space.readOnly ? '无法向只读项目写入设置' : undefined}
+                            title={space.readOnly ? tr('models.project.writeForbidden') : undefined}
                             onClick={() => choose(m.id, 'project')}
                           >
-                            设为项目默认
+                            {tr('models.list.setProject')}
                           </button>
                         )}
                       </>
@@ -900,10 +935,10 @@ export function Models() {
               <div className="key-bar row wrap">
                 <small className="muted grow">
                   {p.shared > 1
-                    ? p.shared + ' 个模型共用密钥'
+                    ? tr('models.list.keyShared', { count: p.shared })
                     : p.temporary
-                      ? '临时连接'
-                      : '仅在服务内保存密钥'}
+                      ? tr('models.list.temporary')
+                      : tr('models.list.keySession')}
                 </small>
                 <button
                   type="button"
@@ -911,7 +946,7 @@ export function Models() {
                   onClick={() => open(<Credentials target={p} />)}
                 >
                   <KeyRound />
-                  更新密钥
+                  {tr('models.credentials.updateTitle')}
                 </button>
                 {p.available && (
                   <button
@@ -919,7 +954,7 @@ export function Models() {
                     disabled={!online}
                     onClick={() => open(<Credentials target={p} forget />)}
                   >
-                    清除密钥
+                    {tr('models.credentials.clearButton')}
                   </button>
                 )}
               </div>

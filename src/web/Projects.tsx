@@ -2,7 +2,9 @@ import { Clock3, Folder, FolderOpen, LockKeyhole, ShieldCheck, Terminal, X } fro
 import { useEffect, useRef, useState } from 'react'
 import type { PendingCommand } from '../policy/project-access.ts'
 import { describe, request } from './client.ts'
+import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
+import { t } from './locale.ts'
 import { projectLabels } from './state/projects.ts'
 import type { Space } from './types.ts'
 import { Icon, lastName, Modal, type Site, useDialogs, useSite } from './ui.tsx'
@@ -20,6 +22,7 @@ export async function reopenTrusted({ refresh, go }: ProjectControls, target: Pr
   return true
 }
 export function LastProject({ controls, path }: { controls: ProjectControls; path: string }) {
+  const tr = useT()
   const { open } = useDialogs()
   const [error, fail] = useState('')
   const [pending, setPending] = useState(false)
@@ -40,13 +43,13 @@ export function LastProject({ controls, path }: { controls: ProjectControls; pat
     <>
       <span className="row muted">
         <Clock3 />
-        上次打开
+        {tr('models.projects.lastOpened')}
       </span>
       <h1>{lastName(path)}</h1>
       <span className="path muted">{path}</span>
       <button type="button" className="primary" disabled={!controls.online || pending} onClick={reopen}>
         <FolderOpen />
-        打开项目
+        {tr('models.projects.open')}
       </button>
       {error && (
         <p role="alert" className="negative">
@@ -63,6 +66,7 @@ export function Recent({
   controls: ProjectControls
   choose: (target: Preview) => void | Promise<void>
 }) {
+  const tr = useT()
   const { directory, online, refresh } = controls
   const [hidden, hide] = useState<string[]>([]),
     [error, fail] = useState(''),
@@ -74,7 +78,9 @@ export function Recent({
     <>
       {directory.unavailable.map((item) => (
         <div key={item.id} className="row wrap">
-          <span className="muted path grow">目录不可用 · {item.directory}</span>
+          <span className="muted path grow">
+            {tr('models.projects.unavailable', { directory: item.directory })}
+          </span>
           {!directory.single && (
             <button
               type="button"
@@ -82,21 +88,17 @@ export function Recent({
               disabled={!online}
               onClick={() => open(<CloseProject target={item} refresh={refresh} />)}
             >
-              关闭项目
+              {tr('models.projects.close')}
             </button>
           )}
         </div>
       ))}
-      {directory.recentUnavailable && (
-        <p className="muted">
-          无法读取或更新最近记录，信任变更可能未保存。请检查数据目录中的 recent.json。
-        </p>
-      )}
+      {directory.recentUnavailable && <p className="muted">{tr('models.projects.recentUnavailable')}</p>}
       {paths.length > 0 && (
         <div className="recent-projects">
           <h3 className="row">
             <Clock3 />
-            最近打开
+            {tr('models.projects.recent')}
           </h3>
           {paths.map((path, i) => (
             <div className="row" key={path}>
@@ -104,7 +106,7 @@ export function Recent({
                 type="button"
                 className="grow"
                 disabled={!online || pending}
-                aria-label={'重新打开 ' + labels[i]}
+                aria-label={tr('models.projects.reopen', { name: labels[i] })}
                 title={path}
                 onClick={async () => {
                   fail('')
@@ -125,7 +127,7 @@ export function Recent({
                 </span>
               </button>
               <Icon
-                label={'移除最近记录 ' + labels[i]}
+                label={tr('models.projects.forget', { name: labels[i] })}
                 disabled={!online || pending}
                 onClick={async () => {
                   try {
@@ -152,6 +154,7 @@ export function Recent({
   )
 }
 export function OpenProject({ controls, initial }: { controls: ProjectControls; initial?: Preview }) {
+  const tr = useT()
   const [path, set] = useState(initial?.directory ?? '')
   const [target, choose] = useState<Preview | undefined>(initial)
   const [selecting, select] = useState(false)
@@ -189,9 +192,21 @@ export function OpenProject({ controls, initial }: { controls: ProjectControls; 
   return (
     <Modal
       key={target ? 'confirm' : 'add'}
-      title={target ? (current ? '切换项目' : '是否信任此项目？') : '添加项目'}
-      submit={target ? (current ? '切换到项目' : '信任并打开') : '核对目录'}
-      back={target && !current ? '不信任' : '取消'}
+      title={
+        target
+          ? current
+            ? tr('models.projects.switch')
+            : tr('models.projects.trustQuestion')
+          : tr('models.projects.add')
+      }
+      submit={
+        target
+          ? current
+            ? tr('models.projects.switchTo')
+            : tr('models.projects.trustAndOpen')
+          : tr('models.projects.checkDirectory')
+      }
+      back={target && !current ? tr('models.projects.dontTrust') : tr('common.cancel')}
       disabled={!online || selecting || (!target && !path.trim())}
       onSubmit={async () => {
         if (!target) {
@@ -225,26 +240,27 @@ export function OpenProject({ controls, initial }: { controls: ProjectControls; 
                 choose(undefined)
               }}
             >
-              更改目录
+              {tr('models.projects.changeDirectory')}
             </button>
           </div>
           {current ? (
             <p>
-              项目已打开，将保留现有权限。{current.space.readOnly ? '只读' : '允许写入'} ·{' '}
-              {commandLabel(current.space)}
+              {tr('models.projects.alreadyOpen', {
+                access: current.space.readOnly
+                  ? tr('models.projects.stateReadOnly')
+                  : tr('models.projects.stateWritable'),
+                command: commandLabel(current.space),
+              })}
             </p>
           ) : (
             <>
               <strong className="row">
                 <ShieldCheck />
-                读写项目文件 · 直接执行命令
+                {tr('models.projects.trustSummary')}
               </strong>
-              <p>
-                信任后，Agent
-                可直接修改文件、运行本机命令。命令使用你的系统权限，能访问项目外的文件和网络。
-              </p>
-              <p>将记住此目录的信任选择。下次打开无需再次确认。</p>
-              <p className="muted">所有已配对窗口均可访问。发送任务时，项目内容可能发给所选模型。</p>
+              <p>{tr('models.projects.trustBody')}</p>
+              <p>{tr('models.projects.trustRemember')}</p>
+              <p className="muted">{tr('models.projects.trustScope')}</p>
             </>
           )}
         </>
@@ -258,7 +274,7 @@ export function OpenProject({ controls, initial }: { controls: ProjectControls; 
               onClick={pick}
             >
               <FolderOpen />
-              {selecting ? '等待系统选择…' : '选择文件夹'}
+              {selecting ? tr('models.projects.waitingPicker') : tr('models.projects.chooseFolder')}
             </button>
           )}
           {pickerError && (
@@ -267,20 +283,22 @@ export function OpenProject({ controls, initial }: { controls: ProjectControls; 
             </p>
           )}
           <label className="field">
-            项目目录
+            {tr('models.projects.directory')}
             <input
               data-focus
               required
               disabled={selecting}
               value={path}
               onChange={(e) => set(e.target.value)}
-              placeholder="例如 ~/Projects/demo"
+              placeholder={tr('models.projects.directoryPlaceholder')}
               autoComplete="off"
               spellCheck={false}
             />
           </label>
           <p className="muted">
-            输入本机文件夹的绝对路径，或用 <code>~/</code> 表示主目录。已信任的项目会直接打开。
+            {tr('models.projects.pathHintBefore')}
+            <code>~/</code>
+            {tr('models.projects.pathHintAfter')}
           </p>
           <Recent controls={{ ...controls, online: online && !selecting }} choose={selected} />
         </>
@@ -295,94 +313,120 @@ function CloseProject({
   target: { id: string; directory: string; grant?: string }
   refresh: () => void
 }) {
+  const tr = useT()
   return (
     <Modal
-      title="关闭项目"
+      title={tr('models.projects.close')}
       danger
-      submit="确认关闭项目"
+      submit={tr('models.projects.closeSubmit')}
       onSubmit={async () => {
         await request(target, '/workspaces/close', { confirmed: true })
         refresh()
       }}
     >
       <p className="path">{target.directory}</p>
-      <p>所有窗口都会关闭这个项目。正在进行的任务会中断，已经发生的修改不会撤回。</p>
-      <p className="muted">会话仍保留在本机。其他项目可以继续工作。</p>
+      <p>{tr('models.projects.closeBody')}</p>
+      <p className="muted">{tr('models.projects.closeHint')}</p>
     </Modal>
   )
 }
 function ChangeAccess({ target, mode }: { target: Space; mode: 'read' | 'write' }) {
+  const tr = useT()
   const { online, refresh, directory, notify } = useSite()
   const increase = mode === 'write' && target.readOnly
-  const action = increase ? '允许写入' : mode === 'read' ? '改为只读' : '关闭命令'
+  const kind = increase ? 'write' : mode === 'read' ? 'read' : 'off'
+  const action = {
+    write: tr('models.projects.allowWrite'),
+    read: tr('models.projects.switchReadOnly'),
+    off: tr('models.projects.turnOffCommands'),
+  }[kind]
+  const submit = {
+    write: tr('models.projects.confirmAllowWrite'),
+    read: tr('models.projects.confirmReadOnly'),
+    off: tr('models.projects.confirmOffCommands'),
+  }[kind]
   return (
     <Modal
       title={action}
-      submit={'确认' + action}
+      submit={submit}
       disabled={!online || !directory.folders.some((f) => f.space.grant === target.grant)}
       onSubmit={async () => {
         await request(target, '/workspaces/access', { access: mode, confirmed: true })
         refresh()
+        const name = target.label ?? lastName(target.root)
         notify(
-          (target.label ?? lastName(target.root)) +
-            (mode === 'read' ? ' 已改为只读' : ' 已允许项目写入，命令关闭'),
+          mode === 'read'
+            ? tr('models.projects.noticeRead', { name })
+            : tr('models.projects.noticeWrite', { name }),
         )
       }}
     >
       <p className="path">{target.root}</p>
       {increase ? (
-        <p>该项目的所有会话和分支都能在项目目录内新建和修改文件。系统命令保持关闭。</p>
+        <p>{tr('models.projects.changeWriteBody')}</p>
       ) : (
         <p>
-          这个项目正在进行的任务会中断。
-          {mode === 'write' ? '文件写入仍然可用。' : '停用写入和命令。'}已经发生的修改不会撤回。
+          {mode === 'write'
+            ? tr('models.projects.changeInterruptWrite')
+            : tr('models.projects.changeInterruptOff')}
         </p>
       )}
       <p className="muted">
-        更改对所有配对窗口生效。{target.access === 'trusted' && '同时会取消已保存的项目信任。'}
+        {tr('models.projects.changeScope')}
+        {target.access === 'trusted' && tr('models.projects.changeUntrust')}
       </p>
     </Modal>
   )
 }
 function ProjectPermissions({ id }: { id: string }) {
+  const tr = useT()
   const { directory } = useSite()
   const item = directory.folders.find((f) => f.space.id === id)?.space
   return (
-    <Modal title="项目权限">
+    <Modal title={tr('models.projects.permissionsTitle')}>
       {item ? (
         <>
           <p className="path">{item.root}</p>
           <ProjectAccess target={item} />
         </>
       ) : (
-        <p>项目已关闭。</p>
+        <p>{tr('models.projects.closed')}</p>
       )}
     </Modal>
   )
 }
 function commandLabel(space: Space) {
-  return space.access === 'trusted' ? '直接执行本机命令' : space.allowShell ? '命令逐条确认' : '命令关闭'
+  return space.access === 'trusted'
+    ? t('models.projects.commandTrusted')
+    : space.allowShell
+      ? t('models.projects.commandApproval')
+      : t('models.projects.commandOff')
 }
 export function ProjectBadge({ target }: { target: Space }) {
+  const tr = useT()
   const { open } = useDialogs()
   if (!target.grant) return null
   const count = target.approvals?.length ?? 0
   const name = target.label ?? lastName(target.root)
   const title =
     target.access === 'locked'
-      ? '终端锁定只读'
+      ? tr('models.projects.lockedTitle')
       : target.allowShell
         ? commandLabel(target)
         : target.readOnly
-          ? '项目只读'
-          : '允许文件写入'
+          ? tr('models.project.readOnly')
+          : tr('models.projects.writeTitle')
   return (
     <button
       type="button"
       className="project-badge"
       data-shell={target.access === 'shell'}
       title={target.root + ' · ' + title}
-      aria-label={name + (count ? ' 检查命令' : ' 项目权限')}
+      aria-label={
+        count
+          ? tr('models.projects.badgeCheck', { name })
+          : tr('models.projects.badgePermissions', { name })
+      }
       onClick={() => {
         const item = target.approvals?.[0]
         open(
@@ -391,18 +435,19 @@ export function ProjectBadge({ target }: { target: Space }) {
       }}
     >
       {count
-        ? count + ' 待批'
+        ? tr('models.projects.badgePending', { count })
         : target.access === 'trusted'
-          ? '已信任'
+          ? tr('models.projects.badgeTrusted')
           : target.allowShell
-            ? '命令'
+            ? tr('models.projects.badgeCommands')
             : target.readOnly
-              ? '只读'
-              : '可写'}
+              ? tr('models.projects.badgeReadOnly')
+              : tr('models.projects.badgeWritable')}
     </button>
   )
 }
 export function ProjectAccess({ target }: { target?: Space }) {
+  const tr = useT()
   const { space: active, online, refresh } = useSite()
   const space = target ?? active
   const { open } = useDialogs()
@@ -411,28 +456,34 @@ export function ProjectAccess({ target }: { target?: Space }) {
     <div className="setting project-access">
       <strong className="row">
         {locked ? <LockKeyhole /> : <ShieldCheck />}
-        {locked ? '终端已锁定为只读' : space.readOnly ? '项目只读' : '项目可读写'} ·{' '}
-        {commandLabel(space)}
+        {locked
+          ? tr('models.projects.lockedByTerminal')
+          : space.readOnly
+            ? tr('models.project.readOnly')
+            : tr('models.projects.writable')}{' '}
+        · {commandLabel(space)}
       </strong>
       {space.access === 'trusted' ? (
-        <p>
-          本机命令使用你的系统权限，可访问项目外的文件和网络。改为只读、关闭命令或移除最近记录可取消信任。
-        </p>
+        <p>{tr('models.projects.trustedBody')}</p>
       ) : space.allowShell ? (
-        <p className="negative">
-          本机命令没有沙箱。每次执行前都会展示完整命令，获批后可以访问项目外文件和网络。
-        </p>
+        <p className="negative">{tr('models.projects.shellBody')}</p>
       ) : (
         <p>
           {locked ? (
             <>
-              网页无法解除锁定。在此目录运行 <code>trees . --write</code> 可允许写入。
+              {tr('models.projects.lockHintBefore')}
+              <code>trees . --write</code>
+              {tr('models.projects.lockHintAfter')}
             </>
           ) : space.canOpen ? (
-            '要允许 Agent 直接运行本机命令，请先关闭项目，再从最近项目中重新打开并确认信任。'
+            tr('models.projects.openToTrust')
           ) : (
             <>
-              独立前台模式请先退出，再加 <code>--write</code> 或 <code>--allow-shell</code> 重新启动。
+              {tr('models.projects.standaloneBefore')}
+              <code>--write</code>
+              {tr('models.projects.standaloneMiddle')}
+              <code>--allow-shell</code>
+              {tr('models.projects.standaloneAfter')}
             </>
           )}
         </p>
@@ -447,7 +498,7 @@ export function ProjectAccess({ target }: { target?: Space }) {
               open(<ChangeAccess target={space} mode={space.readOnly ? 'write' : 'read'} />)
             }
           >
-            {space.readOnly ? '允许写入' : '改为只读'}
+            {space.readOnly ? tr('models.projects.allowWrite') : tr('models.projects.switchReadOnly')}
           </button>
         )}
         {space.allowShell && (
@@ -457,7 +508,7 @@ export function ProjectAccess({ target }: { target?: Space }) {
             disabled={!online}
             onClick={() => open(<ChangeAccess target={space} mode="write" />)}
           >
-            关闭命令
+            {tr('models.projects.turnOffCommands')}
           </button>
         )}
         {space.canOpen && (
@@ -466,21 +517,20 @@ export function ProjectAccess({ target }: { target?: Space }) {
             disabled={!online}
             onClick={() => open(<CloseProject target={space} refresh={refresh} />)}
           >
-            关闭项目
+            {tr('models.projects.close')}
           </button>
         )}
       </div>
       <p className="muted">
-        会话保存在本机，任务材料可能发送给所选模型。
-        {space.canOpen
-          ? '所有配对窗口可管理全部项目。关闭网页后后台继续运行，用 trees --stop 停止。'
-          : '仅限此项目。在终端按 Ctrl+C 停止。'}
+        {tr('models.projects.savedLocally')}
+        {space.canOpen ? tr('models.projects.allWindows') : tr('models.projects.onlyThis')}
       </p>
     </div>
   )
 }
 
 function ReviewCommand({ target, item: ref }: { target: Space; item: string }) {
+  const tr = useT()
   const { directory, online, refresh, snapshot } = useSite()
   const detail = useLoad<PendingCommand>(ref, (signal) =>
     request(target, '/approvals/' + ref, undefined, signal),
@@ -493,8 +543,8 @@ function ReviewCommand({ target, item: ref }: { target: Space; item: string }) {
   const live = folder?.space.approvals?.includes(ref)
   if (!item)
     return (
-      <Modal title="确认本机命令">
-        <p>{detail.error ?? '正在核对项目和命令…'}</p>
+      <Modal title={tr('models.projects.reviewTitle')}>
+        <p>{detail.error ?? tr('models.projects.loading')}</p>
       </Modal>
     )
   const session = folder?.active.find((s) => s.id === item.sessionId)
@@ -513,7 +563,7 @@ function ReviewCommand({ target, item: ref }: { target: Space; item: string }) {
     }
   }
   return (
-    <Modal title="确认本机命令" medium>
+    <Modal title={tr('models.projects.reviewTitle')} medium>
       <div>
         <strong className="row">
           <Folder />
@@ -522,17 +572,18 @@ function ReviewCommand({ target, item: ref }: { target: Space; item: string }) {
         <p className="path">{target.root}</p>
       </div>
       <small className="muted">
-        来自{session?.name ?? item.sessionId} · {branch?.name ?? '分支 ' + item.branch} ·{' '}
-        {new Date(item.expires).toLocaleTimeString()} 前有效
+        {tr('models.projects.reviewSummary', {
+          session: session?.name ?? item.sessionId ?? '',
+          branch: branch?.name ?? tr('models.projects.unknownBranch', { id: item.branch }),
+          time: new Date(item.expires).toLocaleTimeString(),
+        })}
       </small>
       <pre dir="ltr" className="approval-command">
         <code>{item.command}</code>
       </pre>
-      <p className="negative">
-        这条命令将以你的本机权限执行，可能修改其他项目、读取凭据或访问网络。只批准你理解且信任的命令。
-      </p>
+      <p className="negative">{tr('models.projects.reviewWarning')}</p>
       {!live ? (
-        <p className="muted">此请求已结束。</p>
+        <p className="muted">{tr('models.projects.requestEnded')}</p>
       ) : (
         <div className="row wrap approval-actions">
           <button
@@ -542,7 +593,7 @@ function ReviewCommand({ target, item: ref }: { target: Space; item: string }) {
             disabled={submitting || !online}
             onClick={() => decide(false)}
           >
-            拒绝执行
+            {tr('models.projects.deny')}
           </button>
           <button
             type="button"
@@ -550,7 +601,7 @@ function ReviewCommand({ target, item: ref }: { target: Space; item: string }) {
             disabled={submitting || !online}
             onClick={() => decide(true)}
           >
-            仅允许这一次
+            {tr('models.projects.allowOnce')}
           </button>
         </div>
       )}
@@ -563,6 +614,7 @@ function ReviewCommand({ target, item: ref }: { target: Space; item: string }) {
   )
 }
 export function ApprovalNotice() {
+  const tr = useT()
   const { space, online } = useSite()
   const { open } = useDialogs()
   const list = space.approvals
@@ -570,15 +622,15 @@ export function ApprovalNotice() {
   return (
     <div className="approval-notice row" role="status">
       <Terminal />
-      <span className="grow">{list.length} 条本机命令待确认</span>
+      <span className="grow">{tr('models.projects.approvalCount', { count: list.length })}</span>
       <button
         type="button"
         className="secondary"
-        aria-label="检查待确认命令"
+        aria-label={tr('models.projects.approvalReview')}
         disabled={!online}
         onClick={() => open(<ReviewCommand target={space} item={list[0]} />)}
       >
-        检查命令
+        {tr('models.projects.reviewCommand')}
       </button>
     </div>
   )

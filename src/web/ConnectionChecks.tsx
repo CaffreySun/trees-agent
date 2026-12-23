@@ -1,6 +1,7 @@
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 import { describe, request } from './client.ts'
+import { useT } from './i18n.tsx'
 import { levelText } from './thinking.ts'
 import type { Connection } from './types.ts'
 import { Modal, useSettings } from './ui.tsx'
@@ -14,6 +15,7 @@ export function LocalModels({
   value: string
   select: (id: string) => void
 }) {
+  const tr = useT()
   const { space, online } = useSettings()
   const [models, set] = useState<string[]>()
   const [busy, reading] = useState(false)
@@ -38,17 +40,17 @@ export function LocalModels({
     <>
       <div className="row wrap">
         <button type="button" className="secondary" onClick={load} disabled={busy || !online}>
-          {busy ? '正在读取…' : '获取本机模型'}
+          {busy ? tr('common.reading') : tr('models.localModels.fetch')}
         </button>
         {models?.length ? (
           <select
             className="grow"
-            aria-label="本机模型列表"
+            aria-label={tr('models.localModels.list')}
             value={models.includes(value) ? value : ''}
             onChange={(e) => select(e.target.value)}
           >
             <option value="" disabled>
-              选择模型
+              {tr('common.model.choose')}
             </option>
             {models.map((id) => (
               <option key={id} value={id}>
@@ -57,7 +59,7 @@ export function LocalModels({
             ))}
           </select>
         ) : (
-          <small>{models ? '未找到模型，请手动填写' : '仅读取模型名称，不附带密钥'}</small>
+          <small>{models ? tr('models.localModels.empty') : tr('models.localModels.hint')}</small>
         )}
       </div>
       {error && (
@@ -70,6 +72,7 @@ export function LocalModels({
 }
 
 export function Probe({ target }: { target: Connection }) {
+  const tr = useT()
   const { space, online } = useSettings()
   const [version] = useState(space.version)
   const [thinking, set] = useState(target.recommended)
@@ -78,9 +81,9 @@ export function Probe({ target }: { target: Connection }) {
   const stale = space.version !== version
   return (
     <Modal
-      title="测试模型连接"
-      back={ok ? '完成' : '取消'}
-      submit={ok ? '再次测试' : '发送测试'}
+      title={tr('models.probe.title')}
+      back={ok ? tr('models.probe.done') : tr('common.cancel')}
+      submit={ok ? tr('models.probe.again') : tr('models.probe.send')}
       disabled={!online || busy || stale}
       onSubmit={async () => {
         testing(true)
@@ -107,7 +110,7 @@ export function Probe({ target }: { target: Connection }) {
       </section>
       {thinking && target.levels.length > 0 && (
         <label className="field">
-          思考等级
+          {tr('models.probe.level')}
           <select
             value={thinking}
             disabled={busy || stale || target.levels.length === 1}
@@ -118,27 +121,27 @@ export function Probe({ target }: { target: Connection }) {
           >
             {target.levels.map((level) => (
               <option value={level} key={level}>
-                {levelText[level]}
-                {target.levels.length === 1 ? ' · 固定' : level === target.recommended ? ' · 推荐' : ''}
+                {target.levels.length === 1
+                  ? tr('models.probe.levelFixed', { level: levelText[level] })
+                  : level === target.recommended
+                    ? tr('models.probe.levelRecommended', { level: levelText[level] })
+                    : levelText[level]}
               </option>
             ))}
           </select>
         </label>
       )}
-      <p className="muted">
-        仅发送一次要求模型回复 OK
-        的测试消息，不带项目材料、历史或工具。服务商可能计费。所选等级仅用于这次测试。
-      </p>
+      <p className="muted">{tr('models.probe.hint')}</p>
       {stale ? (
-        <p className="negative">连接设置已变更，请关闭后重新测试。</p>
+        <p className="negative">{tr('models.probe.changed')}</p>
       ) : ok ? (
         <p className="accent row" role="status">
           <Check />
-          已收到模型回复，文字对话可用。
+          {tr('models.probe.ok')}
         </p>
       ) : busy ? (
         <p role="status" className="muted">
-          等待模型回复，最多 30 秒…
+          {tr('models.probe.waiting')}
         </p>
       ) : null}
     </Modal>

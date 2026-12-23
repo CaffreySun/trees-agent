@@ -1,5 +1,8 @@
 import { SlidersHorizontal } from 'lucide-react'
+import type { MessageKey } from '../i18n/index.ts'
 import { customLevels, matchReasoning, type Protocol } from '../policy/reasoning.ts'
+import { useT } from './i18n.tsx'
+import { t } from './locale.ts'
 import { levelList } from './thinking.ts'
 import type { Connection, Provider } from './types.ts'
 
@@ -33,21 +36,21 @@ export function profile(value: ModelDraft, presets?: Provider[]) {
   }
 }
 
-const labels: Record<Protocol, string> = {
-  effort: '三档',
-  'effort-4': '四档',
-  'effort-5': '五档',
-  deepseek: 'DeepSeek Flash',
-  'deepseek-pro': 'DeepSeek Pro',
-  toggle: 'thinking.type 开关',
-  qwen: 'enable_thinking 开关',
+const modeKeys: Record<Protocol, MessageKey> = {
+  effort: 'models.mode.effort',
+  'effort-4': 'models.mode.effort4',
+  'effort-5': 'models.mode.effort5',
+  deepseek: 'models.mode.deepseek',
+  'deepseek-pro': 'models.mode.deepseekPro',
+  toggle: 'models.mode.toggle',
+  qwen: 'models.mode.qwen',
 }
 
 export function modeLabel(value: ModelDraft, presets?: Provider[]) {
   const mode = value.reasoning || matchReasoning(value.model, presets)
-  return mode && Object.hasOwn(labels, mode)
-    ? (value.reasoning ? '' : '自动 · ') + labels[mode as Protocol]
-    : '服务默认'
+  if (!(mode && Object.hasOwn(modeKeys, mode))) return t('models.mode.serviceDefault')
+  const label = t(modeKeys[mode as Protocol])
+  return value.reasoning ? label : t('models.mode.auto', { mode: label })
 }
 
 export function ModelOptions({
@@ -65,22 +68,27 @@ export function ModelOptions({
   editing?: boolean
   focusCapacity?: boolean
 }) {
+  const tr = useT()
   const { model, reasoning, id, tokens, context, bytes } = value
   const auto = matchReasoning(model, presets)
   return (
     <>
       <label className="field">
-        此模型的思考方式
+        {tr('models.options.reasoningLabel')}
         <select
           disabled={!model.trim()}
           value={reasoning}
           onChange={(e) => set({ ...value, reasoning: e.target.value })}
         >
-          <option value="">自动匹配 · {auto ? labels[auto] : '服务默认'}</option>
-          <option value="default">服务默认 · 不发送思考参数</option>
-          {(Object.keys(labels) as Protocol[]).map((mode) => (
+          <option value="">
+            {tr('models.options.autoMatch', {
+              mode: auto ? tr(modeKeys[auto]) : tr('models.mode.serviceDefault'),
+            })}
+          </option>
+          <option value="default">{tr('models.options.defaultOption')}</option>
+          {(Object.keys(modeKeys) as Protocol[]).map((mode) => (
             <option value={mode} key={mode}>
-              {labels[mode]} · {levelList(customLevels[mode])}
+              {tr(modeKeys[mode])} · {levelList(customLevels[mode])}
             </option>
           ))}
         </select>
@@ -88,45 +96,43 @@ export function ModelOptions({
       {!reasoning && model.trim() && (
         <small className="muted">
           {auto
-            ? '已匹配 ' + levelList(customLevels[auto]) + '。网关不支持时可改为「服务默认」。'
-            : '未匹配到已知模型。默认不发送思考参数，可手动选择。'}
+            ? tr('models.options.matched', { levels: levelList(customLevels[auto]) })
+            : tr('models.options.unmatched')}
         </small>
       )}
       {(reasoning === 'effort' || reasoning === 'effort-4' || reasoning === 'effort-5') && (
-        <small className="muted">请确认网关支持所选档位的 reasoning_effort 参数。</small>
+        <small className="muted">{tr('models.options.effortHint')}</small>
       )}
-      {duplicate && (
-        <p className="notice">连接名已使用。请在「连接名称和容量」中指定新名称。原连接和历史将保留。</p>
-      )}
+      {duplicate && <p className="notice">{tr('models.options.duplicateName')}</p>}
       <details className="advanced" open={focusCapacity}>
         <summary>
           <SlidersHorizontal />
-          {editing ? '模型容量' : '连接名称和容量'}
+          {editing ? tr('models.options.capacity') : tr('models.options.connectionAndCapacity')}
         </summary>
         {!editing && (
           <label className="field">
-            连接名称
+            {tr('models.options.connectionName')}
             <input
               value={id}
               onChange={(e) => set({ ...value, id: e.target.value })}
-              placeholder={model || '默认使用模型标识'}
+              placeholder={model || tr('models.options.connectionNamePlaceholder')}
             />
           </label>
         )}
         <div className="row field-row">
           <label className="field grow">
-            上下文窗口
+            {tr('models.options.contextWindow')}
             <input
               type="number"
               data-focus={focusCapacity || undefined}
               min="1"
               value={context}
-              placeholder="未知"
+              placeholder={tr('common.unknown')}
               onChange={(e) => set({ ...value, context: e.target.value })}
             />
           </label>
           <label className="field grow">
-            输出预留
+            {tr('models.options.outputReserve')}
             <input
               type="number"
               min="1"
@@ -136,14 +142,14 @@ export function ModelOptions({
             />
           </label>
         </div>
-        <small className="muted">输出预留包含推理和回复，留空使用建议值。</small>
+        <small className="muted">{tr('models.options.reserveHint')}</small>
         <label className="field">
-          单批消息正文上限（UTF-8 字节）
+          {tr('models.options.batchLimit')}
           <input
             type="number"
             min="1"
             value={bytes}
-            placeholder="不另设限制"
+            placeholder={tr('models.options.batchPlaceholder')}
             onChange={(e) => set({ ...value, bytes: e.target.value })}
           />
         </label>

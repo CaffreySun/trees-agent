@@ -103,7 +103,7 @@ export async function loadModels(saved: unknown, options: Omit<Configuration, 'w
     return { ...found }
   }
   // Keep the target stable across credential rotation. Neither credentials nor
-  // raw URLs belong in a session. Unknown legacy targets need an explicit choice.
+  // raw URLs belong in a session. An unbound branch needs an explicit choice.
   function modelTarget(key: string) {
     const c = models.get(key)
     return c && fingerprint([c.baseUrl, c.model, c.preset, c.reasoning, !!c.keyless])

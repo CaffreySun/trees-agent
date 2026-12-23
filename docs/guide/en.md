@@ -2,7 +2,7 @@
 
 **English** · [简体中文](./zh-CN.md) · [Back to Trees Agent](../../README.md)
 
-This guide covers Trees Agent 0.4.13-preview.5 and the current source tree. [Install the preview with npm](#install-the-cli) or start from source. For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
+This guide describes the current source tree. See the [changelog](../../CHANGELOG.md) for features included in each preview. [Install the preview with npm](#install-the-cli) or start from source. For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
 
 [Models](#models) · [Permissions and data](#permissions-and-data) · [Development](#development)
 
@@ -96,7 +96,7 @@ Click the model name below the prompt to choose **模型** (Model) or **推理�
 - **Custom gateway.** Use a Chat Completions endpoint with streaming tool calls. Enter an HTTPS or loopback base URL. Trees appends `/v1` to a bare origin. Omit `/models`, `/chat/completions`, query strings and credentials. Enter a model ID or use **获取模型** (Fetch models) to request `GET /models`. This sends the key if supplied. A listing does not guarantee access. Review names, reasoning settings and window sizes before adding the selected models.
 - **Reasoning and capacity.** Trees matches the final part of a custom model ID to known reasoning options. Unrecognized names use the service default. Use **编辑模型** (Edit model) to override the match or adjust capacity while keeping the key, connection name and sessions. Choose **服务默认** if the gateway rejects reasoning options. For new custom reasoning connections, Trees suggests 16,384 output tokens when the window is unknown or at least 32,000 tokens, otherwise 4,096. The reserve includes reasoning and the answer. To change the address, use **按此配置新增** and supply the key again.
 - **Retries.** In **设置 → 模型 → 自动重试**, choose 0–100 retries and a delay of 1–300 seconds. The default is three retries with a three-second delay. A longer server delay takes precedence up to 300 seconds. Trees pauses for longer delays. Transient network or rate-limit failures can retry before output or tool execution starts. Authentication and parameter errors do not retry. Retries may incur charges.
-- **Persistence.** **记住连接地址和模型参数** saves non-secret settings and credential references. Supply the key again via **更新密钥** after a restart. Older branches remain readable if a connection is missing. When a name points to a different address, protocol or authentication method, or an older branch has no recorded destination, use **核对模型服务** to verify the destination before continuing.
+- **Persistence.** **记住连接地址和模型参数** saves non-secret settings and credential references. Supply the key again via **更新密钥** after a restart. You can still read the conversation if a connection is missing. When a name points to a different address, protocol or authentication method, or the branch has no confirmed destination, use **核对模型服务** to verify the destination before continuing.
 - **Defaults.** A saved connection can be the global or project default. Project defaults require write access and can revert to the global setting. A new session can override the default. Existing branches keep their selections.
 
 ### Configure a compatible endpoint and request limits in the terminal

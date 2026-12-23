@@ -72,7 +72,7 @@ const snapshot = await tree.snapshot()
 
 工具约定以[需求第五章](../../product/产品需求文档.md#51-会话树工具)为准。下表与[八个工具的参数草案](./tools.mjs)依次对应。命令所属的会话、发起分支和响应从本轮执行绑定。所有可写操作先验证归属，提交前复核执行仍有效。
 
-当前[工具声明](../../../src/core/schema.ts)用 `list_trees_branches`、`fork_trees_branch` 和 `send_to_trees_branch` 查询、创建会话分支和发送消息。参数 `branch` 指会话分支标识。工具定义只提供新名，重建模型对话和展示工作台记录时[识别旧名](../../../src/core/tool-names.ts)，存储中的调用和回执保持原样。
+当前[工具声明](../../../src/core/schema.ts)用 `list_trees_branches`、`fork_trees_branch` 和 `send_to_trees_branch` 查询、创建会话分支和发送消息。参数 `branch` 指会话分支标识。[重建模型对话](../../../src/pi/transcript.ts)和[展示工作台记录](../../../src/web/ToolCalls.tsx)时使用调用中保存的工具名，保留原参数和回执。
 
 | 能力 | 参数 | 可核对的返回 |
 | --- | --- | --- |

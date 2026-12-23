@@ -114,6 +114,9 @@ function Pending({ operationId }: { operationId: string }) {
     (signal) => request(space.id, path, undefined, signal),
     tick,
   )
+  const canRetry =
+    (code === 'not_found' && item.state === 'checking') ||
+    (item.state === 'failed' && !!item.draft.attachments?.length)
   useEffect(() => {
     if (value?.operationId === operationId) {
       dispatch({ type: 'ack', operationId })
@@ -145,13 +148,12 @@ function Pending({ operationId }: { operationId: string }) {
               ? '未查到回执，请核对历史'
               : '正在核对'}{' '}
         · {previewText(item.draft)}
-        {item.state !== 'posting' && !!item.draft.text && !!item.draft.attachments?.length && (
+        {canRetry && !!item.draft.text && !!item.draft.attachments?.length && (
           <span className="queue-files">{fileNames(item.draft.attachments)}</span>
         )}
       </span>
       {item.draft.text && <CopyText text={item.draft.text} />}
-      {((code === 'not_found' && item.state === 'checking') ||
-        (item.state === 'failed' && !!item.draft.attachments?.length)) && (
+      {canRetry && (
         <button type="button" disabled={sending || !writable} onClick={confirm}>
           {item.state === 'checking' && operationId.endsWith('.first') ? '确认发送首条' : '重试'}
         </button>

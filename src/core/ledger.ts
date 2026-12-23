@@ -3,6 +3,7 @@ import type {
   Change,
   Commit,
   Decision,
+  Entry,
   Operation,
   Receipt,
   Rows,
@@ -120,6 +121,11 @@ export class Draft extends View {
     return this.touched.get(table)?.has(key) ? value : this.put(table, key, structuredClone(value))
   }
 }
+// Job inputs are process-local. Branches keep the operation IDs needed to
+// cancel unfinished work after a restart.
+function persistent(row: Change['events'][number]): row is Pick<Entry, 'table' | 'key'> {
+  return row.table !== 'jobs'
+}
 export class Ledger {
   state: View = new View()
   readonly sessionId: string
@@ -139,10 +145,10 @@ export class Ledger {
       'incompatible',
     )
     const state = new Draft(saved.version)
-    for (const { table, key, value } of saved.entries) {
-      if (table === 'jobs') continue
-      requireThat(value && !state.find(table, key), 'corrupt_store')
-      state.put<Table>(table, key, structuredClone(value))
+    for (const row of saved.entries) {
+      const { table, key, value } = row
+      requireThat(persistent(row) && value && !state.find(table, key), 'corrupt_store')
+      state.put(table, key, structuredClone(value))
     }
     const root = state.get('session', 'main')
     requireThat(state.find('branches', root.initialBranchId), 'corrupt_root')
@@ -177,11 +183,7 @@ export class Ledger {
       format: 1,
       baseVersion: this.state.version,
       changeId: id(),
-      // A manual job's inputs belong to this process. The branch keeps the
-      // operation IDs needed to cancel unfinished work after a restart.
-      put: events
-        .filter((row) => row.table !== 'jobs')
-        .map((row) => ({ ...row, value: draft.get(row.table, row.key) })),
+      put: events.filter(persistent).map((row) => ({ ...row, value: draft.get(row.table, row.key) })),
       remove: [],
       events,
     }

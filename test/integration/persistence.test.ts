@@ -367,6 +367,28 @@ test('加载断开的节点引用要失败，不能覆盖持久化会话', async
   assert.deepEqual(storage.load('x'), saved)
 })
 
+test('会话库混入仅供运行中使用的摘要任务时，拒绝恢复且不改写记录', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = mkdtempSync(join(tmpdir(), 'trees-job-inputs-'))
+  t.after(() => rmSync(dir, { force: true, recursive: true }))
+  const initial = openSessionStore(dir)
+  const options = { sessionId: 'sample', model: 'demo' }
+  const tree = await createTreesCore({ ...options, storage: initial, initialState: null })
+  await tree.close()
+  initial.close()
+  const db = new DatabaseSync(join(dir, 'state.db'))
+  db.prepare("INSERT INTO entries(kind,key,data,changed) VALUES('jobs','task',?,1)").run(
+    JSON.stringify({ id: 'task', branch: tree.initialBranchId, focus: '临时重点' }),
+  )
+  db.close()
+  const storage = openSessionStore(dir)
+  t.after(() => storage.close())
+  const initialState = storage.load(options.sessionId)
+  assert.ok(initialState)
+  await assert.rejects(createTreesCore({ ...options, storage, initialState }), { code: 'corrupt_store' })
+  assert.deepEqual(storage.load(options.sessionId), initialState)
+})
+
 for (const layout of [0, 999]) {
   test(`已有数据的未支持布局 ${layout} 拒绝打开，保留原库且不生成副本`, async (t) => {
     const { DatabaseSync } = await import('node:sqlite')

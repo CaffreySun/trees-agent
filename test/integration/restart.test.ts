@@ -7,6 +7,11 @@ import { test } from 'node:test'
 import { createTreesCore, type Turn } from '../../src/core/index.ts'
 import { openSessionStore } from '../../src/sqlite/index.ts'
 
+function checkNoJobInputs(entries: { table: string }[]) {
+  assert.ok(entries.every((entry) => entry.table !== 'jobs'))
+  assert.doesNotMatch(JSON.stringify(entries), /特定的摘要重点/)
+}
+
 for (const exit of ['取消', '中断']) {
   test(`发送摘要在生效前${exit}，存储只保留操作凭据，不保留选区、重点和收件人`, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'trees-summary-'))
@@ -52,11 +57,7 @@ for (const exit of ['取消', '中断']) {
     t.after(() => storage.close())
     const saved = storage.load('p')
     assert.ok(saved)
-    assert.equal(
-      saved.entries.some((e) => e.table === 'jobs'),
-      false,
-    )
-    assert.doesNotMatch(JSON.stringify(saved.entries), /特定的摘要重点/)
+    checkNoJobInputs(saved.entries)
     let calls = 0
     const tree = await createTreesCore({
       storage,
@@ -80,10 +81,9 @@ for (const exit of ['取消', '中断']) {
       ['原问题', '原回答'],
     )
     assert.deepEqual(await tree.history({ current: b.id }), [])
-    assert.equal(
-      storage.load('p')?.entries.some((e) => e.table === 'jobs'),
-      false,
-    )
+    const reopened = storage.load('p')
+    assert.ok(reopened)
+    checkNoJobInputs(reopened.entries)
   })
 }
 

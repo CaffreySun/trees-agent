@@ -113,7 +113,8 @@ export interface Options {
   execute?: (turn: Turn) => Promise<void>
 }
 
-export type Entry = { table: Table; key: Id; value: Rows[Table] }
+type StoredTable = Exclude<Table, 'jobs'>
+export type Entry = { table: StoredTable; key: Id; value: Rows[StoredTable] }
 export interface Change {
   sessionId: Id
   changeId: Id

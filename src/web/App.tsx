@@ -10,7 +10,7 @@ import { Conversation } from './History.tsx'
 import { Home } from './Home.tsx'
 import { LocaleProvider, useT } from './i18n.tsx'
 import { type Directory, useDirectory, useSnapshot } from './live.ts'
-import { browserLanguages } from './locale.ts'
+import { browserLanguages, setActiveLocale } from './locale.ts'
 import { Navigation, Topbar } from './Navigation.tsx'
 import { Access, CreateSession, QuickStart } from './Opening.tsx'
 import { ApprovalNotice } from './Projects.tsx'
@@ -303,14 +303,19 @@ export function App() {
     session,
     branch?.id ?? '',
   )
+  const preference: LanguagePreference = dir?.language.value ?? 'auto'
+  const locale = resolveLocale(preference, browserLanguages())
+  // Non-React helpers called while rendering this tree (describe, thinking
+  // labels, compression text) read the active locale. Keep it on the language
+  // of this render, including before LocaleProvider mounts or when the saved
+  // language arrives after the first directory read.
+  setActiveLocale(locale)
   const toast =
     typeof notice === 'string' ? notice : compressionText(notice, branch, snap?.version ?? 0, describe)
   const appearance = preview ?? dir?.appearance.value
   useEffect(() => {
     if (appearance) theme(appearance)
   }, [appearance])
-  const preference: LanguagePreference = dir?.language.value ?? 'auto'
-  const locale = resolveLocale(preference, browserLanguages())
   const tr = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(locale, key, params)
   useEffect(() => {

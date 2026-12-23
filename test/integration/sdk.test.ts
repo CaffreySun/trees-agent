@@ -207,6 +207,49 @@ test('技能正文随发送保存，排队期间更新、重开、分叉与删�
   assert.match(sent(4), /只检查日期/)
 })
 
+test('技能超过 1 MiB 只跳过该文件，排队中的原任务、普通消息和其他技能仍能执行', async (t) => {
+  const options = env(t)
+  const dir = join(options.workspace, '.agents/skills')
+  for (const name of ['large', 'other']) mkdirSync(join(dir, name), { recursive: true })
+  const file = join(dir, 'large/SKILL.md')
+  writeFileSync(file, '保留原始规则')
+  writeFileSync(join(dir, 'other/SKILL.md'), '其他技能正文')
+  const provider = capture(() => frames('收到'))
+  const boot = () => openTrees({ ...options, readOnly: true, fetch: provider.fetch })
+  let app = await boot()
+  t.after(() => app.close())
+  const [large, other] = (await app.workspace()).skills
+  let session = await app.sessions.create({ name: '超限技能' })
+  const branch = session.initialBranchId
+  await session.control({ branch, kind: 'stop', guard: await session.guard(branch, 'stop') })
+  await session.send({ to: branch, text: '已排队', skills: [large.id] })
+  await session.idle()
+  await app.close()
+
+  writeFileSync(file, '大'.repeat(350_000))
+  app = await boot()
+  session = await app.sessions.open(session.id)
+  await session.control({ branch, kind: 'drain', guard: await session.guard(branch, 'drain') })
+  await session.idle()
+  assert.equal(provider.packets.length, 1)
+  assert.match(JSON.stringify(provider.packets[0].messages), /保留原始规则/)
+  assert.deepEqual((await app.workspace()).skills, [other])
+  await assert.rejects(session.send({ to: branch, text: '旧草稿', skills: [large.id] }), {
+    code: 'missing_skill',
+  })
+  await session.send({ to: branch, text: '普通消息' })
+  await session.idle()
+  await session.send({ to: branch, text: '仍然可用', skills: [other.id] })
+  await session.idle()
+  assert.equal(provider.packets.length, 3)
+  assert.match(JSON.stringify(provider.packets[2].messages), /其他技能正文/)
+  assert.doesNotMatch(JSON.stringify(provider.packets), /旧草稿|大大大/)
+  writeFileSync(file, Buffer.alloc(1024 * 1024, 'a'))
+  assert.equal((await app.workspace()).skills.length, 2)
+  writeFileSync(file, Buffer.alloc(1024 * 1024 + 1, 'a'))
+  assert.deepEqual((await app.workspace()).skills, [other])
+})
+
 test('同名技能只读原来源的版本，分叉任务随消息使用，未选择的任务不注入正文', async (t) => {
   const options = env(t)
   for (const directory of [options.home, options.workspace]) {

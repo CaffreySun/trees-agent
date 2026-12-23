@@ -25,6 +25,7 @@ import { useSubmitCompression } from './Compression.tsx'
 import { ContextUsage } from './ContextUsage.tsx'
 import { ControlDialog } from './Controls.tsx'
 import { describe, request, uncertain } from './client.ts'
+import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Queue } from './Queue.tsx'
@@ -41,20 +42,27 @@ import {
   trigger,
   uploadingFiles,
 } from './state/input.ts'
-import { candidates, compression, type Option } from './state/menu.ts'
+import { candidates, commandText, type Option } from './state/menu.ts'
 import type { EditTarget, Folder as Entries, Segment } from './types.ts'
 import { action, guarded, Icon, lookup, useDialogs, useSite, useTree } from './ui.tsx'
 
-const filters = [
-  ['+', '全部', '搜索文件、分支、命令或技能'],
-  ['@', '文件与分支', '搜索当前目录或分支'],
-  ['/', '命令与技能', '搜索命令或技能'],
-] as const
+const filterSymbols = ['+', '@', '/'] as const
+const filterText = {
+  '+': ['composer.filter.all', 'composer.filter.allPlaceholder'],
+  '@': ['composer.filter.filesBranches', 'composer.filter.filesBranchesPlaceholder'],
+  '/': ['composer.filter.commands', 'composer.filter.commandsPlaceholder'],
+} as const
 
 export function Composer() {
+  const tr = useT()
   const { branch: b, space, snapshot: s, edit: launch, command, writable, control, read } = useTree()
   const { dispatch, local, notify } = useSite()
   const { open } = useDialogs()
+  const filters = filterSymbols.map((symbol) => ({
+    symbol,
+    label: tr(filterText[symbol][0]),
+    placeholder: tr(filterText[symbol][1]),
+  }))
   const draft = local.drafts[b.id] ?? { text: '' }
   const submitCompression = useSubmitCompression()
   const attach = useAttachmentInput(space, draft, b.id)
@@ -169,11 +177,11 @@ export function Composer() {
         (item.id === 'fork' || item.id === 'replace' || item.id === 'customReplace') &&
         !b.tip.record
       ) {
-        notify('当前分支还没有可选内容，请先发送消息。')
+        notify(tr('composer.notice.noContent'))
         return
       }
       if (item.id === 'direct' && s.branches.length < 2) {
-        notify('当前会话只有一个分支。')
+        notify(tr('composer.notice.singleBranch'))
         return
       }
     }
@@ -213,7 +221,7 @@ export function Composer() {
   async function compressAll() {
     if (submitting.current || samePending) return
     if (!b.tip.record) {
-      notify('当前分支还没有可选内容，请先发送消息。')
+      notify(tr('composer.notice.noContent'))
       return
     }
     const operationId = crypto.randomUUID()
@@ -237,7 +245,7 @@ export function Composer() {
         last = data.segments.at(-1)
       if (!first || !last) {
         dispatch({ type: 'compressFail', branch: b.id, operationId })
-        notify('当前分支还没有可选内容，请先发送消息。')
+        notify(tr('composer.notice.noContent'))
         return
       }
       const body = guarded(b, {
@@ -264,7 +272,7 @@ export function Composer() {
     if (!writable || switching || token || composing.current || submitting.current || samePending) return
     if (draft.command === 'customReplace') {
       if (!b.tip.record) {
-        notify('当前分支还没有可选内容，请先发送消息。')
+        notify(tr('composer.notice.noContent'))
         return
       }
       set({ ...draft, command: undefined, commandId: undefined })
@@ -278,11 +286,11 @@ export function Composer() {
     }
     if (!hasDraft(draft)) return
     if (failedFiles(draft)) {
-      notify('有附件上传失败，请重试或移除后再发送。')
+      notify(tr('error.attachment_failed'))
       return
     }
     if (uploadingFiles(draft)) {
-      notify('正在上传附件，请稍候。')
+      notify(tr('error.attachment_uploading'))
       return
     }
     if (!hasModel) {
@@ -302,7 +310,7 @@ export function Composer() {
       dispatch({ type: 'ack', operationId: op })
     } catch (e) {
       dispatch({ type: uncertain(e) ? 'uncertain' : 'failed', operationId: op })
-      notify(uncertain(e) ? '正在核对原投递，不会自动重发。' : describe(e))
+      notify(uncertain(e) ? tr('composer.notice.uncertain') : describe(e))
     } finally {
       if (sending.current === draft) sending.current = undefined
     }
@@ -343,7 +351,7 @@ export function Composer() {
         <div className={'compose' + (attach.dragging ? ' dragging' : '')} {...attach.pass}>
           {attach.dragging && (
             <div className="compose-drop" aria-hidden="true">
-              松开以添加附件
+              {tr('composer.drop')}
             </div>
           )}
           {token && (
@@ -355,9 +363,9 @@ export function Composer() {
                     <input
                       ref={query}
                       className="grow"
-                      aria-label="筛选候选项"
+                      aria-label={tr('composer.filter.label')}
                       {...selectionProps}
-                      placeholder={filters.find(([symbol]) => symbol === shortcut.symbol)?.[2]}
+                      placeholder={filters.find((f) => f.symbol === shortcut.symbol)?.placeholder}
                       autoComplete="off"
                       spellCheck={false}
                       value={shortcut.query}
@@ -368,7 +376,7 @@ export function Composer() {
                       onKeyDown={press}
                     />
                     <Icon
-                      label="关闭候选项"
+                      label={tr('composer.filter.close')}
                       onClick={() => {
                         close()
                         ref.current?.focus()
@@ -377,8 +385,8 @@ export function Composer() {
                       <X />
                     </Icon>
                   </div>
-                  <fieldset className="row filter-categories" aria-label="筛选范围">
-                    {filters.map(([symbol, label]) => (
+                  <fieldset className="row filter-categories" aria-label={tr('composer.filter.scope')}>
+                    {filters.map(({ symbol, label }) => (
                       <button
                         type="button"
                         key={symbol}
@@ -409,7 +417,7 @@ export function Composer() {
                 )}
                 {!!options.length && (
                   // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: Arrow keys select rows in this grid. Directory rows also have an independent browse button.
-                  <table role="grid" aria-label="候选项" id={listId}>
+                  <table role="grid" aria-label={tr('composer.suggestions')} id={listId}>
                     <tbody>
                       {options.map((x, i) => (
                         <tr
@@ -442,7 +450,10 @@ export function Composer() {
                                 <span className="muted cut">{x.hint}</span>
                               </button>
                               {x.folder && (
-                                <Icon label={'进入目录 ' + x.label} onClick={() => go(x.id)}>
+                                <Icon
+                                  label={tr('composer.suggestion.enterFolder', { name: x.label })}
+                                  onClick={() => go(x.id)}
+                                >
                                   <ChevronRight />
                                 </Icon>
                               )}
@@ -456,7 +467,9 @@ export function Composer() {
                 {!options.length && (
                   <small>
                     {entries.error ??
-                      (path && !entries.value ? '正在读取目录…' : '无匹配项，按 Esc 继续输入')}
+                      (path && !entries.value
+                        ? tr('composer.suggestion.readingFolder')
+                        : tr('composer.suggestion.empty'))}
                   </small>
                 )}
               </div>
@@ -481,15 +494,17 @@ export function Composer() {
                     <button
                       type="button"
                       className="command-tag"
-                      aria-label={'移除命令 ' + compression[draft.command].label}
-                      title="点击移除命令"
+                      aria-label={tr('composer.command.remove', {
+                        command: commandText(draft.command).label,
+                      })}
+                      title={tr('composer.command.removeHint')}
                       onClick={() => set({ ...draft, command: undefined, commandId: undefined })}
                     >
-                      / {compression[draft.command].label}
+                      / {commandText(draft.command).label}
                       <span>
                         {pending?.state === 'unknown'
-                          ? '压缩结果待确认'
-                          : compression[draft.command].hint}
+                          ? tr('composer.command.pendingCheck')
+                          : commandText(draft.command).hint}
                       </span>
                       <X />
                     </button>
@@ -502,7 +517,7 @@ export function Composer() {
                     >
                       /{' '}
                       {space.skills.find((s) => skillLocation(s.id) === skillLocation(key))?.name ??
-                        '已变更的技能'}
+                        tr('composer.skill.changed')}
                       <X />
                     </button>
                   ))}
@@ -516,12 +531,14 @@ export function Composer() {
             </div>
           )}
           <textarea
-            aria-label="消息"
+            aria-label={tr('composer.input.label')}
             {...(!shortcut && selectionProps)}
             ref={ref}
             value={draft.text}
             rows={1}
-            placeholder={b.active ? '补充任务，发送后按序排队…' : '给当前分支发消息…'}
+            placeholder={
+              b.active ? tr('composer.input.placeholderQueued') : tr('composer.input.placeholderIdle')
+            }
             onChange={(e) => {
               const next = edit(draft, e.target.value, e.target.selectionStart)
               set(next)
@@ -542,8 +559,8 @@ export function Composer() {
           <button
             type="button"
             className="icon compose-add"
-            aria-label="添加引用、命令或技能"
-            title="添加引用、命令或技能"
+            aria-label={tr('composer.add')}
+            title={tr('composer.add')}
             aria-expanded={!!shortcut}
             aria-controls={shortcut ? menuId : undefined}
             onClick={toggleMenu}
@@ -555,11 +572,11 @@ export function Composer() {
               <button
                 type="button"
                 className="model-btn"
-                aria-label="切换模型"
+                aria-label={tr('composer.model.switch')}
                 disabled={!writable || switching}
                 onClick={() => open(<ControlDialog target={b} kind="model" />)}
               >
-                {reviewTarget ? '核对模型服务' : '配置模型'}
+                {reviewTarget ? tr('composer.model.review') : tr('composer.model.configure')}
               </button>
             ) : (
               <ModelChoice
@@ -586,7 +603,7 @@ export function Composer() {
             {model && !reviewTarget && <ContextUsage model={model} />}
             {stop && (
               <Icon
-                label="停止分支"
+                label={tr('composer.stop')}
                 className="stop"
                 disabled={!writable}
                 onClick={() => open(<ControlDialog target={b} kind="stop" />)}
@@ -595,7 +612,7 @@ export function Composer() {
               </Icon>
             )}
             <Icon
-              label="发送消息"
+              label={tr('composer.send')}
               disabled={
                 (!hasDraft(draft) && !draft.command) || !writable || switching || !!token || locked
               }

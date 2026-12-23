@@ -4,7 +4,9 @@ import type { Attachment, Delivery } from '../core/index.ts'
 import { AttachmentItems } from './Attachments.tsx'
 import { PendingCompression } from './Compression.tsx'
 import { describe, request, uncertain } from './client.ts'
+import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
+import { t } from './locale.ts'
 import type { Branch } from './types.ts'
 import {
   action,
@@ -20,15 +22,23 @@ import {
 } from './ui.tsx'
 
 function sender(b: Delivery, name: (id: string) => string) {
-  return (b.actor === 'agent' ? 'Agent' : '你') + (b.from ? ' · ' + name(b.from) : '')
+  return (
+    (b.actor === 'agent' ? t('composer.queue.agent') : t('composer.queue.you')) +
+    (b.from ? ' · ' + name(b.from) : '')
+  )
 }
 function fileNames(attachments?: Attachment[]) {
-  return attachments?.length ? '附件：' + attachments.map((x) => x.name).join('、') : ''
+  return attachments?.length
+    ? t('composer.attachments.list', {
+        names: attachments.map((x) => x.name).join(t('composer.attachments.separator')),
+      })
+    : ''
 }
 function previewText(value: { text: string; attachments?: Attachment[] }) {
   return value.text || fileNames(value.attachments)
 }
 function ConfirmBatch({ target: b, items }: { target: Branch; items: Delivery[] }) {
+  const tr = useT()
   const { snapshot: s, control, writable } = useTree()
   const batch = b.overflow
   const [count, choose] = useState(batch?.prefix.length || 1)
@@ -36,10 +46,20 @@ function ConfirmBatch({ target: b, items }: { target: Branch; items: Delivery[] 
   const reference = batch.referenceId
   const active = s.branches.find((x) => x.id === b.id)?.overflow
   const stale = active?.basis !== batch.basis
+  const budget = tr(
+    batch.budget === 'body'
+      ? 'composer.queue.budget.body'
+      : batch.budget === 'serialized'
+        ? 'composer.queue.budget.serialized'
+        : 'composer.queue.budget.model',
+  )
+  const unit = tr(batch.unit === 'bytes' ? 'composer.queue.unit.bytes' : 'composer.queue.unit.tokens')
   return (
     <Modal
-      title={reference ? '接收原文引用' : '按序分批处理'}
-      submit={reference ? '确认接收引用' : '确认处理前 ' + count + ' 条'}
+      title={tr(reference ? 'composer.queue.referenceTitle' : 'composer.queue.batchTitle')}
+      submit={
+        reference ? tr('composer.queue.referenceSubmit') : tr('composer.queue.batchSubmit', { count })
+      }
       disabled={!writable || stale}
       onSubmit={() =>
         reference
@@ -48,34 +68,30 @@ function ConfirmBatch({ target: b, items }: { target: Branch; items: Delivery[] 
       }
     >
       <p>
-        「{lookup(s, b.id)}」 ·{' '}
-        {batch.budget === 'body'
-          ? '消息正文上限'
-          : batch.budget === 'serialized'
-            ? '本地序列化输入预算'
-            : '模型输入上限'}{' '}
-        {batch.input?.toLocaleString()} / {batch.limit?.toLocaleString()}{' '}
-        {batch.unit === 'bytes' ? '字节' : 'token'}
+        {tr('composer.queue.budget', {
+          branch: lookup(s, b.id),
+          budget,
+          input: batch.input?.toLocaleString() ?? '',
+          limit: batch.limit?.toLocaleString() ?? '',
+          unit,
+        })}
       </p>
       {reference ? (
-        <p>
-          只将第一条消息的引用写入上下文，完整原文仍保留。Agent
-          需要按页读取，接收引用不代表已读完或已执行。
-        </p>
+        <p>{tr('composer.queue.referenceHint')}</p>
       ) : (
         <label className="field">
-          本次从队首处理
+          {tr('composer.queue.processPrefix')}
           <select value={count} onChange={(e) => choose(Number(e.target.value))}>
             {batch.prefix.map((m, i) => (
               <option key={m} value={i + 1}>
-                前 {i + 1} 条
+                {tr('composer.queue.prefixOption', { count: i + 1 })}
               </option>
             ))}
           </select>
         </label>
       )}
       {items.length > count && (
-        <p className="notice">剩余 {items.length - count} 条仍排队，后面的补充要求不会进入本轮。</p>
+        <p className="notice">{tr('composer.queue.remaining', { count: items.length - count })}</p>
       )}
       {items.map((m, i) => (
         <details key={m.messageId} className="batch-item">
@@ -83,19 +99,25 @@ function ConfirmBatch({ target: b, items }: { target: Branch; items: Delivery[] 
             <ChevronDown />
             <span>
               <small>
-                {i + 1}. {i < count ? '本轮' : '留在队列'} · {sender(m, (id) => lookup(s, id))} ·{' '}
-                {Array.from(m.text).length} 字
+                {tr('composer.queue.batchItem', {
+                  index: i + 1,
+                  place: tr(i < count ? 'composer.queue.placeNow' : 'composer.queue.placeLater'),
+                  sender: sender(m, (id) => lookup(s, id)),
+                  chars: tr('composer.chars', { count: Array.from(m.text).length }),
+                })}
               </small>
               <b className="cut">{previewText(m).slice(0, 100)}</b>
             </span>
           </summary>
-          {!!m.attachments?.length && <AttachmentItems attachments={m.attachments} label="排队附件" />}
+          {!!m.attachments?.length && (
+            <AttachmentItems attachments={m.attachments} label={tr('composer.queue.attachmentsLabel')} />
+          )}
           <p className="raw">{m.text}</p>
         </details>
       ))}
       {stale && (
         <p className="negative" role="alert">
-          队列、模型或上下文已变化，请重新打开预览。
+          {tr('composer.queue.stale')}
         </p>
       )}
     </Modal>
@@ -103,6 +125,7 @@ function ConfirmBatch({ target: b, items }: { target: Branch; items: Delivery[] 
 }
 
 function Pending({ operationId }: { operationId: string }) {
+  const tr = useT()
   const { local, dispatch, notify } = useSite()
   const { base, space, writable, command } = useTree()
   const [sending, setSending] = useState(false)
@@ -120,9 +143,9 @@ function Pending({ operationId }: { operationId: string }) {
   useEffect(() => {
     if (value?.operationId === operationId) {
       dispatch({ type: 'ack', operationId })
-      notify('已核对原投递，无需重发。')
+      notify(tr('composer.queue.deliveryConfirmed'))
     }
-  }, [value, operationId, dispatch, notify])
+  }, [value, operationId, dispatch, notify, tr])
   async function confirm() {
     if (sending || !writable) return
     setSending(true)
@@ -141,12 +164,12 @@ function Pending({ operationId }: { operationId: string }) {
     <div className="queue-row">
       <span className="cut">
         {item.state === 'posting'
-          ? '正在投递'
+          ? tr('composer.queue.posting')
           : item.state === 'failed'
-            ? '未投递'
+            ? tr('composer.queue.notPosted')
             : error
-              ? '未查到回执，请核对历史'
-              : '正在核对'}{' '}
+              ? tr('composer.queue.noReceipt')
+              : tr('composer.queue.checking')}{' '}
         · {previewText(item.draft)}
         {canRetry && !!item.draft.text && !!item.draft.attachments?.length && (
           <span className="queue-files">{fileNames(item.draft.attachments)}</span>
@@ -155,16 +178,21 @@ function Pending({ operationId }: { operationId: string }) {
       {item.draft.text && <CopyText text={item.draft.text} />}
       {canRetry && (
         <button type="button" disabled={sending || !writable} onClick={confirm}>
-          {item.state === 'checking' && operationId.endsWith('.first') ? '确认发送首条' : '重试'}
+          {item.state === 'checking' && operationId.endsWith('.first')
+            ? tr('composer.queue.confirmFirst')
+            : tr('common.retry')}
         </button>
       )}
       {item.state === 'checking' && (
         <button type="button" onClick={() => check((x) => x + 1)}>
-          核对回执
+          {tr('composer.queue.checkReceipt')}
         </button>
       )}
       {item.state !== 'posting' && (
-        <Icon label="移除本地提示" onClick={() => dispatch({ type: 'ack', operationId })}>
+        <Icon
+          label={tr('composer.queue.dismiss')}
+          onClick={() => dispatch({ type: 'ack', operationId })}
+        >
           <X />
         </Icon>
       )}
@@ -172,6 +200,7 @@ function Pending({ operationId }: { operationId: string }) {
   )
 }
 export function Queue() {
+  const tr = useT()
   const { branch: b, snapshot: s, control, read, writable, inspect } = useTree()
   const { notify, local } = useSite(),
     { open } = useDialogs()
@@ -236,15 +265,20 @@ export function Queue() {
       disabled={!writable}
       onClick={() => go(control({ kind: 'continue' }))}
     >
-      继续
+      {tr('composer.queue.continue')}
     </button>
   )
   return (
-    <section ref={queue} className="queue" aria-label="分支工作与队列" onClickCapture={guardClick}>
-      {waiting && <p>正在等「{lookup(s, b.initiator)}」的共享响应结束。</p>}
+    <section
+      ref={queue}
+      className="queue"
+      aria-label={tr('composer.queue.label')}
+      onClickCapture={guardClick}
+    >
+      {waiting && <p>{tr('composer.queue.waiting', { branch: lookup(s, b.initiator) })}</p>}
       {b.automatic && (
         <p>
-          <LoaderCircle className="spin" /> 正在自动压缩早期历史
+          <LoaderCircle className="spin" /> {tr('composer.queue.autoCompacting')}
         </p>
       )}
       {b.stopped && (
@@ -257,7 +291,7 @@ export function Queue() {
       )}
       {b.paused && !b.stopped && (
         <div className="row wrap">
-          <p>上次退出时仍有未完成工作。发送新消息会一起处理保留的队列。</p>
+          <p>{tr('composer.queue.paused')}</p>
           {continueButton}
         </div>
       )}
@@ -265,18 +299,18 @@ export function Queue() {
         <div className="queue-row" key={j.id}>
           <span>
             {j.kind === 'send'
-              ? '发摘要给「' + lookup(s, j.to) + '」'
-              : j.kind === 'omit'
-                ? '主动省略'
-                : '摘要压缩'}{' '}
+              ? tr('composer.queue.job.send', { to: lookup(s, j.to) })
+              : tr(
+                  j.kind === 'omit' ? 'composer.compression.omit' : 'composer.compression.summary',
+                )}{' '}
             ·{' '}
             {j.error
               ? describe(j.error)
               : j.kind !== 'send' && work.slice(0, i).some((x) => x.kind !== 'send')
-                ? '等前一项'
+                ? tr('composer.queue.job.waitPrev')
                 : b.active && j.kind !== 'send'
-                  ? '等当前响应'
-                  : '等待生成或提交'}
+                  ? tr('composer.queue.job.waitReply')
+                  : tr('composer.queue.job.waitQueued')}
           </span>
           {action(b, 'retryJob', j.id) && (
             <button
@@ -284,7 +318,7 @@ export function Queue() {
               disabled={!writable}
               onClick={() => go(control({ kind: 'retryJob', jobId: j.id }))}
             >
-              重试
+              {tr('common.retry')}
             </button>
           )}
           {action(b, 'cancelJob', j.id) && (
@@ -293,7 +327,7 @@ export function Queue() {
               disabled={!writable}
               onClick={() => go(control({ kind: 'cancelJob', jobId: j.id }))}
             >
-              取消操作
+              {tr('composer.queue.cancelJob')}
             </button>
           )}
         </div>
@@ -304,7 +338,7 @@ export function Queue() {
       {pending.map((key) => (
         <Pending key={key} operationId={key} />
       ))}
-      {!!b.queue.length && <small>消息队列 · {b.queue.length} 条</small>}
+      {!!b.queue.length && <small>{tr('composer.queue.heading', { count: b.queue.length })}</small>}
       {!!b.queue.length && !items && <Load error={error} />}
       {items?.map((m, i) => (
         <div className="queue-row" key={m.messageId}>
@@ -314,14 +348,19 @@ export function Queue() {
               {i + 1} · {sender(m, (id) => lookup(s, id))}
               <span className="cut">{previewText(m)}</span>
             </summary>
-            {!!m.attachments?.length && <AttachmentItems attachments={m.attachments} label="排队附件" />}
+            {!!m.attachments?.length && (
+              <AttachmentItems
+                attachments={m.attachments}
+                label={tr('composer.queue.attachmentsLabel')}
+              />
+            )}
             <p className="raw">{m.text}</p>
             {m.from && (
               <button
                 type="button"
                 onClick={() => inspect({ kind: 'delivery', messageId: m.messageId })}
               >
-                查看来源 · {short(m.messageId)}
+                {tr('composer.queue.source', { id: short(m.messageId) })}
               </button>
             )}
           </details>
@@ -331,15 +370,13 @@ export function Queue() {
               disabled={!writable}
               onClick={() => go(control({ kind: 'cancelDelivery', messageId: m.messageId }))}
             >
-              取消排队
+              {tr('composer.queue.cancelDelivery')}
             </button>
           )}
         </div>
       ))}
-      {continuing && b.queue.length > 0 && (
-        <p className="muted">点「继续」会先按旧要求执行一轮。要先看补充，请恢复处理队列。</p>
-      )}
-      {b.overflow && !decision && <p>队首消息超过预算，可取消自己的消息或换模型。</p>}
+      {continuing && b.queue.length > 0 && <p className="muted">{tr('composer.queue.continueHint')}</p>}
+      {b.overflow && !decision && <p>{tr('composer.queue.overflow')}</p>}
       {(drain || resume || decision) && (
         <div className="row wrap">
           {drain && (
@@ -349,7 +386,7 @@ export function Queue() {
               disabled={!writable}
               onClick={() => go(control({ kind: 'drain' }))}
             >
-              恢复处理队列
+              {tr('composer.queue.drain')}
             </button>
           )}
           {resume && (
@@ -359,7 +396,7 @@ export function Queue() {
               disabled={!writable}
               onClick={() => go(control({ kind: 'resume' }))}
             >
-              解除停止
+              {tr('composer.queue.resume')}
             </button>
           )}
           {decision && items && (
@@ -369,7 +406,11 @@ export function Queue() {
               disabled={!writable || items.length !== b.queue.length}
               onClick={() => open(<ConfirmBatch target={b} items={items} />)}
             >
-              {b.overflow?.referenceId ? '接收原文引用' : '先处理前几条'}
+              {tr(
+                b.overflow?.referenceId
+                  ? 'composer.queue.acceptReference'
+                  : 'composer.queue.processPrefixButton',
+              )}
             </button>
           )}
         </div>

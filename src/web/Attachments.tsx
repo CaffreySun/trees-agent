@@ -2,6 +2,7 @@ import { FileText, Image as ImageIcon, LoaderCircle, RotateCcw, X } from 'lucide
 import { type ClipboardEvent, type DragEvent, useEffect, useMemo, useState } from 'react'
 import type { Attachment, AttachmentKind } from '../core/index.ts'
 import { attachmentBlob, describe, uploadAttachment } from './client.ts'
+import { useT } from './i18n.tsx'
 import { type LocalFile, type LocalTarget, orderedAttachments } from './state/input.ts'
 import type { Space } from './types.ts'
 import { Icon, Modal, useDialogs, useSite } from './ui.tsx'
@@ -64,6 +65,7 @@ function RemoteImage({
   attachment: Attachment
   preview: (src: string, name: string) => void
 }) {
+  const tr = useT()
   const cached = localPreviews.get(space.id + '/' + attachment.id)
   const [src, setSrc] = useState(cached ?? '')
   const [failed, setFailed] = useState(false)
@@ -93,8 +95,8 @@ function RemoteImage({
       <button
         type="button"
         className="attachment-thumb"
-        aria-label={'查看原图 ' + attachment.name}
-        title={'查看原图 ' + attachment.name}
+        aria-label={tr('composer.attachments.viewOriginal', { name: attachment.name })}
+        title={tr('composer.attachments.viewOriginal', { name: attachment.name })}
         onClick={() => preview(src, attachment.name)}
       >
         <img src={src} alt={attachment.name} />
@@ -103,7 +105,9 @@ function RemoteImage({
   return (
     <span
       className={'attachment-thumb' + (failed ? ' failed' : '')}
-      title={failed ? '无法预览图片' : '正在读取图片'}
+      title={
+        failed ? tr('composer.attachments.previewFailed') : tr('composer.attachments.previewLoading')
+      }
     >
       {failed ? <ImageIcon /> : <LoaderCircle className="spin" />}
     </span>
@@ -116,13 +120,14 @@ function LocalThumb({
   file: LocalFile
   preview: (src: string, name: string) => void
 }) {
+  const tr = useT()
   if (file.kind === 'image' && file.preview)
     return (
       <button
         type="button"
         className="attachment-thumb"
-        aria-label={'查看原图 ' + file.name}
-        title={'查看原图 ' + file.name}
+        aria-label={tr('composer.attachments.viewOriginal', { name: file.name })}
+        title={tr('composer.attachments.viewOriginal', { name: file.name })}
         onClick={() => file.preview && preview(file.preview, file.name)}
       >
         <img src={file.preview} alt={file.name} />
@@ -141,7 +146,7 @@ export function AttachmentItems({
   onRetry,
   onRemove,
   onRemoveAttachment,
-  label = '附件',
+  label,
 }: {
   space?: Space
   files?: LocalFile[]
@@ -151,11 +156,13 @@ export function AttachmentItems({
   onRemoveAttachment?: (id: string) => void
   label?: string
 }) {
+  const tr = useT()
   const preview = usePreview()
   const { space: active } = useSite()
   if (!files?.length && !attachments?.length) return null
+  const heading = label ?? tr('common.attachment.default')
   return (
-    <ul className="attachments" aria-label={label}>
+    <ul className="attachments" aria-label={heading}>
       {orderedAttachments({ files, attachments }).map((item) => {
         if ('key' in item) {
           const file = item
@@ -172,17 +179,25 @@ export function AttachmentItems({
                 </b>
                 <small className={file.status === 'failed' ? 'negative' : 'muted'}>
                   {file.status === 'failed'
-                    ? '上传失败：' + (file.error || '请重试')
-                    : '上传中… ' + formatSize(file.size)}
+                    ? tr('composer.attachments.uploadFailed', {
+                        error: file.error || tr('composer.attachments.retryHint'),
+                      })
+                    : tr('composer.attachments.uploading', { size: formatSize(file.size) })}
                 </small>
               </span>
               {file.status === 'failed' && onRetry && (
-                <Icon label={'重试上传 ' + file.name} onClick={() => onRetry(file.key)}>
+                <Icon
+                  label={tr('composer.attachments.retry', { name: file.name })}
+                  onClick={() => onRetry(file.key)}
+                >
                   <RotateCcw />
                 </Icon>
               )}
               {onRemove && (
-                <Icon label={'移除 ' + file.name} onClick={() => onRemove(file.key)}>
+                <Icon
+                  label={tr('composer.attachments.remove', { name: file.name })}
+                  onClick={() => onRemove(file.key)}
+                >
                   <X />
                 </Icon>
               )}
@@ -206,7 +221,10 @@ export function AttachmentItems({
               <small className="muted">{formatSize(attachment.size)}</small>
             </span>
             {onRemoveAttachment && (
-              <Icon label={'移除 ' + attachment.name} onClick={() => onRemoveAttachment(attachment.id)}>
+              <Icon
+                label={tr('composer.attachments.remove', { name: attachment.name })}
+                onClick={() => onRemoveAttachment(attachment.id)}
+              >
                 <X />
               </Icon>
             )}
@@ -221,6 +239,7 @@ export function useAttachmentInput(
   current: { files?: LocalFile[]; attachments?: Attachment[] },
   branch?: string,
 ) {
+  const tr = useT()
   const { dispatch, notify } = useSite()
   const target: LocalTarget = branch ? { branch } : { workspace: space.id }
   const [dragging, setDragging] = useState(false)
@@ -247,17 +266,18 @@ export function useAttachmentInput(
     if (!list.length) return
     const room = Math.max(0, maxAttachments - existing)
     if (!room) {
-      notify('每条消息最多添加 ' + maxAttachments + ' 个附件。')
+      notify(tr('composer.attachments.limit', { count: maxAttachments }))
       return
     }
     if (list.length > room)
-      notify('每条消息最多添加 ' + maxAttachments + ' 个附件，已保留前 ' + room + ' 个。')
+      notify(tr('composer.attachments.limitPartial', { max: maxAttachments, count: room }))
     const local = list.slice(0, room).map((file): LocalFile => {
       const mime = file.type || 'application/octet-stream'
-      const kind = kindOf(file.name || '附件', mime)
+      const fallback = tr('common.attachment.default')
+      const kind = kindOf(file.name || fallback, mime)
       return {
         key: crypto.randomUUID(),
-        name: file.name || '附件',
+        name: file.name || fallback,
         size: file.size,
         mime,
         kind,

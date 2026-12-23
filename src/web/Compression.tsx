@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react'
 import type { Operation } from '../core/index.ts'
 import type { CommandBody } from '../protocol/index.ts'
 import { describe, expired, Fault, request, uncertain } from './client.ts'
+import { useT } from './i18n.tsx'
 import { compressionMode, compressionNote, compressionNotice } from './state/compression.ts'
 import type { Compression } from './state/input.ts'
 import { useSite, useTree } from './ui.tsx'
@@ -11,6 +12,7 @@ type Submission = Pick<Compression, 'branch' | 'operationId' | 'epoch' | 'span'>
 // The composer, range dialog and explicit resubmission share the same receipt
 // handling. Retrying a missing request must retain its ID, body and epoch.
 export function useSubmitCompression() {
+  const tr = useT()
   const { command } = useTree()
   const { dispatch, notify } = useSite()
   return async function submit(entry: Submission, source: 'command' | 'dialog' | 'resubmit') {
@@ -37,7 +39,7 @@ export function useSubmitCompression() {
       }
       // The dialog stays open and displays its own error next to the selection.
       if (source === 'dialog') throw e
-      notify(expired(e) ? '原请求的登录凭据已失效，请重新确认压缩范围。' : describe(e))
+      notify(expired(e) ? tr('composer.compression.expired') : describe(e))
     }
   }
 }
@@ -49,6 +51,7 @@ function useQueryCompression() {
     base,
     writable,
   } = useTree()
+  const tr = useT()
   const { dispatch, notify } = useSite()
   return useCallback(
     async (entry: Compression, automatic = false) => {
@@ -84,8 +87,8 @@ function useQueryCompression() {
           dispatch({ type: 'compressFinding', ...target, finding: same ? 'absent' : 'foreign' })
           notify(
             same
-              ? '未查到这次' + (omit ? '主动省略' : '压缩') + '，原对话未变。'
-              : '服务已重启，这次压缩未受理，请重新确认。',
+              ? tr(omit ? 'composer.compression.missingOmit' : 'composer.compression.missingCompaction')
+              : tr('composer.compression.restarted'),
           )
         } else {
           dispatch({ type: 'compressProblem', ...target, problem: describe(e) })
@@ -93,7 +96,7 @@ function useQueryCompression() {
         }
       }
     },
-    [base, space.id, epoch, version, writable, dispatch, notify],
+    [base, space.id, epoch, version, writable, dispatch, notify, tr],
   )
 }
 
@@ -120,6 +123,7 @@ export function CompressionSync() {
 }
 
 export function PendingCompression({ operationId }: { operationId: string }) {
+  const tr = useT()
   const { snapshot: s, writable, edit } = useTree()
   const { local, dispatch } = useSite()
   const query = useQueryCompression()
@@ -142,7 +146,11 @@ export function PendingCompression({ operationId }: { operationId: string }) {
   }
   const busy = querying || !writable
   const showQuery = !finding || finding === 'running'
-  const queryLabel = querying ? '正在查询' : finding || entry.problem ? '重新查询' : '查询压缩结果'
+  const queryLabel = querying
+    ? tr('composer.compression.querying')
+    : finding || entry.problem
+      ? tr('composer.compression.queryAgain')
+      : tr('composer.compression.query')
   const choose = !showQuery
   return (
     <div className={'queue-row compress-row' + (choose ? ' has-choices' : '')}>
@@ -154,17 +162,17 @@ export function PendingCompression({ operationId }: { operationId: string }) {
       )}
       {choose && finding === 'absent' && (
         <button type="button" className="compress-choice" disabled={busy} onClick={resubmit}>
-          按原范围重新提交
+          {tr('composer.compression.resubmit')}
         </button>
       )}
       {choose && finding !== 'absent' && (
         <button type="button" className="compress-choice" disabled={busy} onClick={reconfirm}>
-          重新确认
+          {tr('composer.compression.reconfirm')}
         </button>
       )}
       {choose && (
         <button type="button" className="compress-choice" onClick={drop}>
-          暂不提交
+          {tr('composer.compression.dismiss')}
         </button>
       )}
     </div>

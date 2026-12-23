@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useSubmitCompression } from './Compression.tsx'
 import { Fault, uncertain } from './client.ts'
+import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
@@ -21,21 +22,23 @@ import {
 } from './ui.tsx'
 
 function ManageModels() {
+  const tr = useT()
   const { open } = useDialogs()
   return (
     <button type="button" className="secondary" onClick={() => open(<Settings initial="models" />)}>
-      管理连接
+      {tr('composer.controls.manageModels')}
     </button>
   )
 }
 function Recipient({ from, value, set }: { from: Branch; value: string; set: (s: string) => void }) {
+  const tr = useT()
   const { snapshot: s } = useTree()
   return (
     <label className="field">
-      接收分支
+      {tr('composer.controls.recipient')}
       <select required value={value} onChange={(e) => set(e.target.value)}>
         <option value="" disabled>
-          选择同一会话的分支
+          {tr('composer.controls.recipientPlaceholder')}
         </option>
         {s.branches
           .filter((x) => x.id !== from.id)
@@ -76,6 +79,7 @@ function useDialogControl(from: Branch) {
   }
 }
 export function Direct({ from }: { from: Branch }) {
+  const tr = useT()
   const control = useDialogControl(from)
   const { snapshot: s, writable } = useTree(),
     { notify } = useSite()
@@ -83,22 +87,29 @@ export function Direct({ from }: { from: Branch }) {
     [text, write] = useState('')
   return (
     <Modal
-      title="分支发消息"
-      submit="确认投递"
+      title={tr('composer.controls.direct.title')}
+      submit={tr('composer.controls.direct.submit')}
       disabled={!to || !text.trim() || !writable}
       onSubmit={async () => {
         await control({ kind: 'sendDirect', to, text })
-        notify('已投递给「' + lookup(s, to) + '」，可在分支关系中核对写入位置。')
+        notify(tr('composer.controls.direct.sent', { branch: lookup(s, to) }))
       }}
     >
-      <p>从「{lookup(s, from.id)}」直接投递，不在发送方发起模型请求。</p>
+      <p>{tr('composer.controls.direct.hint', { branch: lookup(s, from.id) })}</p>
       <Recipient from={from} value={to} set={set} />
-      <TextArea required label="消息正文" value={text} set={write} placeholder="输入要交给对方的要求" />
+      <TextArea
+        required
+        label={tr('composer.controls.message')}
+        value={text}
+        set={write}
+        placeholder={tr('composer.controls.direct.placeholder')}
+      />
     </Modal>
   )
 }
 type ActionKind = 'stop' | 'rename' | 'model' | 'pause' | 'grant'
 export function ControlDialog({ kind, target: b }: { kind: ActionKind; target: Branch }) {
+  const tr = useT()
   const { control, writable, command, snapshot: s, space, read } = useTree()
   const configured = space.connections.find((m) => m.id === b.model)
   const reviewTarget = configured && configured.modelTarget !== b.modelTarget
@@ -111,13 +122,17 @@ export function ControlDialog({ kind, target: b }: { kind: ActionKind; target: B
     (signal) => read({ kind: 'impact' }, signal),
   )
   const [quota] = useState(s.allowance)
-  const title = {
-    stop: '停止分支',
-    rename: '重命名分支',
-    model: '切换模型',
-    pause: '停止全部分支',
-    grant: '追加调用额度',
-  }[kind]
+  const title = tr(
+    (
+      {
+        stop: 'composer.stop',
+        rename: 'composer.controls.rename',
+        model: 'composer.model.switch',
+        pause: 'composer.controls.pause',
+        grant: 'composer.controls.grant',
+      } as const
+    )[kind],
+  )
   const run = async () => {
     if (kind === 'pause' && impact) return command({ kind: 'pauseAll', expected: impact.guard })
     if (kind === 'grant' && quota) return command({ kind: 'grant', guard: quota.guard })
@@ -131,12 +146,12 @@ export function ControlDialog({ kind, target: b }: { kind: ActionKind; target: B
       title={title}
       submit={
         kind === 'stop' || kind === 'pause'
-          ? '确认停止'
+          ? tr('composer.controls.submitStop')
           : kind === 'grant'
-            ? '确认追加'
+            ? tr('composer.controls.submitGrant')
             : kind === 'model' && reviewTarget
-              ? '确认使用此服务'
-              : '保存'
+              ? tr('composer.controls.submitService')
+              : tr('composer.controls.submitSave')
       }
       disabled={
         !writable ||
@@ -149,7 +164,7 @@ export function ControlDialog({ kind, target: b }: { kind: ActionKind; target: B
     >
       {kind === 'rename' && (
         <label className="field">
-          分支名称
+          {tr('composer.controls.branchName')}
           <input
             data-focus
             required
@@ -163,11 +178,13 @@ export function ControlDialog({ kind, target: b }: { kind: ActionKind; target: B
         <>
           {reviewTarget ? (
             <p className="notice">
-              {b.modelTarget ? '同名连接的地址、模型或协议已变化。' : '此分支没有记录原来的模型服务。'}
-              请核对「{lookup(s, b.id)}」的发送目标。后续请求可能包含已有的对话、项目指令和工具结果。
+              {tr(
+                b.modelTarget ? 'composer.controls.review.changed' : 'composer.controls.review.missing',
+                { branch: lookup(s, b.id) },
+              )}
             </p>
           ) : (
-            <p>只修改「{lookup(s, b.id)}」下一轮使用的模型。已发出的请求不受影响。</p>
+            <p>{tr('composer.controls.model.nextOnly', { branch: lookup(s, b.id) })}</p>
           )}
           <div className="row start-choices">
             <ModelChoice
@@ -183,42 +200,49 @@ export function ControlDialog({ kind, target: b }: { kind: ActionKind; target: B
             <ManageModels />
           </div>
           {reviewTarget && selected && (
-            <p className="muted">确认后，消息和读取的项目材料将发送至 {selected.baseUrl}。</p>
+            <p className="muted">
+              {tr('composer.controls.model.confirmTarget', { url: selected.baseUrl })}
+            </p>
           )}
         </>
       )}
       {kind === 'stop' && (
         <>
           <p>
-            停止「{lookup(s, b.id)}」。
-            {b.initiator && b.initiator !== b.id
-              ? '仅暂停本分支，' + lookup(s, b.initiator) + ' 发起的共享响应继续。'
-              : b.active
-                ? '将中止本次执行，等待这次响应的分支也会看到中断。'
-                : '新的工作将保持暂停。'}
+            {tr(
+              b.initiator && b.initiator !== b.id
+                ? 'composer.controls.stop.shared'
+                : b.active
+                  ? 'composer.controls.stop.active'
+                  : 'composer.controls.stop.idle',
+              { branch: lookup(s, b.id), initiator: lookup(s, b.initiator) },
+            )}
           </p>
-          <p className="muted">保留已经写入的历史和队列，取消未生效的摘要与替换。外部操作可能已生效。</p>
+          <p className="muted">{tr('composer.controls.stop.keep')}</p>
         </>
       )}
       {kind === 'pause' &&
         (impact ? (
           <>
             <p>
-              「{s.info.name}」的全部 {s.branches.length} 条分支将停止。已生效的文件修改不会撤销。
+              {tr('composer.controls.pause.message', {
+                name: s.info.name,
+                count: s.branches.length,
+              })}
             </p>
             <p>
-              {impact.running.length} 个执行中 · {impact.waiting.length} 个等待中 · {impact.queued}{' '}
-              条消息排队 · {impact.pending.length} 个分支有待处理工作
+              {tr('composer.controls.pause.impact', {
+                running: impact.running.length,
+                waiting: impact.waiting.length,
+                queued: impact.queued,
+                pending: impact.pending.length,
+              })}
             </p>
           </>
         ) : (
           <Load error={error} />
         ))}
-      {kind === 'grant' && (
-        <p>
-          允许这个会话再调用模型 {quota?.limit} 次，包含任务、摘要和历史问答。已停止的分支需要单独恢复。
-        </p>
-      )}
+      {kind === 'grant' && <p>{tr('composer.controls.grant.message', { limit: quota?.limit ?? '' })}</p>}
     </Modal>
   )
 }
@@ -232,6 +256,7 @@ export function EditDialog({
   from: Branch
   range: PickRange
 }) {
+  const tr = useT()
   const control = useDialogControl(from)
   const { snapshot: s, space, writable, read, visit, inspect } = useTree(),
     { notify, dispatch, local } = useSite()
@@ -273,7 +298,16 @@ export function EditDialog({
     end = rows[j]
   const chosen = rows.slice(forking ? 0 : i, j + 1)
   const stale = changed && chosen.some((row) => !latest.has(row.id))
-  const title = { fork: '分叉', blank: '新建分支', replace: '压缩上下文', sendSummary: '发送摘要' }[mode]
+  const title = tr(
+    (
+      {
+        fork: 'composer.edit.title.fork',
+        blank: 'composer.edit.title.blank',
+        replace: 'composer.edit.title.replace',
+        sendSummary: 'composer.sendSummary',
+      } as const
+    )[mode],
+  )
   const commit = async () => {
     if (forking) {
       const result = await control({
@@ -319,7 +353,7 @@ export function EditDialog({
         await submitCompression({ branch, operationId, epoch: s.epoch, body, span }, 'dialog')
         return
       }
-      notify('已提交摘要，生成后可在分支关系中核对投递。')
+      notify(tr('composer.edit.summarySubmitted'))
     }
   }
   const invalid = !writable || stale || (!root && (!start || !end || j < i)) || (sending && !to)
@@ -331,25 +365,33 @@ export function EditDialog({
   return (
     <Modal
       title={title}
-      submit={forking ? '创建分支' : sending ? '生成并投递' : omit ? '确认省略' : '确认压缩'}
+      submit={
+        forking
+          ? tr('composer.edit.submit.fork')
+          : sending
+            ? tr('composer.edit.submit.sendSummary')
+            : tr(omit ? 'composer.edit.submit.omit' : 'composer.edit.submit.compact')
+      }
       disabled={invalid}
       onSubmit={commit}
     >
       <p className="muted">
         {lookup(s, from.id)} ·{' '}
         {root
-          ? '从会话起点开始，不继承记录'
-          : (view === live.source ? '当前上下文' : '指定版本') + ' ' + short(view)}
+          ? tr('composer.edit.fromRoot')
+          : view === live.source
+            ? tr('composer.edit.currentView')
+            : tr('composer.edit.versionView', { id: short(view) })}
       </p>
       {forking && (
         <label className="field">
-          分支名称
+          {tr('composer.controls.branchName')}
           <input
             data-focus
             maxLength={200}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="可选，留空自动命名"
+            placeholder={tr('composer.edit.namePlaceholder')}
           />
         </label>
       )}
@@ -361,7 +403,7 @@ export function EditDialog({
             <div className="row field-row context-range">
               {!forking && (
                 <label className="field grow">
-                  开始位置
+                  {tr('composer.edit.start')}
                   <select
                     value={start?.id}
                     onChange={(e) => {
@@ -374,7 +416,7 @@ export function EditDialog({
                 </label>
               )}
               <label className="field grow">
-                {forking ? '继承到' : '结束位置'}
+                {tr(forking ? 'composer.edit.inheritTo' : 'composer.edit.end')}
                 <select
                   value={end?.id}
                   onChange={(e) => {
@@ -390,8 +432,9 @@ export function EditDialog({
             <section className="selection-info">
               <div className="row">
                 <b>
-                  {forking ? '将继承 ' : '已选 '}
-                  {recordCount(chosen)}
+                  {tr(forking ? 'composer.edit.inheritCount' : 'composer.edit.selectedCount', {
+                    records: recordCount(chosen),
+                  })}
                 </b>
                 <span className="grow" />
                 {!forking && (
@@ -402,7 +445,7 @@ export function EditDialog({
                       setLast(rows.at(-1)?.id)
                     }}
                   >
-                    全选
+                    {tr('composer.edit.selectAll')}
                   </button>
                 )}
                 <button
@@ -413,23 +456,19 @@ export function EditDialog({
                       source: view,
                       branch: from.id,
                       record: end?.last,
-                      title: '核对选区结束位置',
+                      title: tr('composer.edit.checkEndTitle'),
                     })
                   }
                 >
-                  查看出处
+                  {tr('composer.edit.viewSource')}
                 </button>
               </div>
               {chosen.some((x) => x.running) && (
-                <p>
-                  {forking
-                    ? '与发起方共享进行中的响应。新任务会等待这次响应结束。'
-                    : '选区含进行中的响应，将等待整组工具结束。'}
-                </p>
+                <p>{tr(forking ? 'composer.edit.sharedRunning' : 'composer.edit.runningInSelection')}</p>
               )}
               {changed && !refreshed.value && <Load error={refreshed.error} />}
-              {stale && refreshed.value && <p>原选区已被替换，请回到当前路径重新选择。</p>}
-              {sending && <p>固定所选原文，从当前末端 {short(live.tip.record)} 投递。</p>}
+              {stale && refreshed.value && <p>{tr('error.stale_range')}</p>}
+              {sending && <p>{tr('composer.edit.sendSummaryHint', { id: short(live.tip.record) })}</p>}
             </section>
           </>
         ))}
@@ -445,7 +484,12 @@ export function EditDialog({
             />
             <ManageModels />
           </div>
-          <TextArea label="首条任务（可选）" placeholder="留空只创建分支" value={task} set={assign} />
+          <TextArea
+            label={tr('composer.edit.firstTask')}
+            placeholder={tr('composer.edit.firstTaskPlaceholder')}
+            value={task}
+            set={assign}
+          />
         </>
       ) : (
         <>
@@ -454,21 +498,21 @@ export function EditDialog({
           ) : (
             <div className="switches">
               <button type="button" aria-pressed={!omit} onClick={() => hide(false)}>
-                摘要压缩
+                {tr('composer.compression.summary')}
               </button>
               <button type="button" aria-pressed={omit} onClick={() => hide(true)}>
-                主动省略
+                {tr('composer.compression.omit')}
               </button>
             </div>
           )}
           {omit ? (
-            <p className="notice">直接替换成省略提示和原文引用，不生成摘要。下一轮不会自动展开原文。</p>
+            <p className="notice">{tr('composer.edit.omitNotice')}</p>
           ) : (
             <TextArea
-              label="摘要重点（可选）"
+              label={tr('composer.edit.focus')}
               value={focus}
               set={hint}
-              placeholder="例如，保留失败样例和原始错误码"
+              placeholder={tr('composer.edit.focusPlaceholder')}
             />
           )}
         </>

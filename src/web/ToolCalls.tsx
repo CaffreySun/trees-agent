@@ -20,32 +20,38 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import type { Call, Line } from '../core/index.ts'
+import type { MessageKey } from '../i18n/index.ts'
+import { useT } from './i18n.tsx'
+import { t } from './locale.ts'
 import { CopyText, lookup, useTree } from './ui.tsx'
 
 // Keep the tool's identity stable through every state. The last value is
 // used only when the request doesn't name a specific object.
-const tools = new Map<string, [LucideIcon, string, string]>([
-  ['read', [FileText, '读取文件', '文件']],
-  ['write', [Save, '写入文件', '文件']],
-  ['edit', [PencilLine, '编辑文件', '文件']],
-  ['bash', [SquareTerminal, '执行命令', 'Bash']],
-  ['list_trees_branches', [GitBranch, '查询分支', '全部分支']],
-  ['fork_trees_branch', [GitFork, '创建分支', '新分支']],
-  ['send_to_trees_branch', [Send, '投递消息', '分支消息']],
-  ['check_delivery', [MailCheck, '核对投递', '投递回执']],
-  ['compress_context', [Minimize2, '压缩上下文', '上下文摘要']],
-  ['read_tree', [History, '读取历史', '历史记录']],
-  ['search_tree', [Search, '搜索历史', '历史记录']],
-  ['ask_context', [MessageCircleQuestion, '询问上下文', '选中内容']],
+const tools = new Map<string, [LucideIcon, MessageKey, MessageKey]>([
+  ['read', [FileText, 'composer.tool.read', 'composer.tool.subject.file']],
+  ['write', [Save, 'composer.tool.write', 'composer.tool.subject.file']],
+  ['edit', [PencilLine, 'composer.tool.edit', 'composer.tool.subject.file']],
+  ['bash', [SquareTerminal, 'composer.tool.bash', 'composer.tool.subject.bash']],
+  [
+    'list_trees_branches',
+    [GitBranch, 'composer.tool.listBranches', 'composer.tool.subject.allBranches'],
+  ],
+  ['fork_trees_branch', [GitFork, 'composer.tool.forkBranch', 'composer.tool.subject.newBranch']],
+  ['send_to_trees_branch', [Send, 'composer.tool.sendMessage', 'composer.tool.subject.branchMessage']],
+  ['check_delivery', [MailCheck, 'composer.tool.checkDelivery', 'composer.tool.subject.receipt']],
+  ['compress_context', [Minimize2, 'composer.tool.compressContext', 'composer.tool.subject.summary']],
+  ['read_tree', [History, 'composer.tool.readTree', 'composer.tool.subject.history']],
+  ['search_tree', [Search, 'composer.tool.searchTree', 'composer.tool.subject.history']],
+  ['ask_context', [MessageCircleQuestion, 'composer.tool.askContext', 'composer.tool.subject.selected']],
 ])
-const states: Record<Call['state'], string> = {
-  pending: '等待中',
-  running: '进行中',
-  done: '已完成',
-  unknown: '结果未知',
-  skipped: '未启动',
-  error: '失败',
-  aborted: '已中止',
+const states: Record<Call['state'], MessageKey> = {
+  pending: 'composer.tool.state.pending',
+  running: 'composer.tool.state.running',
+  done: 'composer.tool.state.done',
+  unknown: 'composer.tool.state.unknown',
+  skipped: 'composer.tool.state.skipped',
+  error: 'composer.tool.state.error',
+  aborted: 'composer.tool.state.aborted',
 }
 
 function field(value: unknown, key: string) {
@@ -54,60 +60,61 @@ function field(value: unknown, key: string) {
     : undefined
 }
 
-const labels = new Map(
+const labels = new Map<string, MessageKey>(
   Object.entries({
-    path: '文件',
-    offset: '起始位置',
-    limit: '读取行数',
-    content: '写入内容',
-    edits: '修改',
-    oldText: '原文',
-    newText: '替换为',
-    command: '命令',
-    timeout: '超时',
-    branch: '分支',
-    name: '名称',
-    from: '分叉位置',
-    task: '任务',
-    to: '收件分支',
-    message: '消息',
-    messageId: '消息编号',
-    text: '正文',
-    term: '关键词',
-    scope: '范围',
-    references: '包含引用',
-    target: '查询对象',
-    question: '问题',
-    selection: '选区',
-    operation: '操作',
-    focus: '重点',
-    mode: '方式',
-    first: '起点',
-    last: '终点',
-    current: '当前分支',
-    record: '记录',
-    source: '出处',
-    range: '范围',
-    result: '结果',
-    cursor: '续读位置',
-    calls: '工具调用',
-    args: '参数',
-    lines: '记录',
-    locations: '位置',
-    state: '状态',
+    path: 'composer.tool.label.path',
+    offset: 'composer.tool.label.offset',
+    limit: 'composer.tool.label.limit',
+    content: 'composer.tool.label.content',
+    edits: 'composer.tool.label.edits',
+    oldText: 'composer.tool.label.oldText',
+    newText: 'composer.tool.label.newText',
+    command: 'composer.tool.label.command',
+    timeout: 'composer.tool.label.timeout',
+    branch: 'composer.tool.label.branch',
+    name: 'composer.tool.label.name',
+    from: 'composer.tool.label.from',
+    task: 'composer.tool.label.task',
+    to: 'composer.tool.label.to',
+    message: 'composer.tool.label.message',
+    messageId: 'composer.tool.label.messageId',
+    text: 'composer.tool.label.text',
+    term: 'composer.tool.label.term',
+    scope: 'composer.tool.label.scope',
+    references: 'composer.tool.label.references',
+    target: 'composer.tool.label.target',
+    question: 'composer.tool.label.question',
+    selection: 'composer.tool.label.selection',
+    operation: 'composer.tool.label.operation',
+    focus: 'composer.tool.label.focus',
+    mode: 'composer.tool.label.mode',
+    first: 'composer.tool.label.first',
+    last: 'composer.tool.label.last',
+    current: 'composer.tool.label.current',
+    record: 'composer.tool.label.record',
+    source: 'composer.tool.label.source',
+    range: 'composer.tool.label.range',
+    result: 'composer.tool.label.result',
+    cursor: 'composer.tool.label.cursor',
+    calls: 'composer.tool.label.calls',
+    args: 'composer.tool.label.args',
+    lines: 'composer.tool.label.lines',
+    locations: 'composer.tool.label.locations',
+    state: 'composer.tool.label.state',
   }),
 )
 // Render untrusted arguments as plain text. Keep objects and arrays readable
 // without turning command strings, file contents or messages into markup.
 function describe(value: unknown, depth = 0): string {
-  if (value === null) return '空'
-  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (value === null) return t('composer.tool.empty')
+  if (typeof value === 'boolean') return value ? t('composer.tool.yes') : t('composer.tool.no')
   if (typeof value !== 'object') return String(value)
   if (depth >= 12) return '…'
   const list = Array.isArray(value)
   return Object.entries(value)
     .map(([key, v]) => {
-      const label = list ? String(Number(key) + 1) + '.' : (labels.get(key) ?? key)
+      const known = labels.get(key)
+      const label = list ? String(Number(key) + 1) + '.' : known ? t(known) : key
       const text = describe(v, depth + 1)
       return '  '.repeat(depth) + label + (v && typeof v === 'object' ? '\n' : '  ') + text
     })
@@ -115,14 +122,15 @@ function describe(value: unknown, depth = 0): string {
 }
 
 function Command({ command, timeout }: { command: string; timeout: unknown }) {
+  const tr = useT()
   return (
     <div className="command-input">
       <span aria-hidden="true">$</span>
       <pre className="raw" dir="ltr">
         {command}
       </pre>
-      {typeof timeout === 'number' && <small>超时 {timeout} 秒</small>}
-      <CopyText text={command} label="复制命令" />
+      {typeof timeout === 'number' && <small>{tr('composer.tool.timeout', { timeout })}</small>}
+      <CopyText text={command} label={tr('composer.tool.copyCommand')} />
     </div>
   )
 }
@@ -147,20 +155,27 @@ function output(c: Call) {
       // literal even if they are JSON.
       const result: unknown = JSON.parse(text)
       if (c.name === 'list_trees_branches' && Array.isArray(result)) {
-        const states = new Map(
-          Object.entries({ idle: '空闲', running: '执行中', waiting: '等待中', stopped: '已停止' }),
+        const states = new Map<string, MessageKey>(
+          Object.entries({
+            idle: 'composer.tool.branch.idle',
+            running: 'composer.tool.branch.running',
+            waiting: 'composer.tool.branch.waiting',
+            stopped: 'composer.tool.branch.stopped',
+          }),
         )
         return {
           body: result
-            .map((b) =>
-              [
+            .map((b) => {
+              const state = states.get(String(field(b, 'state')))
+              const queued = field(b, 'queued')
+              return [
                 field(b, 'name'),
-                states.get(String(field(b, 'state'))),
-                field(b, 'queued') ? '排队 ' + field(b, 'queued') + ' 条' : null,
+                state && t(state),
+                queued ? t('composer.tool.queued', { count: String(queued) }) : null,
               ]
                 .filter(Boolean)
-                .join(' · '),
-            )
+                .join(' · ')
+            })
             .join('\n'),
         }
       }
@@ -170,19 +185,29 @@ function output(c: Call) {
         if (typeof answer === 'string') return { body: answer }
       }
       if (c.name === 'compress_context')
-        return { body: field(result, 'mode') === 'omit' ? '已省略选定内容' : '已生成摘要并替换选定内容' }
+        return {
+          body: t(
+            field(result, 'mode') === 'omit'
+              ? 'composer.tool.output.omitted'
+              : 'composer.tool.output.summary',
+          ),
+        }
       if (c.name === 'search_tree' && Array.isArray(result))
         return {
           body: result.length
             ? result.map((hit) => field(hit, 'preview')).join('\n\n')
-            : '未找到匹配记录',
+            : t('composer.tool.output.noMatches'),
         }
       if (c.name === 'read_tree') return { body: describe(result) }
       if (c.name === 'fork_trees_branch')
-        return { body: state === 'queued' ? '已创建分支并投递任务' : '已创建分支' }
-      if (state === 'queued') return { body: '已投递，等待写入' }
-      if (state === 'written') return { body: '消息已写入目标分支' }
-      if (state === 'cancelled') return { body: '投递已取消' }
+        return {
+          body: t(
+            state === 'queued' ? 'composer.tool.output.forkedWithTask' : 'composer.tool.output.forked',
+          ),
+        }
+      if (state === 'queued') return { body: t('composer.tool.output.queued') }
+      if (state === 'written') return { body: t('composer.tool.output.written') }
+      if (state === 'cancelled') return { body: t('composer.tool.output.cancelled') }
     } catch {
       // Incomplete results may contain plain text.
     }
@@ -191,6 +216,7 @@ function output(c: Call) {
 }
 
 function Detail({ c, record }: { c: Call; record: string }) {
+  const tr = useT()
   const { inspect, snapshot } = useTree()
   const page = c.page
   const { body } = output(c)
@@ -208,31 +234,40 @@ function Detail({ c, record }: { c: Call; record: string }) {
       {command !== undefined && <Command command={command} timeout={c.args.timeout} />}
       {parameters && <pre className="raw tool-parameters">{parameters}</pre>}
       {c.progress && c.state === 'running' && <pre className="raw">{c.progress}</pre>}
-      {c.state === 'unknown' && <p className="negative">请核对外部状态，确认操作是否生效。</p>}
-      {c.omitted && <p>本次上下文已省略该项结果正文。历史原件仍保留。</p>}
+      {c.state === 'unknown' && <p className="negative">{tr('composer.tool.unknownNotice')}</p>}
+      {c.omitted && <p>{tr('composer.tool.omittedNotice')}</p>}
       {page && (
         <p>
-          {page.origin.startsWith('message/') ? '消息原文' : '返回片段'} · 第{' '}
-          {page.start === page.end ? page.start : page.start + 1}–{page.end} 字，共 {page.total} 字
-          {page.reason === 'no_space' ? ' · 本轮空间不足' : ''}
+          {tr('composer.tool.page.range', {
+            origin: tr(
+              page.origin.startsWith('message/')
+                ? 'composer.tool.page.message'
+                : 'composer.tool.page.excerpt',
+            ),
+            start: page.start === page.end ? page.start : page.start + 1,
+            end: page.end,
+            total: page.total,
+          }) + (page.reason === 'no_space' ? tr('composer.tool.page.noSpace') : '')}
         </p>
       )}
-      {body !== undefined && <pre className="raw tool-output">{body || '（无输出）'}</pre>}
-      {c.truncated && <p className="negative">其余输出未保存，无法续读。</p>}
-      {page?.expired && <p className="negative">续读材料已失效，保留本次实际返回的片段。</p>}
+      {body !== undefined && (
+        <pre className="raw tool-output">{body || tr('composer.tool.emptyOutput')}</pre>
+      )}
+      {c.truncated && <p className="negative">{tr('composer.tool.truncated')}</p>}
+      {page?.expired && <p className="negative">{tr('composer.tool.expired')}</p>}
       <div className="tool-links">
-        {c.exitCode === 0 && <span className="muted">退出码 0</span>}
+        {c.exitCode === 0 && <span className="muted">{tr('composer.tool.exitZero')}</span>}
         {(c.state === 'done' || page) && !page?.expired && (
           <>
             <button type="button" onClick={() => inspect({ kind: 'result', record, result: c.id })}>
-              回查原件
+              {tr('composer.tool.viewSaved')}
             </button>
             {page?.cursor && (
               <button
                 type="button"
                 onClick={() => inspect({ kind: 'result', record, result: c.id, start: page.end })}
               >
-                续读
+                {tr('composer.tool.continue')}
               </button>
             )}
           </>
@@ -243,12 +278,14 @@ function Detail({ c, record }: { c: Call; record: string }) {
 }
 
 function Tool({ c, record, expanded }: { c: Call; record: string; expanded: boolean }) {
+  const tr = useT()
   const { snapshot } = useTree()
   const [open, setOpen] = useState(expanded)
   const omit = c.name === 'compress_context' && field(c.args.operation, 'mode') === 'omit'
-  const [Icon, action, fallback] = omit
-    ? ([ListMinus, '省略上下文', '所选内容'] as const)
-    : (tools.get(c.name) ?? [Wrench, c.name, c.name])
+  const known = tools.get(c.name)
+  const Icon = omit ? ListMinus : (known?.[0] ?? Wrench)
+  const action = omit ? tr('composer.tool.omitContext') : known ? tr(known[1]) : c.name
+  const fallback = omit ? tr('composer.tool.subject.selected') : known ? tr(known[2]) : c.name
   const branch =
     c.name === 'send_to_trees_branch'
       ? c.args.to
@@ -272,9 +309,12 @@ function Tool({ c, record, expanded }: { c: Call; record: string; expanded: bool
           .replace(/[\r\n][\s\S]*/, ' …')
       : undefined
   const subject = preview || fallback
-  const status = states[c.state]
+  const status = tr(states[c.state])
   const problem = c.state !== 'done' && c.state !== 'pending' && c.state !== 'running'
-  const exit = c.exitCode !== undefined && c.exitCode !== 0 ? '退出码 ' + c.exitCode : undefined
+  const exit =
+    c.exitCode !== undefined && c.exitCode !== 0
+      ? tr('composer.tool.exitCode', { code: c.exitCode })
+      : undefined
   const hint = [action, status, exit].filter(Boolean).join(' · ')
   return (
     <details
@@ -282,7 +322,12 @@ function Tool({ c, record, expanded }: { c: Call; record: string; expanded: bool
       open={expanded || undefined}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary title={hint} aria-label={hint + ' · ' + subject + (c.omitted ? ' · 结果已省略' : '')}>
+      <summary
+        title={hint}
+        aria-label={
+          hint + ' · ' + subject + (c.omitted ? ' · ' + tr('composer.tool.resultOmitted') : '')
+        }
+      >
         <span
           className={'tool-symbol' + (problem ? ' negative' : c.state === 'running' ? ' accent' : '')}
           aria-hidden="true"
@@ -296,7 +341,7 @@ function Tool({ c, record, expanded }: { c: Call; record: string; expanded: bool
         </bdi>
         {problem && <span className="negative">{status}</span>}
         {exit && <span className="negative">{exit}</span>}
-        {c.omitted && <span>已省略</span>}
+        {c.omitted && <span>{tr('composer.tool.omittedTag')}</span>}
         <ChevronRight className="tool-arrow" />
       </summary>
       {open && <Detail c={c} record={record} />}

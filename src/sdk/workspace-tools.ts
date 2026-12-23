@@ -117,7 +117,13 @@ export function workspaceTools(directory: string, options: Permissions) {
   function worktreeRoot(path: string) {
     const repository = gitCommonDirectory(join(root, '.git'))
     if (!repository) return undefined
-    let current = lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : dirname(path)
+    let entry: ReturnType<typeof lstatSync> | undefined
+    try {
+      entry = lstatSync(path, { throwIfNoEntry: false })
+    } catch {
+      // The path crosses a file component; it cannot name a directory itself.
+    }
+    let current = entry?.isDirectory() ? path : dirname(path)
     while (true) {
       if (gitCommonDirectory(join(current, '.git')) === repository) return realpathSync(current)
       const parent = dirname(current)
@@ -286,6 +292,7 @@ export function workspaceTools(directory: string, options: Permissions) {
             edits?: { oldText: string; newText: string }[]
           }
           requireThat(typeof args.path === 'string' && args.path.trim(), 'invalid_path')
+          requireThat(args.append === undefined || typeof args.append === 'boolean', 'invalid_request')
           if (name === 'read' && args.path.startsWith('skill://') && options.readSkill)
             return {
               content: [{ type: 'text' as const, text: options.readSkill(args.path.slice(8)) }],

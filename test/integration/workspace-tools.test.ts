@@ -410,6 +410,12 @@ test('同仓库的 git worktree 可读写，其他仓库、越界链接和受保
     a.write.execute('w4', { path: join(wt, 'AGENTS.md'), content: 'x' }),
     /protected_path/,
   )
+  await assert.rejects(
+    a.write.execute('w4b', { path: join(wt, '.git', 'x'), content: 'x' }),
+    /protected_path/,
+  )
+  writeFileSync(join(base, 'plain.txt'), 'plain')
+  await assert.rejects(a.read.execute('r4', { path: join(base, 'plain.txt', 'x') }), /outside_workspace/)
   assert.throws(() => tools.browse(wt), /outside_workspace/)
   assert.throws(() => tools.browse('../wt'), /outside_workspace/)
   const effects: { kind: string; path?: string; content?: string }[] = []
@@ -471,6 +477,12 @@ test('write 可按 append 在已读文件末尾分批追加，沿用版本核对
     branch.write.execute('w3', { path: '缺席.txt', content: 'x', append: true }),
     /read_before_edit/,
   )
+  for (const append of ['true', 1, {}, 'yes', null])
+    await assert.rejects(
+      branch.write.execute('w3b', { path: '目录/大文件.txt', content: 'x', append }),
+      /invalid_request/,
+    )
+  assert.equal(readFileSync(join(root, '目录/大文件.txt'), 'utf8'), '第一段\n第二段\n')
   writeFileSync(join(root, '既有.txt'), '旧')
   await assert.rejects(
     branch.write.execute('w4', { path: '既有.txt', content: '新', append: true }),

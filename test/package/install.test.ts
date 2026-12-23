@@ -446,24 +446,36 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
       assert.equal(opened.access, 'trusted')
       assert.notEqual(opened.grant, web.grant)
       assert.match(run(...options), /已就绪/)
+      const active = { ...headers, cookie, 'x-trees-workspace': web.id, 'x-trees-grant': opened.grant }
+      const created = await fetch(url.origin + '/v1/sessions', {
+        method: 'POST',
+        headers: active,
+        body: JSON.stringify({ name: '安装前正在看的会话', operationId: 'upgrade-location' }),
+      })
+      assert.equal(created.status, 200)
+      const snapshot = await created.json()
+      const position = { session: snapshot.sessionId, branch: snapshot.branches[0].id }
       const locate = (grant: string) =>
         fetch(url.origin + '/v1/workspaces/location', {
           method: 'POST',
-          headers: { ...headers, cookie, 'x-trees-workspace': web.id, 'x-trees-grant': grant },
-          body: JSON.stringify({ session: '', branch: '' }),
+          headers: { ...active, 'x-trees-grant': grant },
+          body: JSON.stringify(position),
         })
       assert.equal((await locate(web.grant)).status, 409)
       assert.equal((await locate(opened.grant)).status, 200)
+      const state = join(home, '.trees', 'workbench.json')
+      chmodSync(state, 0o644)
+      const refused = await interactive(() => 'y')
+      assert.equal(refused.code, 1, refused.output)
+      assert.match(refused.output, /后台未停止/)
+      assert.equal(run('--status'), after)
+      assert.equal((await desktop()).spaces[1].grant, opened.grant)
       // A restart must preserve the selected location even if the last
       // on-disk snapshot disappears while the service is still running.
-      rmSync(join(home, '.trees', 'workbench.json'))
+      rmSync(state)
       const installedAgain = await interactive(() => 'y')
       assert.equal(installedAgain.code, 0, installedAgain.output)
-      assert.deepEqual((await desktop()).workbench.location, {
-        workspace: web.id,
-        session: '',
-        branch: '',
-      })
+      assert.deepEqual((await desktop()).workbench.location, { workspace: web.id, ...position })
       run('--stop')
       assert.ok(run('--no-open').includes(url.origin + '/#pair='))
       const again = (await desktop()).spaces

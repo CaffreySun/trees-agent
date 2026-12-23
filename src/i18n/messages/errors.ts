@@ -130,7 +130,7 @@ const en = {
     'The model service has insufficient quota. Check the account or switch connections.',
   'error.model_unavailable': 'The model is unavailable. Check the service address and model name.',
   'error.output_limit':
-    'The output limit was reached; reasoning also uses output budget. Lower the reasoning level or raise the output reserve in Edit model → Model capacity, then continue.',
+    'The output limit was reached; reasoning also uses output budget. Lower the reasoning level or raise the output reserve in Edit model → Model capacity, then continue. For a file too large for one response, ask the agent to write it in parts.',
   'error.incomplete_stream': 'The model connection was interrupted. Received content was kept.',
   'error.execution_failed': 'This turn didn’t finish. Check the records.',
   'error.rate_limited': 'The model service is rate limiting requests.',
@@ -248,7 +248,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.provider_quota': '模型服务的可用额度不足，请检查账户或切换连接。',
   'error.model_unavailable': '模型不可用，请检查服务地址和模型名称。',
   'error.output_limit':
-    '已达到输出上限，推理也会占用输出额度。请降低推理等级，或在「编辑模型 → 模型容量」调高输出预留后继续。',
+    '已达到输出上限，推理也会占用输出额度。请降低推理等级，或在「编辑模型 → 模型容量」调高输出预留后继续。文件太长时，可让 Agent 分多次写入。',
   'error.incomplete_stream': '模型连接中断，已保留收到的内容。',
   'error.execution_failed': '本轮未能完成，请核对记录。',
   'error.rate_limited': '模型服务正在限流。',

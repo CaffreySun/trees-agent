@@ -251,6 +251,7 @@ test('Pi 参数截断、断流、服务拒绝均不执行工具或重试，不�
     assert.doesNotMatch(JSON.stringify([history, b]), /testing-only/)
     if (reason === 'length') {
       assert.equal(history[1].calls?.[0].state, 'skipped')
+      assert.equal(history[1].truncated, true)
       assert.equal(b.stopped, 'output_limit')
     } else if (reason === 'denied') {
       assert.equal(history.length, 1)
@@ -557,12 +558,15 @@ test('截断后继续仍标明半条响应，重建下轮历史时保留续接�
   await tree.send({ to: branch, text: '写一段' })
   await tree.idle()
   const [, part] = await tree.history({ current: branch })
+  assert.equal(part.truncated, true)
   await tree.control({ branch, kind: 'continue', guard: await tree.guard(branch, 'continue') })
   await tree.idle()
   const request = f.packets[1].messages.at(-1)
   assert.ok(request)
   assert.equal(request.role, 'user')
   assert.match(request.content, /^\[Trees resume\].*language/)
+  assert.match(request.content, /output limit.*did not run/)
+  assert.match(request.content, /append: true/)
   assert.deepEqual(JSON.parse(request.content.slice(request.content.indexOf('{'))), {
     previousResponse: { branch, record: part.id, interrupted: true },
   })

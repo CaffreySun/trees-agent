@@ -1,5 +1,13 @@
 import { isUtf8 } from 'node:buffer'
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { createCodingTools, createLocalBashOperations } from '@earendil-works/pi-coding-agent'
@@ -27,31 +35,43 @@ export function inside(root: string, target: string) {
   const diff = relative(root, target)
   return diff !== '..' && !diff.startsWith('..' + sep) && !isAbsolute(diff)
 }
+function canonicalPath(target: string) {
+  if (existsSync(target)) return realpathSync(target)
+  let parent = dirname(target)
+  while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent)
+  return resolve(realpathSync(parent), relative(parent, target))
+}
+// A git worktree of the same repository is part of the authorized repository:
+// agents create worktrees for separate branches, and the shell already reaches
+// them. `.git` there is a file pointing at the shared common git directory.
+function gitCommonDirectory(entry: string) {
+  try {
+    const stat = lstatSync(entry, { throwIfNoEntry: false })
+    if (!stat) return undefined
+    let dir: string
+    if (stat.isDirectory()) dir = entry
+    else if (stat.isFile()) {
+      const match = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(entry, 'utf8'))
+      if (!match) return undefined
+      dir = resolve(dirname(entry), match[1])
+    } else return undefined
+    const common = join(dir, 'commondir')
+    if (lstatSync(common, { throwIfNoEntry: false })?.isFile()) {
+      const target = readFileSync(common, 'utf8').trim()
+      if (target) dir = resolve(dir, target)
+    }
+    return realpathSync(dir)
+  } catch {
+    return undefined
+  }
+}
 export function checkedPath(root: string, path: string) {
   requireThat(typeof path === 'string' && !path.includes('\0'), 'invalid_path')
   const target = resolve(root, path)
   requireThat(inside(root, target), 'outside_workspace')
-  let current = root
-  for (const part of relative(root, target).split(sep).filter(Boolean)) {
-    current = join(current, part)
-    const stat = lstatSync(current, { throwIfNoEntry: false })
-    if (!stat) break
-    if (stat.isSymbolicLink()) {
-      const actual = realpathSync(current)
-      requireThat(inside(root, actual), 'outside_workspace')
-      current = actual
-    }
-  }
-  if (existsSync(target)) {
-    const canonical = realpathSync(target)
-    requireThat(inside(root, canonical), 'outside_workspace')
-    return canonical
-  }
-  let parent = dirname(target)
-  while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent)
-  const actual = resolve(realpathSync(parent), relative(parent, target))
-  requireThat(inside(root, actual), 'outside_workspace')
-  return actual
+  const canonical = canonicalPath(target)
+  requireThat(inside(root, canonical), 'outside_workspace')
+  return canonical
 }
 function version(path: string) {
   const file = lstatSync(path, { throwIfNoEntry: false })
@@ -94,19 +114,39 @@ export function workspaceTools(directory: string, options: Permissions) {
       'workspace_changed',
     )
   }
-  function allowedPath(requested: string, write = false) {
-    checkRoot()
-    const path = checkedPath(root, requested)
-    for (const target of [resolve(root, requested), path]) {
-      requireThat(permitsPath(target, write), 'protected_path')
+  function worktreeRoot(path: string) {
+    const repository = gitCommonDirectory(join(root, '.git'))
+    if (!repository) return undefined
+    let current = lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : dirname(path)
+    while (true) {
+      if (gitCommonDirectory(join(current, '.git')) === repository) return realpathSync(current)
+      const parent = dirname(current)
+      if (parent === current) return undefined
+      current = parent
     }
+  }
+  function reportedPath(path: string) {
+    return inside(root, path) ? relative(root, path) : path
+  }
+  function allowedPath(requested: string, write = false, worktrees = true) {
+    checkRoot()
+    requireThat(typeof requested === 'string' && !requested.includes('\0'), 'invalid_path')
+    const target = resolve(root, requested)
+    const path = canonicalPath(target)
+    if (!inside(root, path)) {
+      // File tools accept sibling git worktrees of the same repository. The
+      // workspace stays the project root; the shell already reaches them.
+      const worktree = worktrees ? worktreeRoot(path) : undefined
+      requireThat(worktree && inside(worktree, path), 'outside_workspace')
+    }
+    for (const checked of [target, path]) requireThat(permitsPath(checked, write), 'protected_path')
     const file = lstatSync(path, { throwIfNoEntry: false })
     requireThat(!file || file.isDirectory() || file.nlink === 1, 'linked_file')
     return path
   }
   function browse(parent = '.') {
     checkRoot()
-    const folder = allowedPath(parent)
+    const folder = allowedPath(parent, false, false)
     return readdirSync(folder, { withFileTypes: true })
       .filter(
         (x) =>
@@ -130,7 +170,7 @@ export function workspaceTools(directory: string, options: Permissions) {
     ],
     [
       'write',
-      'Create or overwrite a project file, making parent directories as needed. Read an existing file on this branch before overwriting it. Use the requested language for the content.',
+      'Create or overwrite a project file, making parent directories as needed. Read an existing file on this branch before overwriting it. For a file too long for one response, write only the first part and add the rest with append: true; each call has its own output budget. Use the requested language for the content.',
     ],
     [
       'edit',
@@ -145,13 +185,29 @@ export function workspaceTools(directory: string, options: Permissions) {
     ...tool,
     description: descriptions.get(tool.name) ?? tool.description,
   }))
+  // Long files arrive in parts: reasoning and text share one output budget,
+  // so one huge call can be cut off before its arguments are complete.
+  const writeParameters = (() => {
+    const template = definitions.find((tool) => tool.name === 'write')
+    if (!template) return undefined
+    const schema = structuredClone(template.parameters) as {
+      properties?: Record<string, unknown>
+    }
+    if (!schema.properties) return undefined
+    schema.properties.append = {
+      type: 'boolean',
+      description:
+        'Add content to the end of an existing UTF-8 text file that was read on this branch instead of replacing it.',
+    }
+    return schema
+  })()
   const enabled = (tool: { name: string }) =>
     tool.name === 'read' ||
     (!readOnly && (tool.name === 'bash' ? allowShell : ['write', 'edit'].includes(tool.name)))
   const toolSchemas = definitions.filter(enabled).map(({ name, description, parameters }) => ({
     name,
     description,
-    parameters,
+    parameters: name === 'write' && writeParameters ? writeParameters : parameters,
   }))
   function forBranch(branch: string, sessionId?: string) {
     const scope = JSON.stringify([sessionId, branch])
@@ -162,7 +218,7 @@ export function workspaceTools(directory: string, options: Permissions) {
         name: template.name,
         label: template.label,
         description: template.description,
-        parameters: template.parameters,
+        parameters: template.name === 'write' && writeParameters ? writeParameters : template.parameters,
         async execute(id, input, signal, progress) {
           signal?.throwIfAborted()
           checkRoot()
@@ -223,7 +279,12 @@ export function workspaceTools(directory: string, options: Permissions) {
             }
           }
           requireThat(name === 'read' || !readOnly, 'read_only')
-          const args = input as { path: string; edits?: { oldText: string; newText: string }[] }
+          const args = input as {
+            path: string
+            content?: string
+            append?: boolean
+            edits?: { oldText: string; newText: string }[]
+          }
           requireThat(typeof args.path === 'string' && args.path.trim(), 'invalid_path')
           if (name === 'read' && args.path.startsWith('skill://') && options.readSkill)
             return {
@@ -260,6 +321,13 @@ export function workspaceTools(directory: string, options: Permissions) {
                 requireThat(isUtf8(contents), 'unsupported_file', 'edit requires UTF-8 text')
                 uniqueEdits(contents.toString('utf8'), args.edits)
               }
+              if (name === 'write' && args.append === true) {
+                requireThat(before, 'read_before_edit')
+                requireThat(typeof args.content === 'string', 'invalid_request')
+                const contents = readRegular(path)
+                requireThat(isUtf8(contents), 'unsupported_file', 'append requires UTF-8 text')
+                args.content = contents.toString('utf8') + args.content
+              }
             }
             let expected = before
             const writeFile = async (target: string, content: string) => {
@@ -267,7 +335,7 @@ export function workspaceTools(directory: string, options: Permissions) {
               requireThat(target === path, 'outside_workspace')
               requireThat(Buffer.byteLength(content, 'utf8') <= maxFileBytes, 'unsupported_file')
               requireThat(name === 'edit' || name === 'write', 'unknown_tool')
-              authorize({ kind: name, path: relative(root, path), content, branch })
+              authorize({ kind: name, path: reportedPath(path), content, branch })
               // Defer directory creation until the host approves the complete file.
               checkWrite()
               if (name === 'write' && !before) {
@@ -312,7 +380,7 @@ export function workspaceTools(directory: string, options: Permissions) {
                 content: [
                   {
                     type: 'text' as const,
-                    text: (name === 'write' ? '已写入 ' : '已编辑 ') + relative(root, path),
+                    text: (name === 'write' ? '已写入 ' : '已编辑 ') + reportedPath(path),
                   },
                 ],
               }

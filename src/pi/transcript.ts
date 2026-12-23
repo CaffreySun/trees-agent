@@ -85,11 +85,14 @@ function recordText(r: Line) {
   return r.text
 }
 function resume(r?: Line): Message {
+  const cut = r?.kind === 'response' && r.truncated
   return {
     role: 'user',
     timestamp: r?.created ?? 0,
     content:
-      '[Trees resume] Continue from prior progress and check pending work. Keep the user’s language preferences. ' +
+      (cut
+        ? '[Trees resume] The previous response hit the output limit, so tool calls in it did not run. Continue from prior progress; for a file too large for one response, write the first part and add the rest with write append: true. Keep the user’s language preferences. '
+        : '[Trees resume] Continue from prior progress and check pending work. Keep the user’s language preferences. ') +
       JSON.stringify({ previousResponse: identity(r) }),
   }
 }

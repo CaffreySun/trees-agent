@@ -106,6 +106,27 @@ test('技能更新并重选后仍只有一个标签，移除后不把技能正�
   assert.doesNotMatch(JSON.stringify(provider.packets[0].messages), /只看新版规则/)
 })
 
+test('草稿选中的技能超限后沿用原有标签，不显示内部标识或弹窗', async (t) => {
+  const { app, window, workspace, provider } = await bench(t)
+  await app.sessions.create({ name: '选中技能' })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  await input.fill('/复核')
+  await page.locator('.suggestions').getByText('复核', { exact: true }).click()
+  await input.fill('核对一下')
+  const chip = page.locator('.chips button')
+  assert.equal(await chip.innerText(), '/ 复核')
+  writeFileSync(join(workspace, '.agents/skills/check/SKILL.md'), Buffer.alloc(1024 * 1024 + 1, 97))
+  await app.sessions.create({ name: '目录已更新' })
+  await page.locator('.session-row').filter({ hasText: '目录已更新' }).waitFor()
+  assert.equal(await chip.innerText(), '/ 已变更的技能')
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  await chip.click()
+  assert.equal(await chip.count(), 0)
+  assert.equal(await input.inputValue(), '核对一下')
+  assert.equal(provider.packets.length, 0)
+})
+
 test('技能、文件与分支候选，输入法确认不发送，丢失回执时仅查原操作', async (t) => {
   const { app, window, provider } = await bench(t)
   const session = await app.sessions.create({ name: '输入交互' })

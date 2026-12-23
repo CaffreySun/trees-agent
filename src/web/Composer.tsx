@@ -502,7 +502,7 @@ export function Composer() {
                     >
                       /{' '}
                       {space.skills.find((s) => skillLocation(s.id) === skillLocation(key))?.name ??
-                        skillLocation(key)}
+                        '已变更的技能'}
                       <X />
                     </button>
                   ))}

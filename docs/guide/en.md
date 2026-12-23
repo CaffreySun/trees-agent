@@ -113,7 +113,7 @@ The launching process can supply one custom connection. Set `TREES_API_KEY` via 
 | `TREES_BATCH_BYTES` | Optional limit on total UTF-8 message bytes per intake. If a batch is too large, choose how many messages to accept from the front of the queue. If the message at the front is an oversized agent message, you can explicitly accept a reference. The agent can read the original in pages. |
 | `--calls`, `--parallelism` | Session calls are unlimited by default. A specified limit covers tasks, summaries and history questions across all branches of a session. You can add more calls. Each workspace allows four concurrent model requests by default. Call counts do not predict cost. |
 
-When opening older sessions, Trees removes the previous default limit of 64 calls. To keep an explicit limit of 64 from version 0.4.3 or earlier, pass `--calls 64` on the first reopen.
+The `--calls` option applies to new sessions and sessions without a limit. Reopening a session with a saved limit preserves both the limit and the number of calls used.
 
 ## Permissions and data
 

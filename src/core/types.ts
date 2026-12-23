@@ -79,7 +79,7 @@ export interface Operation extends Receipt {
 export interface Rows {
   session: {
     initialBranchId: Id
-    allowance?: { used: number; limit: number; guard: string; explicit?: true }
+    allowance?: { used: number; limit: number; guard: string }
   }
   nodes: Node
   replacements: Replacement

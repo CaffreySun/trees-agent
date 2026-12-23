@@ -1,4 +1,4 @@
-import { allowance, exhausted, metered, restoreAllowance } from './allowance.ts'
+import { allowance, exhausted, metered } from './allowance.ts'
 import { requestRecords, retained } from './capacity.ts'
 import { applyControl, guard, present } from './control.ts'
 import { enqueue, fork, history } from './history.ts'
@@ -43,7 +43,8 @@ export async function createTreesCore(options: Options) {
   else
     await db.write((d) => {
       recover(d, !!options.execute)
-      restoreAllowance(d, options.maxCalls)
+      if (options.maxCalls !== undefined && !d.get('session', 'main').allowance)
+        d.edit('session', 'main').allowance = allowance(options.maxCalls)
     })
   const runner = schedule(db, metered(db, options))
   return {

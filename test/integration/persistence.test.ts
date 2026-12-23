@@ -63,14 +63,14 @@ test('重开会话后按原工具名和参数接续，不重做分叉或投递',
   assert.equal(relations.length, 0)
 })
 
-test('旧版默认额度用尽后升级清除限制，保留队列和续做位置，重开不自动执行', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'trees-legacy-budget-'))
+test('额度用尽后重开保留停止原因、队列和续做位置，补充额度不自动执行', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'trees-paused-budget-'))
   const storage = openSessionStore(dir)
   t.after(() => {
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const sessionId = 'legacy'
+  const sessionId = 'paused'
   let runs = 0
   const options = {
     model: 'test',
@@ -88,7 +88,12 @@ test('旧版默认额度用尽后升级清除限制，保留队列和续做位�
   await old.send({ to, text: '旧工作' })
   await old.idle()
   const queued = await old.send({ to, text: '新要求' })
-  const first = (await old.snapshot()).branches[0]
+  const {
+    branches: [first],
+    allowance,
+  } = await old.snapshot()
+  assert.ok(allowance)
+  assert.equal(allowance.used, 1)
   assert.equal(first.stopped, 'call_limit')
   assert.ok(first.next)
   await old.close()
@@ -102,28 +107,30 @@ test('旧版默认额度用尽后升级清除限制，保留队列和续做位�
     code: 'corrupt_execution',
   })
   assert.deepEqual(storage.load(sessionId), initialState)
-  const main = initialState.entries.find((e) => e.table === 'session')?.value as Rows['session']
-  main.allowance = { used: 64, limit: 64, guard: 'old' }
   const tree = await createTreesCore({ ...options, initialState })
   await tree.idle()
   const s = await tree.snapshot()
-  assert.equal(s.allowance, undefined)
-  assert.equal(s.branches[0].stopped, undefined)
+  assert.deepEqual(s.allowance, allowance)
+  assert.equal(s.branches[0].stopped, 'call_limit')
   assert.equal(s.branches[0].next, first.next)
   assert.equal(s.branches[0].paused, true)
   assert.equal(runs, 1)
-  await assert.rejects(tree.grant('old'), /stale_action/)
+  await tree.grant(allowance.guard)
+  await assert.rejects(tree.grant(allowance.guard), /stale_action/)
+  await tree.idle()
+  assert.equal(runs, 1)
+  assert.equal((await tree.delivery(queued.messageId)).state, 'queued')
   await tree.control({ branch: to, kind: 'drain', guard: await tree.guard(to, 'drain') })
   await tree.idle()
   assert.equal(runs, 2)
   assert.equal((await tree.delivery(queued.messageId)).state, 'written')
   await tree.close()
   const reopened = await createTreesCore({ ...options, initialState: storage.load(sessionId) })
-  assert.equal((await reopened.snapshot()).allowance, undefined)
+  assert.equal((await reopened.snapshot()).allowance?.used, 1)
   await reopened.close()
 })
 
-test('主动指定的额度即使恰好为 64 也会在重开时保留', async (t) => {
+test('未设额度的会话可在重开时设置上限，随后按已保存的上限和用量执行', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'trees-opt-in-'))
   const storage = openSessionStore(dir)
   t.after(() => {
@@ -131,11 +138,24 @@ test('主动指定的额度即使恰好为 64 也会在重开时保留', async (
     rmSync(dir, { recursive: true, force: true })
   })
   const options = { sessionId: 'budget', model: 'test', storage }
-  const first = await createTreesCore({ ...options, initialState: null, maxCalls: 64 })
-  const quota = (await first.snapshot()).allowance
-  assert.equal(quota?.limit, 64)
+  const first = await createTreesCore({ ...options, initialState: null })
+  assert.equal((await first.snapshot()).allowance, undefined)
   await first.close()
-  const next = await createTreesCore({ ...options, initialState: storage.load('budget') })
+  const limited = await createTreesCore({
+    ...options,
+    initialState: storage.load('budget'),
+    maxCalls: 64,
+    async execute(io) {
+      await io.respond('完成')
+    },
+  })
+  await limited.send({ to: limited.initialBranchId, text: '一次调用' })
+  await limited.idle()
+  const quota = (await limited.snapshot()).allowance
+  assert.ok(quota)
+  assert.deepEqual(quota, { limit: 64, used: 1, guard: quota.guard })
+  await limited.close()
+  const next = await createTreesCore({ ...options, initialState: storage.load('budget'), maxCalls: 2 })
   assert.deepEqual((await next.snapshot()).allowance, quota)
   await next.close()
 })

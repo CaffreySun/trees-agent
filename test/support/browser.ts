@@ -14,7 +14,11 @@ import { capture, fixture, frames } from './completions.ts'
 export async function bench(
   t: TestContext,
   reply: Parameters<typeof capture>[0] = () => frames('收到，已完成复核。'),
-  options: Partial<AppOptions> & { projectAccess?: Access; chooseDirectory?: ChooseDirectory } = {},
+  options: Partial<AppOptions> & {
+    projectAccess?: Access
+    chooseDirectory?: ChooseDirectory
+    browserLocale?: string
+  } = {},
   prepared?: string,
 ) {
   const home = mkdtempSync(join(tmpdir(), 'trees-ui-')),
@@ -70,7 +74,7 @@ export async function bench(
       context ??
       (await browser.newContext({
         viewport: { width, height: width < 600 ? 780 : 900 },
-        locale: 'zh-CN',
+        locale: options.browserLocale ?? 'zh-CN',
       }))
     const page = await group.newPage()
     page.setDefaultTimeout(6000)

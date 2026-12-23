@@ -8,7 +8,7 @@ This guide describes the current source tree. See the [changelog](../../CHANGELO
 
 ## Quick start
 
-You'll need **Node.js 24.14.0+**, access to this repository and a model for your first conversation. The interface is in Simplified Chinese.
+You'll need **Node.js 24.14.0+**, access to this repository and a model for your first conversation. The interface follows your system language: Simplified Chinese for Chinese, English otherwise. Under **设置 → 语言** (Settings → Language) you can pick **Follow system**, **简体中文** or **English**. The choice is saved once for every project and is also used by `trees` commands and install prompts in terminals that don’t set their own language; it doesn’t change the language the agent replies in.
 
 **Choosing a language in the source build.** By default, Trees asks the agent to reply and create content in the language of your current request, even if your sources are in another language. You can choose a different language for each, as in “Write the invitation in Japanese and confirm the date in French.” The result depends on the model’s language support.
 

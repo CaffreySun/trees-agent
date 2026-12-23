@@ -39,7 +39,7 @@ A `>` check would charge shipping on a $50 order. The `>=` check passes. Click *
 
 ## Install the preview
 
-Requires **Node.js 24.14.0+**. Trees Agent is in preview. Install the `preview` channel and run `trees` to open the workbench. The interface is in Simplified Chinese.
+Requires **Node.js 24.14.0+**. Trees Agent is in preview. Install the `preview` channel and run `trees` to open the workbench. The interface follows your system language (English or Simplified Chinese) and can be changed under **Settings → Language**.
 
 ```sh
 npm install -g trees-agent@preview

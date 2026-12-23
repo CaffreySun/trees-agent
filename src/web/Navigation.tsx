@@ -209,7 +209,7 @@ export function Sidebar({
         className="veil nav-veil"
         onClick={() => setLeft(false)}
       />
-      <aside ref={drawer} className="nav" aria-label="工作区导航">
+      <aside ref={drawer} tabIndex={-1} className="nav" aria-label="工作区导航">
         <div className="nav-head">
           <Mark />
           <span className="grow" />
@@ -432,7 +432,7 @@ export function Topbar({
       if (
         (e.metaKey || e.ctrlKey) &&
         e.key.toLowerCase() === 'k' &&
-        !document.querySelector('dialog[open], main[inert]')
+        !document.querySelector('dialog[open]')
       ) {
         e.preventDefault()
         open(<SearchRecords />)

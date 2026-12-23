@@ -254,7 +254,7 @@ export function Relations({ close }: { close: () => void }) {
         aria-label="收起关系列表"
         onClick={close}
       />
-      <aside ref={drawer} className="relations" aria-label="会话关系">
+      <aside ref={drawer} tabIndex={-1} className="relations" aria-label="会话关系">
         <header className="row">
           <h2>分支关系</h2>
           <small>{s.branches.length}</small>

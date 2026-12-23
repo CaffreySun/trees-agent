@@ -314,7 +314,7 @@ export function useDrawer(maxWidth: number) {
       previous = document.activeElement
       shield()
       observer.observe(host, { childList: true })
-      if (!panel.contains(previous)) panel.querySelector('button')?.focus()
+      if (!panel.contains(previous)) panel.focus()
     }
     adapt()
     narrow.addEventListener('change', adapt)

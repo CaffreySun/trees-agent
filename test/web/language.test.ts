@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bench, click } from '../support/browser.ts'
+import { bench, button, click } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 
 // The browser asks for English. Any visible raw key means a screen missed a
@@ -104,4 +104,32 @@ test('英文界面展开写入和编辑记录时显示英文回执，不显示�
   await outputs.nth(1).waitFor()
   assert.equal(await outputs.nth(1).innerText(), 'Edited notes.txt')
   assert.doesNotMatch(await page.locator('main').innerText(), /已写入|已编辑/)
+})
+
+test('英文界面模型选择列表的分组标题显示英文服务商名，也能按英文名搜索', async (t) => {
+  const { app, window } = await bench(t, () => frames('Done.'), {
+    browserLocale: 'en-US',
+    connections: [
+      {
+        id: 'qwen',
+        model: 'qwen3-max',
+        provider: '通义千问 · 百炼',
+        apiKey: 'testing-only',
+        baseUrl: 'http://127.0.0.1:9999/v1',
+        maxTokens: 2048,
+        contextWindow: 64000,
+      },
+    ],
+  })
+  await app.sessions.create({ name: 'Notes' })
+  const page = await window()
+  await button(page, 'Switch model').click()
+  await button(page, 'Model').click()
+  const list = page.locator('.picker-list')
+  await list.getByText('Qwen · Bailian', { exact: true }).waitFor()
+  assert.doesNotMatch(await list.innerText(), /通义千问/)
+  // Searching by the English provider name still finds the model.
+  await page.getByRole('searchbox', { name: 'Search models or providers' }).fill('Bailian')
+  await list.locator('button[data-choice]').filter({ hasText: 'qwen3-max' }).waitFor()
+  assert.equal(await list.locator('.picker-provider').innerText(), 'Qwen · Bailian')
 })

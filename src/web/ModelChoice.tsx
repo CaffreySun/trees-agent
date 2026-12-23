@@ -63,7 +63,7 @@ function ModelList({
   const terms = query.toLowerCase().trim().split(/\s+/)
   const providers = new Map<string, typeof items>()
   for (const item of items) {
-    const text = (item.provider + ' ' + item.name).toLowerCase()
+    const text = (item.provider + ' ' + providerLabel(item.provider) + ' ' + item.name).toLowerCase()
     if (!terms.every((term) => text.includes(term))) continue
     const group = providers.get(item.provider) ?? []
     group.push(item)
@@ -109,7 +109,7 @@ function ModelList({
         )}
         {Array.from(providers, ([provider, rows]) => (
           <fieldset key={provider}>
-            <legend className="picker-provider">{provider}</legend>
+            <legend className="picker-provider">{providerLabel(provider)}</legend>
             {rows.map((row) => (
               <button
                 type="button"

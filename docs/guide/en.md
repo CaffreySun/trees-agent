@@ -68,6 +68,7 @@ Trees saves a local copy in its data directory when you add a file. The copy may
 
 **Changes in the current source tree**
 
+- Press Ctrl+K or ⌘+K to search records, even when a sidebar covers the conversation. If the highlighted record still matches after a refresh, Enter opens that same record.
 - Type `@` or `/` at the start of a line or after whitespace or punctuation. Add a space after Chinese text, as in `请查 @复查`. Addresses and paths such as `user_@example.com`, `docs-/notes.md` and `C:/notes.md` stay literal. Use arrow keys or Tab to move to a suggestion and Enter to select it.
 - Trees saves a local copy of each selected skill with the message when you send it. Queued work uses that copy even if the file changes. Select the skill again to use the updated file. Trees skips `SKILL.md` files larger than 1 MiB when listing skills. Other skills and previously sent tasks still work.
 - Trees sends files in the order you added them. If a message with attachments fails while you write the next one, check the filenames shown with the failed message and click **重试** (Retry) on that row. Trees retries just that message with the branch’s current model settings and leaves your new draft intact.

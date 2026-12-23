@@ -33,7 +33,7 @@ export function SearchRecords() {
   const [query, set] = useState(''),
     [scope, choose] = useState('session'),
     [references, include] = useState(false),
-    [index, point] = useState(0)
+    [cursor, point] = useState<{ record: string; index: number }>()
   const term = query.trim()
   const key = term && JSON.stringify([term, scope, references])
   const { value, error } = useLoad<{ hits: Hit[] }>(
@@ -47,15 +47,23 @@ export function SearchRecords() {
         },
         signal,
       ),
-    s.version,
+    // A running response can change in place. At rest, only a change in
+    // history (including a fork or replacement) changes the search results.
+    s.branches.some((x) => x.active) ? s.version : JSON.stringify(s.branches.map((x) => x.source)),
   )
   const rows = value?.hits ?? []
   const host = useRef<HTMLDivElement>(null)
-  const focus = rows[Math.min(index, rows.length - 1)]
+  const found = cursor ? rows.findIndex((hit) => hit.record === cursor.record) : -1
+  const index = found >= 0 ? found : Math.min(cursor?.index ?? 0, rows.length - 1)
+  const focus = rows[index]
+  // Remember the initial highlight as well as keyboard selections. Keep the
+  // previous row number only as a fallback when that record disappears.
+  if (focus && (cursor?.record !== focus.record || cursor.index !== index))
+    point({ record: focus.record, index })
   useEffect(() => {
-    if (focus?.record)
+    if (index >= 0 && focus?.record)
       host.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
-  }, [focus?.record])
+  }, [focus?.record, index])
   function select(hit: Hit) {
     if (hit.locations.length !== 1) return inspect({ kind: 'locations', record: hit.record })
     const p = hit.locations[0]
@@ -74,7 +82,7 @@ export function SearchRecords() {
             value={query}
             onChange={(e) => {
               set(e.target.value)
-              point(0)
+              point(undefined)
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
@@ -83,7 +91,8 @@ export function SearchRecords() {
                 if (focus) select(focus)
               } else if (['ArrowUp', 'ArrowDown'].includes(e.key) && rows.length) {
                 e.preventDefault()
-                point((index + rows.length + (e.key === 'ArrowDown' ? 1 : -1)) % rows.length)
+                const next = (index + rows.length + (e.key === 'ArrowDown' ? 1 : -1)) % rows.length
+                point({ record: rows[next].record, index: next })
               }
             }}
           />
@@ -93,7 +102,7 @@ export function SearchRecords() {
           value={scope}
           onChange={(e) => {
             choose(e.target.value)
-            point(0)
+            point(undefined)
           }}
         >
           <option value="session">整个会话</option>

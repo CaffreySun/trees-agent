@@ -299,6 +299,65 @@ test('上下文按内容选择，反向连选、同文区分和分叉范围一�
   assert.equal((await session.history({ current: child.id })).length, 8)
 })
 
+test('搜索结果前面插入新命中时，默认选中和键盘选中的记录都保持原位', async (t) => {
+  const { app, window } = await bench(t)
+  const session = await app.sessions.create({ name: '搜索刷新' })
+  const a = session.initialBranchId
+  const b = (await session.fork({ from: { start: a }, name: '分支乙' })).branchId
+  const append = async (to: string, text: string) => {
+    await session.send({ to, text })
+    await session.idle()
+  }
+  await append(b, '落雨乙一')
+  await append(b, '落雨乙二')
+  const page = await window()
+  await click(page, '搜索记录')
+  const query = page.getByLabel('关键词或记录编号')
+  const selected = page.locator('.hit[data-active="true"] .raw')
+  const hits = page.locator('.hits')
+  await query.fill('落雨')
+  await hits.getByText('2 条记录', { exact: true }).waitFor()
+  assert.equal(await selected.innerText(), '落雨乙一')
+  let searches = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/read') && request.postDataJSON().kind === 'search') searches++
+  })
+  await session.control({
+    branch: a,
+    kind: 'rename',
+    name: '甲改名',
+    guard: await session.guard(a, 'rename'),
+  })
+  await page
+    .getByLabel('搜索范围')
+    .locator('option')
+    .filter({ hasText: '甲改名' })
+    .waitFor({ state: 'attached' })
+  assert.equal(searches, 0)
+  await append(a, '落雨甲一')
+  await hits.getByText('3 条记录', { exact: true }).waitFor()
+  assert.equal(await selected.innerText(), '落雨乙一')
+  await query.press('ArrowDown')
+  assert.equal(await selected.innerText(), '落雨乙二')
+  await append(a, '落雨甲二')
+  await hits.getByText('4 条记录', { exact: true }).waitFor()
+  assert.deepEqual(await hits.locator('.raw').allTextContents(), [
+    '落雨甲一',
+    '落雨甲二',
+    '落雨乙一',
+    '落雨乙二',
+  ])
+  assert.equal(await selected.innerText(), '落雨乙二')
+  await query.press('Enter')
+  await page.locator('.source-view .entry.found').getByText('落雨乙二', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await query.press('ArrowDown')
+  assert.equal(await selected.innerText(), '落雨甲一')
+  await page.getByLabel('搜索范围').selectOption(b)
+  await hits.getByText('2 条记录', { exact: true }).waitFor()
+  assert.equal(await selected.innerText(), '落雨乙一')
+})
+
 for (const scope of ['会话', '分支']) {
   test(`搜索窗口保留关键词和${scope}范围，自动显示新写入的记录`, async (t) => {
     const { app, window } = await bench(t)

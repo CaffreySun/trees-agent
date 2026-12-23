@@ -22,11 +22,11 @@ import {
 function sender(b: Delivery, name: (id: string) => string) {
   return (b.actor === 'agent' ? 'Agent' : '你') + (b.from ? ' · ' + name(b.from) : '')
 }
+function fileNames(attachments?: Attachment[]) {
+  return attachments?.length ? '附件：' + attachments.map((x) => x.name).join('、') : ''
+}
 function previewText(value: { text: string; attachments?: Attachment[] }) {
-  return (
-    value.text ||
-    (value.attachments?.length ? '附件：' + value.attachments.map((x) => x.name).join('、') : '')
-  )
+  return value.text || fileNames(value.attachments)
 }
 function ConfirmBatch({ target: b, items }: { target: Branch; items: Delivery[] }) {
   const { snapshot: s, control, writable } = useTree()
@@ -145,6 +145,9 @@ function Pending({ operationId }: { operationId: string }) {
               ? '未查到回执，请核对历史'
               : '正在核对'}{' '}
         · {previewText(item.draft)}
+        {item.state !== 'posting' && !!item.draft.text && !!item.draft.attachments?.length && (
+          <span className="queue-files">{fileNames(item.draft.attachments)}</span>
+        )}
       </span>
       {item.draft.text && <CopyText text={item.draft.text} />}
       {((code === 'not_found' && item.state === 'checking') ||

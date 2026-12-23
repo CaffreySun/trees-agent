@@ -70,7 +70,7 @@ Trees saves a local copy in its data directory when you add a file. The copy may
 
 - Type `@` or `/` at the start of a line or after whitespace or punctuation. Add a space after Chinese text, as in `请查 @复查`. Use the arrow keys to highlight a suggestion and Enter to select it.
 - Trees saves a local copy of each selected skill with the message when you send it. Queued work uses that copy even if the file changes. Select the skill again to use the updated file. Trees skips `SKILL.md` files larger than 1 MiB when listing skills. Other skills and previously sent tasks still work.
-- Trees sends files in the order you added them. If a message with attachments fails while you write the next one, click **重试** (Retry) beside the failed message. Trees retries just that message with the branch’s current model settings and leaves your new draft intact.
+- Trees sends files in the order you added them. If a message with attachments fails while you write the next one, check the filenames shown with the failed message and click **重试** (Retry) on that row. Trees retries just that message with the branch’s current model settings and leaves your new draft intact.
 - Recently updated sessions appear first. New conversation content moves a session up, as does creating, renaming, archiving or restoring it. Simply opening a session leaves it in place.
 
 ### Follow a long task

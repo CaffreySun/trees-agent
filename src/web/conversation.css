@@ -838,6 +838,11 @@ button.attachment-thumb:hover:enabled {
   font-size: 12px;
   color: var(--accent);
 }
+.queue-files {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .queue-row.compress-row {
   flex-wrap: wrap;
   align-items: center;

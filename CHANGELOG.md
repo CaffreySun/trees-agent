@@ -6,7 +6,7 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 
 - Compression keeps the range you confirmed. Retrying a branch action after a lost receipt reuses its operation ID. A stale stop, archive or delete confirmation cannot cancel a replacement task. 压缩保留确认时的范围。分支操作丢失回执后原样重试会沿用原编号。之前打开的停止、归档或删除确认框不能取消后来新建的任务。
 - Unfinished manual summaries keep their instructions in memory. If saving a stop fails, Trees reuses a completed summary when available. 未生效的手动摘要任务只在内存中保留选区、重点和接收分支。停止状态保存失败时，已有摘要可直接复用。
-- Attachments stay with the intended project and keep their original order. Retrying a failed message leaves the next draft intact. 附件上传到新会话所属的项目，发送顺序与添加顺序一致。重试失败消息时保留下一条草稿。
+- Attachments stay with the intended project and keep their original order. Failed messages show filenames so you can retry the right message without changing your next draft. 附件上传到新会话所属的项目，发送顺序与添加顺序一致。可按文件名辨认失败消息，点「重试」会保留下一条草稿。
 - Trees saves the selected skill text locally with each message. Editing a skill leaves one tag in the draft. Files larger than 1 MiB are skipped during skill discovery without blocking queued work. 所选技能的正文随消息保存在本地。技能更新后重选仍只有一个标签，超过 1 MiB 的技能文件会跳过，排队任务照常使用发送时的版本。
 - Typing `/` or `@` right after Chinese text keeps it literal, and summaries preserve the identity of selected branches. 输入中文路径或邮箱时减少误触候选，生成摘要时能区分引用的同名分支。
 - Session order tracks conversation activity. The search tool reports matching fields. Open searches refresh as records change. Paged command output shows the exit code. 会话顺序随对话更新。搜索工具返回命中字段，已打开的搜索窗口随记录刷新。分页查看命令输出时也能看到退出码。

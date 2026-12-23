@@ -410,6 +410,67 @@ for (const text of ['', '相同正文']) {
   })
 }
 
+test('窄屏能按文件名区分正文相同的失败消息，点第二行只重试第二份附件', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '待重试' })
+  const branch = session.initialBranchId
+  const page = await window(390)
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const rows = page.locator('.queue-row').filter({ hasText: '未投递' })
+  const names = ['第一份.txt', '第二份.txt']
+  for (const [i, name] of names.entries()) {
+    const posted = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    await page.route(
+      '**/commands',
+      async (route) => {
+        posted.resolve()
+        await release.promise
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    await drop(input, [file(name, 'text/plain', name)])
+    await page.locator('.compose .attachment-item:not([data-status])').getByText(name).waitFor()
+    await input.fill('请核对')
+    await click(page, '发送消息')
+    try {
+      await posted.promise
+      await input.fill('下一份草稿')
+      await session.control({
+        kind: 'model',
+        model: i ? 'A' : 'B',
+        branch,
+        guard: await session.guard(branch, 'model'),
+      })
+      await button(page, '切换模型')
+        .filter({ hasText: i ? 'fixture' : 'small' })
+        .waitFor()
+    } finally {
+      release.resolve()
+    }
+    await rows.nth(i).waitFor()
+  }
+  for (const [i, name] of names.entries()) {
+    const row = rows.nth(i)
+    assert.ok((await row.innerText()).includes('请核对\n附件：' + name))
+    assert.ok((await row.ariaSnapshot()).includes(name))
+    assert.ok(await row.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  }
+  await shot(page, 'failed-attachments')
+  await rows.nth(1).getByRole('button', { name: '重试', exact: true }).click()
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  assert.equal(provider.packets.length, 1)
+  const [line] = await session.history({ current: branch })
+  assert.deepEqual(
+    line.attachments?.map((x) => x.name),
+    [names[1]],
+  )
+  assert.equal(await rows.count(), 1)
+  assert.ok((await rows.innerText()).includes(names[0]))
+  assert.equal(await input.inputValue(), '下一份草稿')
+})
+
 for (const lost of [false, true]) {
   test(`只重试未投递的附件消息，保留下方新草稿 · ${lost ? '重试时丢回执' : '正常回执'}`, async (t) => {
     const { app, window, provider } = await bench(t)

@@ -5,6 +5,7 @@ import { request } from './client.ts'
 import { PageActions } from './History.tsx'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
+import { providerLabel } from './locale.ts'
 import { RecordView } from './Record.tsx'
 import { levelText } from './thinking.ts'
 import type { Page, ReferenceProgress, TurnInput } from './types.ts'
@@ -466,7 +467,7 @@ function InputDialog({ id }: { id: string }) {
           <h3>
             {lookup(s, value.owner)} ·{' '}
             {model
-              ? model.provider + ' / ' + model.model
+              ? providerLabel(model.provider) + ' / ' + model.model
               : tr('composer.inputDialog.historyModel', { model: value.model })}
           </h3>
           {model?.target && current && current.modelTarget !== model.target && (

@@ -1,6 +1,7 @@
 import type { Capacity } from '../core/index.ts'
 import { useLocale, useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
+import { providerLabel } from './locale.ts'
 import { EditModel } from './Models.tsx'
 import type { Connection } from './types.ts'
 import { Menu, useDialogs, useTree } from './ui.tsx'
@@ -71,7 +72,9 @@ export function ContextUsage({ model }: { model: Connection }) {
             {(reference || !size || model.editable) && (
               <div className="row usage-meta">
                 {reference ? (
-                  <span>{tr('shell.usage.reference', { provider: reference.provider })}</span>
+                  <span>
+                    {tr('shell.usage.reference', { provider: providerLabel(reference.provider) })}
+                  </span>
                 ) : (
                   !size && <span>{tr('shell.usage.noWindow')}</span>
                 )}

@@ -10,8 +10,12 @@ export type ChooseDirectory = (signal: AbortSignal, locale?: Locale) => Promise<
 
 // The browser cannot pass any code, prompt, or starting path; only the
 // interface language chooses between the bundled prompts.
+// AppleScript string literals only need backslashes and double quotes escaped.
+function quote(text: string) {
+  return text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
 function chooseFolder(locale: Locale = 'zh-CN') {
-  const prompt = translate(locale, 'server.folderPicker.prompt')
+  const prompt = quote(translate(locale, 'server.folderPicker.prompt'))
   return `try
   activate
   set picked to choose folder with prompt "${prompt}"

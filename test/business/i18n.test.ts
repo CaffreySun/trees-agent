@@ -11,6 +11,7 @@ import {
   resolveLocale,
   translate,
 } from '../../src/i18n/index.ts'
+import { providerLabel, setActiveLocale } from '../../src/web/locale.ts'
 
 test('语言标签按完整标签优先、其次主语言匹配，未知语言回退英文', () => {
   assert.equal(matchLocale('zh-CN'), 'zh-CN')
@@ -83,4 +84,18 @@ test('终端语言从 LC_ALL、LC_MESSAGES、LANG 依次读取，C 区域回退�
   assert.equal(resolveTerminalLocale('zh-CN', { LANG: 'en_US.UTF-8' }), 'zh-CN')
   assert.equal(resolveTerminalLocale('auto', { LANG: 'zh_CN.UTF-8' }), 'zh-CN')
   assert.equal(resolveTerminalLocale('auto', { LANG: 'fr_FR.UTF-8' }), 'en')
+})
+
+test('内置服务商的显示名随界面语言切换，用户自填的名称保持原样', () => {
+  setActiveLocale('en')
+  assert.equal(providerLabel('通义千问 · 百炼'), 'Qwen · Bailian')
+  assert.equal(providerLabel('Kimi · 月之暗面'), 'Kimi · Moonshot AI')
+  assert.equal(providerLabel('MiniMax 国内'), 'MiniMax (China)')
+  assert.equal(providerLabel('智谱 GLM Coding Plan'), 'GLM Coding Plan')
+  assert.equal(providerLabel('千问 Token Plan'), 'Qwen Token Plan')
+  assert.equal(providerLabel('OpenAI'), 'OpenAI')
+  assert.equal(providerLabel('公司网关'), '公司网关')
+  setActiveLocale('zh-CN')
+  assert.equal(providerLabel('通义千问 · 百炼'), '通义千问 · 百炼')
+  assert.equal(providerLabel('千问 Token Plan'), '千问 Token Plan')
 })

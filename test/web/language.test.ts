@@ -25,6 +25,14 @@ test('英文界面：跟随系统即英文，设置里切到简体中文立即�
   await english.getByRole('heading', { name: 'Settings' }).waitFor()
   for (const name of ['Appearance', 'Language', 'Models', 'Project & skills'])
     await btn(english, name).waitFor()
+  // Built-in providers have English names in the directory.
+  await tab(english, 'Models')
+  await click(page, 'Add model')
+  await page.getByRole('button', { name: 'Qwen · Bailian', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Qwen Token Plan', exact: true }).waitFor()
+  assert.doesNotMatch(await page.locator('body').innerText(), /通义千问|千问 Token/)
+  await btn(english, 'Added models').click()
+  await btn(english, 'Add model').waitFor()
   await tab(english, 'Language')
   await english.getByRole('heading', { name: 'Interface language' }).waitFor()
   assert.equal(await btn(english, 'Follow system').getAttribute('aria-pressed'), 'true')
@@ -68,4 +76,32 @@ test('英文界面：跟随系统即英文，设置里切到简体中文立即�
     ['Draft the release notes'],
   )
   await noRawKeys(page)
+})
+
+test('英文界面展开写入和编辑记录时显示英文回执，不显示模型可见的中文正文', async (t) => {
+  const steps = [
+    { name: 'write', args: { path: 'notes.txt', content: 'alpha\n' } },
+    { name: 'edit', args: { path: 'notes.txt', edits: [{ oldText: 'alpha', newText: 'beta' }] } },
+  ]
+  const { app, window } = await bench(
+    t,
+    (_, i) =>
+      steps[i] ? frames(i === 0 ? 'Updating the notes file.' : '', [steps[i]]) : frames('All done.'),
+    { browserLocale: 'en-US' },
+  )
+  const session = await app.sessions.create({ name: 'Notes' })
+  const page = await window()
+  await session.send({ to: session.initialBranchId, text: 'Update notes.txt' })
+  await page.getByText('All done.', { exact: true }).waitFor()
+  const rows = page.locator('.timeline .tools summary')
+  await rows.first().waitFor()
+  assert.equal(await rows.count(), 2)
+  const outputs = page.locator('.timeline .tools .tool-output')
+  await rows.nth(0).click()
+  await outputs.nth(0).waitFor()
+  assert.equal(await outputs.nth(0).innerText(), 'Wrote notes.txt')
+  await rows.nth(1).click()
+  await outputs.nth(1).waitFor()
+  assert.equal(await outputs.nth(1).innerText(), 'Edited notes.txt')
+  assert.doesNotMatch(await page.locator('main').innerText(), /已写入|已编辑/)
 })

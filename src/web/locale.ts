@@ -1,5 +1,5 @@
 import { hasMessage, type MessageKey, type Params, resolveLocale, translate } from '../i18n/index.ts'
-import type { LanguagePreference, Locale } from '../i18n/types.ts'
+import type { Locale } from '../i18n/types.ts'
 
 // Browser language tags, most preferred first.
 export function browserLanguages(): readonly string[] {
@@ -22,8 +22,19 @@ export function setActiveLocale(locale: Locale) {
 export function activeLocale(): Locale {
   return active
 }
-export function activePreference(value: LanguagePreference | undefined): Locale {
-  return resolveLocale(value, browserLanguages())
+// Built-in provider names are stored with the catalog's canonical name. Their
+// labels follow the interface language; user-entered providers stay as typed.
+const providerKeys: Record<string, MessageKey> = {
+  '通义千问 · 百炼': 'models.provider.dashscope',
+  'Kimi · 月之暗面': 'models.provider.moonshotai-cn',
+  'MiniMax 国内': 'models.provider.minimax-cn',
+  '智谱 GLM Coding Plan': 'models.provider.zai-coding-cn',
+  '千问 Token Plan': 'models.provider.qwen-token-plan-cn',
+}
+/** Label for a stored provider name, translating built-in providers. */
+export function providerLabel(name: string) {
+  const key = providerKeys[name]
+  return key ? translate(active, key) : name
 }
 /** Translate with the locale of the current render. */
 export function t(key: MessageKey, params?: Params) {

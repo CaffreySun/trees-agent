@@ -138,11 +138,26 @@ function Command({ command, timeout }: { command: string; timeout: unknown }) {
 function output(c: Call) {
   const text = c.text
   if (text === undefined) return {}
+  // Write and edit receipts are model-facing text saved in one fixed shape.
+  // Show the same fact in the interface language without touching the record.
+  if ((c.name === 'write' || c.name === 'edit') && c.state === 'done' && !c.page) {
+    const receipt = /^已(写入|编辑) ([\s\S]+)$/.exec(text)
+    if (receipt)
+      return {
+        body: t(receipt[1] === '写入' ? 'composer.tool.output.wrote' : 'composer.tool.output.edited', {
+          path: receipt[2],
+        }),
+      }
+  }
   // The local shell appends its exit status to the final saved output.
   // Only separate the last trailer. Never trim a partial page or progress.
-  if (c.name === 'bash' && !c.page && c.exitCode !== undefined) {
+  if (c.name === 'bash' && c.exitCode !== undefined) {
     const status = '\n[退出码 ' + c.exitCode + ']'
-    if (text.endsWith(status)) return { body: text.slice(0, -status.length).replace(/\n$/, '') }
+    if (text.endsWith(status)) {
+      const head = text.slice(0, -status.length).replace(/\n$/, '')
+      if (!c.page) return { body: head }
+      return { body: head + '\n' + t('composer.tool.exitLine', { code: c.exitCode }) }
+    }
   }
   if (
     c.state === 'done' &&

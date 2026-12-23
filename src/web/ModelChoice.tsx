@@ -2,6 +2,7 @@ import { Check, ChevronLeft, ChevronRight, ChevronUp, Search, X } from 'lucide-r
 import { type KeyboardEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Thinking } from '../core/index.ts'
 import { useT } from './i18n.tsx'
+import { providerLabel } from './locale.ts'
 import { EditModel } from './Models.tsx'
 import { levelText } from './thinking.ts'
 import type { Space } from './types.ts'
@@ -144,8 +145,8 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
   const prefix = name === model?.model && !name.endsWith('/') ? name.lastIndexOf('/') + 1 : 0
   const label = model
     ? model.available
-      ? tr('models.choice.label', { name, provider: model.provider })
-      : tr('models.choice.labelMissingKey', { name, provider: model.provider })
+      ? tr('models.choice.label', { name, provider: providerLabel(model.provider) })
+      : tr('models.choice.labelMissingKey', { name, provider: providerLabel(model.provider) })
     : name
   const [view, show] = useState<View>()
   const menu = useRef<HTMLFieldSetElement>(null)
@@ -244,7 +245,7 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
           {prefix > 0 && <span className="model-route">{name.slice(0, prefix)}</span>}
           {name.slice(prefix)}
         </span>
-        {model && <span className="provider-name cut">· {model.provider}</span>}
+        {model && <span className="provider-name cut">· {providerLabel(model.provider)}</span>}
         {model && !model.available && <span>{tr('models.key.missing')}</span>}
         {level && <span className="model-level">{levelText[level]}</span>}
         <ChevronUp />

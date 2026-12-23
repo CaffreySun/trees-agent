@@ -35,16 +35,20 @@ function sqlite(): Sqlite {
 /**
  * Read the saved language preference for a terminal or install process. Never
  * creates the data directory or database files: a missing, unreadable or
- * invalid value means `auto`, and a closed database is read as immutable so
- * SQLite doesn't create -shm/-wal files beside it.
+ * invalid value means `auto`. A live service leaves both -wal and -shm next
+ * to the database; only then is it opened as an ordinary read-only database
+ * so its latest writes are visible. Any other state uses `immutable`, which
+ * ignores a stray -wal and keeps SQLite from creating a new -shm file.
  */
 export function savedLanguage(data: string): LanguagePreference {
   const path = join(data, 'catalog.db')
   if (!existsSync(path)) return 'auto'
   let database: DatabaseSync | undefined
   try {
-    // A running service keeps its latest writes in the WAL next to the file.
-    const target = existsSync(path + '-wal') ? path : pathToFileURL(path).href + '?immutable=1'
+    // A running service keeps its latest writes in the WAL and its index in
+    // -shm. Without both, read the main file alone and leave the folder as is.
+    const live = existsSync(path + '-wal') && existsSync(path + '-shm')
+    const target = live ? path : pathToFileURL(path).href + '?immutable=1'
     const { DatabaseSync: Database } = sqlite()
     database = new Database(target, { readOnly: true })
     const row = database.prepare("SELECT value FROM settings WHERE key='language'").get() as

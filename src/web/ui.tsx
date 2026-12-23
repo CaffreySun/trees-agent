@@ -16,7 +16,7 @@ import type { Accepted, CommandBody, ControlBody, Snapshot } from '../protocol/i
 import { describe, Fault } from './client.ts'
 import { useT } from './i18n.tsx'
 import type { Directory } from './live.ts'
-import { t } from './locale.ts'
+import { providerLabel, t } from './locale.ts'
 import type { CompressionNotice } from './state/compression.ts'
 import type { initial, input } from './state/input.ts'
 import type {
@@ -176,7 +176,7 @@ export function modelTitle(space: Space, id?: string) {
   if (!id || id === 'unconfigured') return t('common.model.choose')
   const m = space.connections.find((x) => x.id === id)
   if (!m) return t('common.model.unconfigured', { id })
-  const title = m.provider + ' / ' + modelName(space, m, true)
+  const title = providerLabel(m.provider) + ' / ' + modelName(space, m, true)
   return m.available ? title : t('common.model.missingKey', { title })
 }
 export function receiptText(m: Pick<Delivery, 'state' | 'receivedAs'>) {

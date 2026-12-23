@@ -192,6 +192,11 @@ const en = {
     'All open workspaces will no longer be able to use this key. Connections and conversations aren’t deleted, and requests already sent may still complete. Credentials supplied at startup can still be loaded next time.',
   'models.credentials.updateHint':
     'Check the service address. The update applies only to this service run, and the original key is never returned to the browser.',
+  'models.provider.dashscope': 'Qwen · Bailian',
+  'models.provider.moonshotai-cn': 'Kimi · Moonshot AI',
+  'models.provider.minimax-cn': 'MiniMax (China)',
+  'models.provider.zai-coding-cn': 'GLM Coding Plan',
+  'models.provider.qwen-token-plan-cn': 'Qwen Token Plan',
   'models.preset.addProvider': 'Add {provider}',
   'models.preset.useExistingKey': 'Use the key for {model}',
   'models.preset.searchNamePlaceholder': 'Search model name or ID',
@@ -563,6 +568,11 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.credentials.clearNotice':
     '所有已打开的工作区将无法再使用这把密钥。不删除连接和对话，已发出的请求仍可能完成。启动时提供的凭据下次仍可加载。',
   'models.credentials.updateHint': '请核对服务地址。更新只在本次服务内生效，原密钥不会返回浏览器。',
+  'models.provider.dashscope': '通义千问 · 百炼',
+  'models.provider.moonshotai-cn': 'Kimi · 月之暗面',
+  'models.provider.minimax-cn': 'MiniMax 国内',
+  'models.provider.zai-coding-cn': '智谱 GLM Coding Plan',
+  'models.provider.qwen-token-plan-cn': '千问 Token Plan',
   'models.preset.addProvider': '添加 {provider}',
   'models.preset.useExistingKey': '使用 {model} 的密钥',
   'models.preset.searchNamePlaceholder': '搜索模型名称或 ID',

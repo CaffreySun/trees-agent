@@ -40,3 +40,30 @@ test('语言偏好全局保存，跨项目可见，冲突和非法语言被拒�
   assert.deepEqual(await a.settings.appearance(), appearance)
   assert.equal((await a.workspace()).model, 'local')
 })
+
+test('保存的语言值无效或来自更新版本时按跟随系统读取，仍可被覆盖', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-language-stored-')),
+    workspace = join(home, 'project'),
+    dataDir = join(home, 'trees')
+  mkdirSync(workspace)
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const app = await openTrees({
+    home,
+    dataDir,
+    workspace,
+    trusted: true,
+    connections: [{ id: 'local', ...fixture }],
+  })
+  t.after(() => app.close())
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(join(dataDir, 'catalog.db'))
+  db.prepare(
+    "INSERT INTO settings VALUES('language',?,7) ON CONFLICT(key) DO UPDATE SET value=excluded.value, revision=excluded.revision",
+  ).run('"xx-YY"')
+  db.close()
+  assert.deepEqual(await app.settings.language(), { revision: 7, value: 'auto' })
+  assert.deepEqual(await app.settings.setLanguage({ value: 'en', revision: 7 }), {
+    revision: 8,
+    value: 'en',
+  })
+})

@@ -2,6 +2,7 @@ import { Check } from 'lucide-react'
 import { useState } from 'react'
 import { describe, request } from './client.ts'
 import { useT } from './i18n.tsx'
+import { providerLabel } from './locale.ts'
 import { levelText } from './thinking.ts'
 import type { Connection } from './types.ts'
 import { Modal, useSettings } from './ui.tsx'
@@ -104,7 +105,7 @@ export function Probe({ target }: { target: Connection }) {
     >
       <section className="setting">
         <strong>
-          {target.provider} / {target.model}
+          {providerLabel(target.provider)} / {target.model}
         </strong>
         <p dir="ltr">{target.baseUrl}</p>
       </section>

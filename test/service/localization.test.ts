@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { openTrees } from '../../src/sdk/index.ts'
 import { serve } from '../../src/server/http.ts'
+import { savedLanguage } from '../../src/server/language.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
 
 type Action = { kind: string; guard: string }
@@ -237,4 +238,30 @@ test('HTTP 请求语言决定默认名称和省略提示，显式偏好优先，
     ),
   )
   assert.equal(weighted.branches[0].name, '起始分支')
+})
+
+test('读取终端语言偏好时不为孤立的 WAL 生成 -shm 文件', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-i18n-wal-')),
+    workspace = join(home, 'project'),
+    dataDir = join(home, 'trees'),
+    copy = join(home, 'copy')
+  mkdirSync(workspace)
+  mkdirSync(copy)
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const app = await openTrees({
+    home,
+    workspace,
+    dataDir,
+    trusted: true,
+    connections: [{ id: 'test', ...fixture }],
+  })
+  await app.settings.setLanguage({ value: 'en', revision: 0 })
+  await app.close()
+  // A copied folder may contain a WAL without the shared-memory index that a
+  // running service would have. Reading must not create one.
+  copyFileSync(join(dataDir, 'catalog.db'), join(copy, 'catalog.db'))
+  writeFileSync(join(copy, 'catalog.db-wal'), '')
+  assert.equal(savedLanguage(copy), 'en')
+  assert.equal(existsSync(join(copy, 'catalog.db-shm')), false)
+  assert.equal(existsSync(join(copy, 'catalog.db-wal')), true)
 })

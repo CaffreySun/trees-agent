@@ -17,7 +17,7 @@ import { describe, Fault, request } from './client.ts'
 import { GatewayModels, useGatewayModels } from './GatewayModels.tsx'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
-import { activeLocale } from './locale.ts'
+import { activeLocale, providerLabel } from './locale.ts'
 import { draftModel, ModelOptions, profile } from './ModelOptions.tsx'
 import { levelList, levelText, windowText } from './thinking.ts'
 import type { Connection, Provider, Space } from './types.ts'
@@ -115,7 +115,7 @@ function Credentials({ target, forget = false }: { target: Connection; forget?: 
       <div className="row">
         <Mark id={target.preset} />
         <div className="grow">
-          <strong>{target.provider}</strong>
+          <strong>{providerLabel(target.provider)}</strong>
           <p className="muted">{target.baseUrl}</p>
         </div>
       </div>
@@ -154,7 +154,7 @@ function PresetForm({ provider, done }: { provider: Provider; done: () => void }
   return (
     <Modal
       medium
-      title={tr('models.preset.addProvider', { provider: provider.name })}
+      title={tr('models.preset.addProvider', { provider: providerLabel(provider.name) })}
       submit={amount ? tr('models.action.addModels', { count: amount }) : tr('models.action.addModel')}
       disabled={!online || !amount || (!current && !apiKey.trim())}
       onSubmit={async () => {
@@ -175,7 +175,7 @@ function PresetForm({ provider, done }: { provider: Provider; done: () => void }
       <div className="row provider-host">
         <Mark id={provider.id} />
         <div className="grow">
-          <strong>{provider.name}</strong>
+          <strong>{providerLabel(provider.name)}</strong>
           <p className="muted">{provider.baseUrl}</p>
         </div>
       </div>
@@ -299,13 +299,13 @@ function Directory({ done }: { done: () => void }) {
             <button
               key={p.id}
               type="button"
-              aria-label={p.name}
+              aria-label={providerLabel(p.name)}
               disabled={!online}
               onClick={() => open(<PresetForm provider={p} done={done} />)}
             >
               <Mark id={p.id} />
               <span className="grow">
-                <b>{p.name}</b>
+                <b>{providerLabel(p.name)}</b>
                 <small>{tr('models.directory.modelCount', { count: p.models.length })}</small>
               </span>
               <ChevronRight />
@@ -588,7 +588,7 @@ export function EditModel({
       }}
     >
       <strong className="path">
-        {target.provider} / {target.model}
+        {providerLabel(target.provider)} / {target.model}
       </strong>
       <ModelOptions
         value={value}
@@ -713,7 +713,9 @@ export function Models() {
   const visible = space.connections.filter(
     (c) =>
       !query ||
-      [c.id, c.provider, c.model, c.baseUrl].some((value) => value.toLowerCase().includes(query)),
+      [c.id, c.provider, providerLabel(c.provider), c.model, c.baseUrl].some((value) =>
+        value.toLowerCase().includes(query),
+      ),
   )
   const groups = new Set(visible.map((c) => c.group))
   async function choose(model: string | null, source: 'global' | 'project') {
@@ -827,7 +829,7 @@ export function Models() {
             <div className="provider-bar">
               <Mark id={p.preset} />
               <div className="grow">
-                <b>{p.provider}</b>
+                <b>{providerLabel(p.provider)}</b>
                 <p className="muted">{p.baseUrl}</p>
               </div>
               <span className={p.available ? 'accent' : 'negative'}>
@@ -844,7 +846,7 @@ export function Models() {
                 <div className="connection-row" key={m.id}>
                   <div className="row wrap">
                     <strong>
-                      {m.provider} / {m.model}
+                      {providerLabel(m.provider)} / {m.model}
                     </strong>
                     {m.id === space.model && (
                       <span className="chip accent">

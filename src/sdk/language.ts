@@ -17,9 +17,18 @@ export function languagePreference(
   const read = (): Language => {
     const item = catalog.db.prepare("SELECT value,revision FROM settings WHERE key='language'").get()
     if (!item) return { revision: 0, value: 'auto' }
-    const value = JSON.parse(String(item.value))
-    requireThat(isLanguagePreference(value), 'invalid_language')
-    return { revision: Number(item.revision), value }
+    // A value written by a newer build (or damaged) must not block the
+    // workbench from loading; it behaves like the default until changed.
+    let stored: unknown
+    try {
+      stored = JSON.parse(String(item.value))
+    } catch {
+      stored = undefined
+    }
+    return {
+      revision: Number(item.revision),
+      value: isLanguagePreference(stored) ? stored : 'auto',
+    }
   }
   return {
     async language() {

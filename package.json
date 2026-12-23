@@ -1,6 +1,6 @@
 {
   "name": "trees-agent",
-  "version": "0.4.13-preview.6",
+  "version": "0.4.13-preview.7",
   "description": "A local AI agent with branching conversations and parallel tasks. 支持分叉对话与并行任务的本机 AI 工作台。",
   "keywords": [
     "ai-agent",

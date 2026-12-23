@@ -3,7 +3,6 @@ import { closeSync, existsSync, openSync, readlinkSync, writeSync } from 'node:f
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ReadStream } from 'node:tty'
-import { fileURLToPath } from 'node:url'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import { installation, run } from './background.ts'
 import { callControl, localDirectory, privateSocket } from './control.ts'
@@ -92,11 +91,7 @@ function reportRestart(fd: number, message: string) {
   }
 }
 
-export async function upgrade(
-  data: string,
-  version: string,
-  openBrowser: (url: string) => Promise<boolean>,
-) {
+export async function upgrade(data: string, version: string) {
   let fd: number | undefined
   let stopped = false
   try {
@@ -108,19 +103,7 @@ export async function upgrade(
     if (!status) return
     requireThat(status.kind === 'status' && /^[\w.+-]+$/.test(status.version), 'control_failed')
     const { pid, port } = status
-    const legacy = /^0\.(2\.[01]|3\.[012])$/.test(status.version)
-    const firstLogin = /^0\.([0-3]\.\d+|4\.[01])$/.test(status.version)
-    if (legacy) {
-      // Old services have no installation check. Compare only this service's command;
-      // never stop by PID or print a process command line.
-      const command = inspect('/bin/ps', '-ww', '-p', String(pid), '-o', 'command=')
-      requireThat(
-        command === process.execPath + ' ' + fileURLToPath(import.meta.url) + ' --internal-service',
-        'service_changed',
-      )
-    }
     fd = terminal()
-    // npm can roll back to a version without the trees command if installation fails.
     if (fd === undefined) {
       console.error(
         'Trees 后台正在运行。请在交互终端加 --foreground-scripts 重试，或确认任务结束后运行 trees-agent --stop 再安装。',
@@ -137,11 +120,7 @@ export async function upgrade(
         '，' +
         (status.projects.length + status.unavailable) +
         ' 个项目）。\n' +
-        (legacy ? '旧版无法检查任务，请先确认任务已结束。重启后并发和调用上限恢复默认值。\n' : '') +
         '重启后按原顺序恢复可用项目，不自动继续任务。临时密钥和本次授权失效，保留已保存的信任、会话和设置。\n' +
-        (firstLogin
-          ? '旧版登录仅在原进程内有效。重启后将尝试在默认浏览器打开新版工作台并记住登录 30 天。\n'
-          : '') +
         '停止后台、安装 ' +
         version +
         ' 并自动重启？\n' +
@@ -175,10 +154,7 @@ export async function upgrade(
         }
       }
     }
-    const result = await callControl(
-      legacy ? { kind: 'stop' } : { kind: 'upgrade', pid, installation: installation() },
-      socket,
-    )
+    const result = await callControl({ kind: 'upgrade', pid, installation: installation() }, socket)
     if (result?.kind === 'error') throw new TreesError(result.code)
     requireThat(result?.kind === 'stopped', 'service_changed')
     stopped = true
@@ -201,20 +177,7 @@ export async function upgrade(
       previous,
     )
     requireThat(started?.kind === 'workbench', 'startup_failed')
-    // Only the old process knew its in-memory tokens. Give the local default
-    // browser a fresh ticket once, without ever accepting an unverifiable token.
-    let notice = '已登录的工作台会自动重连。'
-    if (firstLogin) {
-      notice = '运行 trees 打开新版工作台。'
-      if (started.url) {
-        const target = new URL(started.url)
-        // A fragment alone doesn't reload the old JavaScript in a reused tab.
-        target.searchParams.set('upgrade', version)
-        if (await openBrowser(target.href).catch(() => false))
-          notice = '已请求浏览器打开新版工作台。请使用新页面，旧标签页可以关闭。'
-      }
-    }
-    reportRestart(fd, 'Trees ' + version + ' 已自动重启。' + notice)
+    reportRestart(fd, 'Trees ' + version + ' 已自动重启。已登录的工作台会自动重连。')
   } catch (error) {
     const code = error instanceof TreesError ? error.code : undefined
     if (code === 'workspace_busy')

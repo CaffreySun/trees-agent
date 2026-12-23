@@ -143,7 +143,7 @@ Choose **添加项目** (Add project) and check the resolved directory. On macOS
 
 ## Install the CLI
 
-Use the `preview` tag to install or update the CLI. The short command is now `trees`. Update any scripts that use `treesa`. The full command `trees-agent` still works.
+Use the `preview` tag to install or update the CLI. Both `trees` and `trees-agent` open the same workbench.
 
 ```sh
 npm install -g trees-agent@preview
@@ -154,10 +154,10 @@ To install this exact build, use `npm install -g trees-agent@0.4.13-preview.5`. 
 
 If the default shared service is running, the installer asks to stop and restart it. Press **y** once to confirm. Pressing **n**, Enter or Ctrl+C, or waiting 60 seconds cancels the installation. The previous service keeps running. Without an interactive terminal the prompt cannot proceed. Retry interactively with `--foreground-scripts` if needed.
 
-- Finish tasks before upgrading. Services from 0.3.3 onward block upgrades during active work, pending approvals, writes and unresolved saves. Older versions cannot check for you. Back up your data after shutdown.
+- Finish tasks before upgrading. The service blocks upgrades during active work, pending approvals, writes and unresolved saves. Back up your data after shutdown.
 - Automatic restarts apply to the same global installation and default data directory. Stop a custom service with `trees-agent --stop --data-dir "/your/path"`. Stop foreground services with Ctrl+C. When using `--ignore-scripts`, stop and restart manually.
-- Sessions, settings and recent projects persist. For projects last saved by 0.4.5 or earlier, confirm trust on the first browser reopen. Restart manually to restore environment-based models or custom limits from before 0.3.3.
-- From 0.4.2 onward, signed-in tabs reconnect after upgrades. Idle tabs reload. Copy important drafts before upgrading. For earlier versions, use the new browser page or run `trees` to sign in again.
+- Sessions, settings, recent projects and any explicit `--parallelism` and `--calls` limits persist across automatic restarts. To keep models configured through environment variables, stop the service before installing and restart it from the original terminal.
+- Signed-in tabs reconnect after upgrades. Idle tabs reload. Tabs with drafts or pending submissions stay open until you refresh them. Copy important drafts before upgrading.
 
 **Workbench recovery.** After a restart or upgrade the shared service reopens projects in their previous order. Each existing tab keeps its own place. A new window without a specific destination returns to the last project, session and branch you used. Closed, missing or replaced directories stay closed. Interrupted tasks and queues wait for your input.
 

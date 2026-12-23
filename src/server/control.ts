@@ -205,8 +205,7 @@ export async function callControl(
     let connected = false
     link.once('connect', () => {
       connected = true
-      // A stop approved before a prompt must never reach a replacement listener,
-      // even on legacy services without conditional stop.
+      // A confirmation applies only to the listener the installer checked before the prompt.
       if (expectedSocket) {
         try {
           requireThat(privateSocket() === expectedSocket, 'service_changed')

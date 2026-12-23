@@ -247,12 +247,6 @@ export async function run(
   const dir = localDirectory(data, launch)
   if (!dir) return
   const answer = await callControl(command)
-  if (command.kind === 'workbench' && answer?.kind === 'error' && answer.code === 'invalid_request') {
-    // Older backgrounds understand status and stop, but not an untargeted window.
-    const existing = await callControl({ kind: 'status' })
-    if (existing?.kind === 'status' && existing.version !== command.version)
-      throw new TreesError('service_version_changed')
-  }
   if (answer || !launch) return answer
   requireThat(credentials, 'invalid_command')
   // Two first launches can race. Only the SQLite owner removes a stale socket.

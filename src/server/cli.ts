@@ -264,7 +264,7 @@ async function main() {
 export async function postinstall() {
   const { upgrade } = await import('./upgrade.ts')
   const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
-  return upgrade(resolve(homedir(), '.trees'), manifest.version, openBrowser)
+  return upgrade(resolve(homedir(), '.trees'), manifest.version)
 }
 
 if (import.meta.main) main().catch(report)

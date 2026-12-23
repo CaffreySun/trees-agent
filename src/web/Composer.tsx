@@ -416,6 +416,7 @@ export function Composer() {
                           key={x.kind + '/' + x.id}
                           id={listId + '-' + i}
                           aria-selected={selected === i}
+                          onFocus={() => highlight(i)}
                         >
                           <td>
                             {x.group !== options[i - 1]?.group && <small>{x.group}</small>}

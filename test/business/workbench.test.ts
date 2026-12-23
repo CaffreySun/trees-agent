@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setActiveLocale } from '../../src/web/locale.ts'
 import { compressionNote, compressionNotice, compressionText } from '../../src/web/state/compression.ts'
 import { directions, geometry } from '../../src/web/state/graph.ts'
 import {
@@ -14,6 +15,10 @@ import {
 } from '../../src/web/state/input.ts'
 import { candidates } from '../../src/web/state/menu.ts'
 import { projectLabels } from '../../src/web/state/projects.ts'
+
+// Workbench helper text follows the active locale. Pin it so these assertions
+// don't depend on the machine running the tests.
+setActiveLocale('zh-CN')
 
 test('项目同名时显示足以区分的上级目录，普通项目仍显示短名', () => {
   assert.deepEqual(projectLabels(['/team/red/app', '/team/blue/app', '/team/docs']), [

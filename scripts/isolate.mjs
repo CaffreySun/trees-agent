@@ -11,6 +11,7 @@ const allowed = [
   'src/protocol/',
   'src/policy/',
   'src/i18n/',
+  'src/web/locale.ts',
 ].map((p) => new URL(p, root).href)
 const builtin = new Set(['node:crypto', 'node:events'])
 registerHooks({

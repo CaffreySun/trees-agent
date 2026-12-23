@@ -29,6 +29,71 @@ test('另一会话有新问答时列表更新，删除当前会话后重新打�
   await page.locator('.session-row.here').filter({ hasText: '乙' }).waitFor()
 })
 
+test('删除请求在途时另一会话收到新问答，按删除完成后的目录选择最近会话', async (t) => {
+  const { app, window } = await bench(t)
+  const a = await app.sessions.create({ name: '甲' })
+  await app.sessions.create({ name: '乙' })
+  await app.sessions.create({ name: '丙' })
+  const page = await window()
+  const rows = page.locator('.nav .session-row')
+  const current = page.locator('.session-row.here')
+  await click(page, '丙')
+  await current.filter({ hasText: '丙' }).waitFor()
+  await click(page, '会话操作')
+  await click(page, '删除会话')
+  const sent = Promise.withResolvers<void>()
+  const deliver = Promise.withResolvers<void>()
+  await page.route(
+    '**/lifecycle',
+    async (route) => {
+      sent.resolve()
+      await deliver.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  try {
+    await click(page, '确认永久删除')
+    await sent.promise
+    await a.send({ to: a.initialBranchId, text: '甲在确认之后的新问答' })
+    await a.idle()
+    await rows.first().filter({ hasText: '甲' }).waitFor()
+    assert.deepEqual(await rows.allTextContents(), ['甲', '丙', '乙'])
+  } finally {
+    deliver.resolve()
+  }
+  await page.getByText('会话已删除', { exact: true }).waitFor()
+  await rows.filter({ hasText: '丙' }).waitFor({ state: 'hidden' })
+  await current.waitFor()
+  assert.equal(await current.innerText(), '甲')
+  await page.getByText('甲在确认之后的新问答', { exact: true }).waitFor()
+})
+
+test('最后一个会话先从目录移除，收到删除回执后显示项目首页', async (t) => {
+  const { app, window } = await bench(t)
+  await app.sessions.create({ name: '最后一个会话' })
+  const page = await window()
+  const row = page.locator('.session-row.here')
+  await row.waitFor()
+  await click(page, '会话操作')
+  await click(page, '删除会话')
+  const release = Promise.withResolvers<void>()
+  await page.route('**/lifecycle', async (route) => {
+    const response = await route.fetch()
+    await release.promise
+    await route.fulfill({ response })
+  })
+  try {
+    await click(page, '确认永久删除')
+    await row.waitFor({ state: 'hidden' })
+  } finally {
+    release.resolve()
+  }
+  await page.getByText('会话已删除', { exact: true }).waitFor()
+  await page.getByRole('heading', { name: '从一个会话开始' }).waitFor()
+  assert.equal(await page.getByRole('alert').count(), 0)
+})
+
 test('配对、会话、发送、按段分叉、草稿、关系、跨窗口同步与重开', async (t) => {
   const { window, provider, app } = await bench(t)
   const page = await window()

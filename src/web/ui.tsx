@@ -38,6 +38,7 @@ export interface Site {
   left: boolean
   setLeft: (show: boolean) => void
   go: (workspace: string, session?: string, branch?: string) => void
+  afterDelete: (session: string) => void
   refresh: () => void
   notify: (message: string | CompressionNotice) => void
   preview: (value?: Appearance['value']) => void

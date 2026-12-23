@@ -168,6 +168,7 @@ export function App() {
   const [preferred] = useState(restore)
   const [selected, move] = useState<Position>(),
     [recent, remember] = useState<Record<string, string[]>>({})
+  const [deleted, afterDelete] = useState<string>()
   const [left, setLeft] = useState(() => window.innerWidth >= 900)
   const [notice, say] = useState<string | CompressionNotice>('')
   useEffect(() => {
@@ -247,6 +248,23 @@ export function App() {
     !pos.workspace || space?.id === pos.workspace ? (pos.session ?? folder?.active[0]?.id ?? '') : ''
   const current = useSnapshot(space?.id ?? '', session, auth, space?.grant)
   const revision = folder?.active.concat(folder.archive).find((x) => x.id === session)?.revision
+  // From the project-free workbench the session list arrives only after trust is confirmed.
+  const go = useCallback(
+    (workspace: string, next = space ? '' : undefined, b = '') => {
+      const position = { workspace, session: next, branch: b }
+      move(position)
+      sessionStorage.setItem('trees.location', JSON.stringify(position))
+      if (window.innerWidth < 900) setLeft(false)
+    },
+    [space],
+  )
+  useEffect(() => {
+    // The receipt and the catalog update can arrive in either order. Only
+    // navigate the deleting tab if it is still showing the removed session.
+    if (!deleted || (deleted === session && revision !== undefined)) return
+    if (deleted === session && folder) go(folder.space.id, folder.active[0]?.id)
+    afterDelete(undefined)
+  }, [deleted, session, revision, folder, go])
   const update = useRef(current.refresh)
   update.current = current.refresh
   useEffect(() => {
@@ -328,13 +346,6 @@ export function App() {
         </Dialogs>
       </GlobalSettingsContext.Provider>
     )
-  // From the project-free workbench the session list arrives only after trust is confirmed.
-  function go(workspace: string, next = space ? '' : undefined, b = '') {
-    const position = { workspace, session: next, branch: b }
-    move(position)
-    sessionStorage.setItem('trees.location', JSON.stringify(position))
-    if (window.innerWidth < 900) setLeft(false)
-  }
   const site = {
     directory: dir,
     space,
@@ -343,6 +354,7 @@ export function App() {
     session,
     branch,
     go,
+    afterDelete,
     left,
     setLeft,
     refresh: feed.refresh,

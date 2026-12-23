@@ -95,6 +95,14 @@ test('旧版默认额度用尽后升级清除限制，保留队列和续做位�
   await old.close()
   const initialState = storage.load(sessionId)
   assert.ok(initialState)
+  const broken = structuredClone(initialState)
+  const owner = broken.entries.find((row) => row.table === 'branches' && row.key === to)
+    ?.value as Rows['branches']
+  owner.next = 'missing'
+  await assert.rejects(createTreesCore({ ...options, initialState: broken }), {
+    code: 'corrupt_execution',
+  })
+  assert.deepEqual(storage.load(sessionId), initialState)
   const main = initialState.entries.find((e) => e.table === 'session')?.value as Rows['session']
   main.allowance = { used: 64, limit: 64, guard: 'old' }
   const tree = await createTreesCore({ ...options, initialState })
@@ -228,8 +236,14 @@ test('省略早期段后两份前文可分别分叉，重开仍可按旧出处�
   await b.close()
 })
 
-for (const table of ['executions', 'deliveries'] as const) {
-  test(`问答引用的 ${table} 缺失时拒绝打开，不能写入会话`, async (t) => {
+for (const [scenario, table, code] of [
+  ['答复', 'executions', 'corrupt_response'],
+  ['消息', 'deliveries', 'corrupt_delivery'],
+  ['答复前中断的分支', 'executions', 'corrupt_execution'],
+  ['已取消消息的回执', 'deliveries', 'corrupt_delivery'],
+  ['已取消摘要的回执', 'deliveries', 'corrupt_delivery'],
+] as const) {
+  test(`${scenario}引用的 ${table} 缺失时拒绝打开，不能写入会话`, async (t) => {
     const { DatabaseSync } = await import('node:sqlite')
     const dir = mkdtempSync(join(tmpdir(), 'trees-missing-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -240,14 +254,47 @@ for (const table of ['executions', 'deliveries'] as const) {
       storage,
       initialState: null,
       async execute(io) {
+        if (scenario === '答复前中断的分支') throw Error('没有响应')
         await io.respond('答复')
       },
+      async generate() {
+        return '已完成的摘要'
+      },
     })
-    const sent = await tree.send({ to: tree.initialBranchId, text: '待查询' })
+    const branch = tree.initialBranchId
+    if (scenario === '已取消消息的回执')
+      await tree.control({ branch, kind: 'stop', guard: await tree.guard(branch, 'stop') })
+    const sent = await tree.send({ to: branch, text: '待查询' })
     await tree.idle()
-    const [, response] = await tree.history({ current: tree.initialBranchId })
-    const key = table === 'executions' ? response.executionId : sent.messageId
+    const [first, response] = await tree.history({ current: branch })
+    let key: string | undefined
+    if (scenario === '答复前中断的分支') key = (await tree.snapshot()).branches[0].interrupted
+    else if (scenario === '答复') key = response.executionId
+    else key = sent.messageId
+    let target = branch
+    if (scenario === '已取消摘要的回执') {
+      target = (await tree.fork({ from: { start: branch } })).branchId
+      await tree.control({ branch: target, kind: 'stop', guard: await tree.guard(target, 'stop') })
+      const op = await tree.control({
+        branch,
+        kind: 'sendSummary',
+        to: target,
+        guard: await tree.guard(branch, 'sendSummary'),
+        range: { view: first.source, firstSegment: first.segment, lastSegment: first.segment },
+      })
+      await tree.idle()
+      key = (await tree.operation(op.operationId))?.result?.messageId
+    }
     assert.ok(key)
+    if (scenario === '已取消消息的回执' || scenario === '已取消摘要的回执') {
+      await tree.control({
+        branch: target,
+        kind: 'cancelDelivery',
+        messageId: key,
+        guard: await tree.guard(target, 'cancelDelivery', key),
+      })
+      assert.equal((await tree.delivery(key)).state, 'cancelled')
+    }
     await tree.close()
     const version = storage.load('test')?.version
     storage.close()
@@ -262,10 +309,7 @@ for (const table of ['executions', 'deliveries'] as const) {
     const initialState = reopened.load('test')
     assert.ok(initialState)
     assert.equal(initialState.version, version)
-    await assert.rejects(
-      createTreesCore({ ...options, storage: reopened, initialState }),
-      table === 'executions' ? /corrupt_response/ : /corrupt_delivery/,
-    )
+    await assert.rejects(createTreesCore({ ...options, storage: reopened, initialState }), { code })
     assert.deepEqual(reopened.load('test'), initialState)
   })
 }

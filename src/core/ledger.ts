@@ -338,6 +338,24 @@ function validate(s: Draft) {
     const src = s.find('sources', b.source)
     requireThat(src && !src.bounds && src.branch === b.id && src.tip === b.tip, 'corrupt_branch', b.id)
     if (b.active) requireThat(s.find('executions', b.active)?.finished === false, 'corrupt_execution')
+    // A fork may share an active execution. Only its owner can retain the
+    // finished execution to resume after an interruption or a tool call.
+    if (b.interrupted !== undefined) {
+      const e = s.find('executions', b.interrupted)
+      requireThat(e?.finished && e.owner === b.id && e.error, 'corrupt_execution', b.id)
+    }
+    if (b.next !== undefined) {
+      const e = s.find('executions', b.next)
+      requireThat(
+        e?.finished &&
+          e.owner === b.id &&
+          !e.error &&
+          e.record &&
+          s.find('records', e.record)?.calls?.length,
+        'corrupt_execution',
+        b.id,
+      )
+    }
     if (b.acknowledged)
       requireThat(s.get('sources', b.acknowledged).branch === b.id, 'corrupt_acknowledgement')
     for (const job of b.jobs ?? []) {
@@ -356,8 +374,20 @@ function validate(s: Draft) {
   for (const op of s.all('operations')) {
     if (op.phase === 'running' || op.phase === 'failed')
       requireThat(pendingJobs.has(op.operationId), 'corrupt_job')
+    // A cancelled delivery leaves the queue but its receipt is still readable.
+    // Sending a summary stores the receipt in the completed job's result.
+    for (const receipt of [op, op.result]) {
+      if (!receipt || (receipt.messageId === undefined && receipt.to === undefined)) continue
+      const m = receipt.messageId && s.find('deliveries', receipt.messageId)
+      requireThat(
+        m && m.messageId === receipt.messageId && m.to === receipt.to,
+        'corrupt_delivery',
+        op.operationId,
+      )
+    }
   }
   for (const e of s.all('executions')) {
+    requireThat(s.find('executions', e.id) === e, 'corrupt_execution', e.id)
     requireThat(
       s.find('sources', e.input)?.branch === e.owner && s.find('branches', e.owner),
       'corrupt_input',

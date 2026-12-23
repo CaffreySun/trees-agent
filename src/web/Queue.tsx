@@ -89,8 +89,8 @@ function ConfirmBatch({ target: b, items }: { target: Branch; items: Delivery[] 
               <b className="cut">{previewText(m).slice(0, 100)}</b>
             </span>
           </summary>
-          <p className="raw">{m.text}</p>
           {!!m.attachments?.length && <AttachmentItems attachments={m.attachments} label="排队附件" />}
+          <p className="raw">{m.text}</p>
         </details>
       ))}
       {stale && (
@@ -314,8 +314,8 @@ export function Queue() {
               {i + 1} · {sender(m, (id) => lookup(s, id))}
               <span className="cut">{previewText(m)}</span>
             </summary>
-            <p className="raw">{m.text}</p>
             {!!m.attachments?.length && <AttachmentItems attachments={m.attachments} label="排队附件" />}
+            <p className="raw">{m.text}</p>
             {m.from && (
               <button
                 type="button"

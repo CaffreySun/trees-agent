@@ -282,10 +282,21 @@ test('已有分支可粘贴截图、拖入文件并移除，发送后清空且�
   const next = (await session.history({ current: a })).find((r) => r.text === '继续')
   assert.equal(next?.attachments, undefined)
   assert.equal(await compose.locator('.attachment-item').count(), 0)
-  // Sent attachments remain viewable from history after a reload.
+  // Sent attachments remain viewable from history after a reload, above the text like the composer.
   await page.reload()
   await page.locator('.entry').getByText('哪天试营业，谁负责？', { exact: true }).waitFor()
   await page.locator('.entry').getByRole('button', { name: '查看原图 报错截图.png' }).waitFor()
+  const reading = page.locator('.entry .reading').filter({ hasText: '哪天试营业，谁负责？' })
+  assert.deepEqual(
+    await reading.evaluate((el) =>
+      Array.from(el.children, (x) =>
+        x.classList.contains('attachments')
+          ? 'attachments:' + x.children.length
+          : x.tagName.toLowerCase() + '.' + x.className,
+      ),
+    ),
+    ['attachments:2', 'div.raw'],
+  )
 })
 
 test('粘贴和拖入的草稿按分支各自保留，切换回来仍可继续编辑和移除', async (t) => {

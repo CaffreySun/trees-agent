@@ -571,11 +571,8 @@ button.attachment-thumb:hover:enabled {
   width: 14px;
   height: 14px;
 }
-.reading > .attachments {
-  margin-top: 8px;
-}
-.reading > .attachments:first-child {
-  margin-top: 0;
+.reading > .attachments:not(:last-child) {
+  margin-bottom: 8px;
 }
 :where(.user-entry) .attachment-item {
   background: var(--bg);

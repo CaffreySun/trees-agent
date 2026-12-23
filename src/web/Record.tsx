@@ -113,12 +113,12 @@ export function RecordView({
             </button>
           ) : (
             <>
-              {r.kind === 'response' || r.kind === 'summary'
-                ? r.text && <Rich text={r.text} />
-                : r.text && <div className="raw">{r.text}</div>}
               {!!r.attachments?.length && (
                 <AttachmentItems attachments={r.attachments} label="消息附件" />
               )}
+              {r.kind === 'response' || r.kind === 'summary'
+                ? r.text && <Rich text={r.text} />
+                : r.text && <div className="raw">{r.text}</div>}
             </>
           )}
           {hasTools && (

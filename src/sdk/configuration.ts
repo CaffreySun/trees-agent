@@ -16,6 +16,7 @@ import { checkedRetry, type Profile, selectDefault } from '../policy/connections
 import { permitsPath } from '../policy/files.ts'
 import { customBaseUrl } from '../policy/local-models.ts'
 import { defaultRetry, type RetrySettings } from '../policy/retry.ts'
+import { skillLocation } from '../policy/skills.ts'
 import {
   type CustomConnectionsRequest,
   loadModels,
@@ -181,13 +182,13 @@ export async function openConfiguration(options: Configuration, profiles = conne
   }
   function selectSkills(keys: string[]) {
     const available = list()
-    const location = (key: string) => key.replace(/@[0-9a-f]{16}$/, '')
-    const byLocation = new Map([...available.values()].map((s) => [location(s.id), s]))
+    const byLocation = new Map([...available.values()].map((s) => [skillLocation(s.id), s]))
     return Object.fromEntries(
       keys.map((key) => {
         // The menu may predate an edit. Match only the same source and directory,
         // and use the ID and body from one read at send time.
-        const skill = /@[0-9a-f]{16}$/.test(key) && byLocation.get(location(key))
+        const location = skillLocation(key)
+        const skill = location !== key && byLocation.get(location)
         requireThat(skill, 'missing_skill', key)
         return [skill.id, skill.body]
       }),

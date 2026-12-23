@@ -91,6 +91,18 @@ test('输入法候选按光标前文本识别，路径和邮箱留在正文。�
   assert.deepEqual(kept.skills, ['审查'])
 })
 
+test('同一来源和目录的技能只保留最后选中的版本，目录内的 @ 和同名全局技能不受影响', () => {
+  const older = 'project/check@work@1111111111111111'
+  const local = 'project/check@1111111111111111'
+  const global = 'global/check@work@1111111111111111'
+  const id = 'project/check@work@2222222222222222'
+  const draft = { text: '请检查 /复核', skills: [older, local, global] }
+  const token = trigger(draft, draft.text.length)
+  assert.ok(token)
+  const updated = replaceToken(draft, token, { kind: 'skill', label: '复核', id })
+  assert.deepEqual(updated.skills, [id, local, global])
+})
+
 test('重复的引用按实际光标位置移动，前面有表情也保留原标识', () => {
   const draft = {
     text: '📎 @复查 @复查 ',

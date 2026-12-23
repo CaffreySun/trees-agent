@@ -1,4 +1,5 @@
 import type { Attachment, AttachmentKind, Input, Thinking } from '../../core/index.ts'
+import { skillLocation } from '../../policy/skills.ts'
 import type { CommandBody } from '../../protocol/index.ts'
 
 export interface LocalFile {
@@ -365,7 +366,11 @@ export function replaceToken(draft: Draft, token: Token, choice?: Choice): Draft
   const target = choice?.kind === 'path' || choice?.kind === 'branch'
   const insert = target ? '@' + choice.label + ' ' : ''
   const next = patch(draft, token.start, token.end, insert)
-  if (choice?.kind === 'skill') next.skills = [...new Set([...(next.skills ?? []), choice.id])]
+  if (choice?.kind === 'skill') {
+    const selected = new Map((next.skills ?? []).map((id) => [skillLocation(id), id]))
+    selected.set(skillLocation(choice.id), choice.id)
+    next.skills = [...selected.values()]
+  }
   if (choice && (choice.kind === 'path' || choice.kind === 'branch')) {
     next.mentions?.push({
       kind: choice.kind,

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { bench, button, chooseModel, click, launchBrowser, shot } from '../support/browser.ts'
 import { fixture, frames } from '../support/completions.ts'
@@ -66,6 +68,35 @@ test('服务未收到消息，切换模型后只需点重试，沿用原编号�
     ['small'],
   )
   assert.equal((await session.history({ current: branch }))[0].text, '示例')
+})
+
+test('技能更新并重选后仍只有一个标签，移除后不把技能正文发给模型', async (t) => {
+  const { app, window, provider, workspace } = await bench(t)
+  const session = await app.sessions.create({ name: '更新技能' })
+  const page = await window()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  const menu = page.locator('.suggestions')
+  const chips = page.locator('.chips button')
+  await input.fill('/复核')
+  await menu.getByText('复核', { exact: true }).click()
+  await input.fill('检查草稿')
+  writeFileSync(
+    join(workspace, '.agents/skills/check/SKILL.md'),
+    '---\nname: 复核\ndescription: 更新描述\n---\n只看新版规则',
+  )
+  await app.sessions.create({ name: '触发目录刷新' })
+  await input.fill('检查草稿 /复核')
+  await menu.getByText('项目 · 更新描述', { exact: true }).waitFor()
+  assert.deepEqual(await chips.allTextContents(), ['/ 复核'])
+  await menu.getByText('复核', { exact: true }).click()
+  assert.deepEqual(await chips.allTextContents(), ['/ 复核'])
+  await chips.click()
+  assert.equal(await chips.count(), 0)
+  await click(page, '发送消息')
+  await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
+  const [message] = await session.history({ current: session.initialBranchId })
+  assert.equal(message.skills?.length ?? 0, 0)
+  assert.doesNotMatch(JSON.stringify(provider.packets[0].messages), /只看新版规则/)
 })
 
 test('技能、文件与分支候选，输入法确认不发送，丢失回执时仅查原操作', async (t) => {

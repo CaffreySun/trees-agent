@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { skillLocation } from '../policy/skills.ts'
 import { AttachmentItems, useAttachmentInput } from './Attachments.tsx'
 import { useSubmitCompression } from './Compression.tsx'
 import { ContextUsage } from './ContextUsage.tsx'
@@ -498,7 +499,9 @@ export function Composer() {
                       key={key}
                       onClick={() => set({ ...draft, skills: draft.skills?.filter((s) => s !== key) })}
                     >
-                      / {space.skills.find((s) => s.id === key)?.name ?? '已变更的技能'}
+                      /{' '}
+                      {space.skills.find((s) => skillLocation(s.id) === skillLocation(key))?.name ??
+                        skillLocation(key)}
                       <X />
                     </button>
                   ))}

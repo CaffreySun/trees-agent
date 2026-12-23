@@ -4,6 +4,7 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 
 ## Unreleased · 未发布
 
+- The queue above the message box now shows “消息队列” and the number of waiting messages. 输入框上方的队列标题简化为「消息队列 · N 条」。
 - Project permission flags and `--single-workspace` require a path. Use `trees . --write` for the current directory. 项目权限选项和 `--single-workspace` 需要明确指定目录。允许写入当前目录时用 `trees . --write`。
 - Before restarting for an upgrade, Trees saves the open projects and your place. If the save fails, the service keeps running. 升级重启前先保存打开的项目和浏览位置。保存失败时取消升级，后台继续运行。
 - Trees opens sessions in the current storage format only. Unsupported files are left untouched. Trees 只打开当前存储格式的会话。遇到不支持的格式会保留原文件，不自动迁移。

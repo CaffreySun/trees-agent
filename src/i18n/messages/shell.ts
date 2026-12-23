@@ -122,9 +122,6 @@ const en = {
   'shell.home.noRecent': 'No recent projects',
   'shell.home.noOpenProject': 'No open projects',
 
-  'shell.history.older': 'Earlier',
-  'shell.history.newer': 'Newer',
-  'shell.history.latest': 'Latest',
   'shell.history.origin.fork': 'Forked from “{branch}”',
   'shell.history.origin.start': 'Created from the start of “{branch}”',
   'shell.history.origin.title': 'Fork source',
@@ -136,7 +133,6 @@ const en = {
   'shell.history.using': 'Using',
   'shell.history.thinking': ' · Thinking {level}',
   'shell.history.viewNew': 'View new messages',
-  'shell.history.backToLatest': 'Back to latest',
   'shell.history.archiveTip': 'Archived sessions are read-only. Unarchive to keep working.',
 
   'shell.context.current': 'Current context',
@@ -337,9 +333,6 @@ const zhCN: Record<ShellKey, Message> = {
   'shell.home.noRecent': '暂无最近项目',
   'shell.home.noOpenProject': '暂无打开的项目',
 
-  'shell.history.older': '较早',
-  'shell.history.newer': '较新',
-  'shell.history.latest': '最新',
   'shell.history.origin.fork': '从「{branch}」分叉',
   'shell.history.origin.start': '从「{branch}」的会话起点创建',
   'shell.history.origin.title': '分叉出处',
@@ -350,7 +343,6 @@ const zhCN: Record<ShellKey, Message> = {
   'shell.history.using': '本轮使用',
   'shell.history.thinking': ' · 思考 {level}',
   'shell.history.viewNew': '查看新消息',
-  'shell.history.backToLatest': '回到最新',
   'shell.history.archiveTip': '归档会话只读，取消归档后可继续工作。',
 
   'shell.context.current': '当前上下文',

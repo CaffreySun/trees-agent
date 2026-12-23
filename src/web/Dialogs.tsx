@@ -1,8 +1,7 @@
 import { Check, ChevronRight, GitFork, Search, Send } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import type { Delivery, Hit, Place, ReadResult, Replacement } from '../core/index.ts'
-import { request } from './client.ts'
-import { PageActions } from './History.tsx'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { Delivery, Hit, Line, Place, ReadResult, Replacement } from '../core/index.ts'
+import { describe, request } from './client.ts'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { providerLabel } from './locale.ts'
@@ -147,57 +146,212 @@ export function SearchRecords() {
     </Modal>
   )
 }
+type HistoryView = { source: string; lines: Line[]; start: number; total: number }
+function fromPage(page: Page): HistoryView {
+  return { source: page.source, lines: page.lines, start: page.start, total: page.total }
+}
+function sourceQuery(source: string, segment: string | undefined, around?: string) {
+  return {
+    kind: 'history',
+    selection: segment ? { source } : { contextOf: source },
+    ...(segment ? { segment } : {}),
+    limit: 40,
+    ...(around ? { around } : {}),
+  }
+}
 function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
   const tr = useT()
   const { read, snapshot: s, edit, writable, visit } = useTree()
+  const readRef = useRef(read)
+  readRef.current = read
   const [segment, limitTo] = useState(q.segment)
-  const [position, set] = useState<{ before?: string; after?: string; around?: string }>({
-    around: q.record ?? undefined,
-  })
-  const { value: page, error } = useLoad<Page>(JSON.stringify([q.source, segment, position]), (signal) =>
-    read(
-      {
-        kind: 'history',
-        selection: segment ? { source: q.source } : { contextOf: q.source },
-        segment,
-        limit: 40,
-        ...position,
-      },
-      signal,
-    ),
-  )
-  const b = s.branches.find((x) => x.id === q.branch)
-  const source = page?.source ?? q.source
-  const current = b?.source === source
+  const queryKey = q.source + '/' + (segment ?? '')
+  const [loaded, setLoaded] = useState<{ key: string; view: HistoryView } | undefined>()
+  const view = loaded?.key === queryKey ? loaded.view : undefined
+  const viewRef = useRef(view)
+  const [error, fail] = useState<string | undefined>()
   const [focus, select] = useState(q.record)
   const host = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const alive = useRef(true)
+  const gen = useRef(0)
+  const busy = useRef(false)
+  const pending = useRef<{ id: string; top: number } | undefined>(undefined)
+  const focusScroll = useRef(false)
+  const check = useRef(() => {})
   useEffect(() => {
-    if (!page) return
-    const row = host.current?.querySelector('.found') ?? host.current
-    if (row) row.scrollIntoView({ block: 'nearest' })
-  }, [page])
-  const chosen = segment ? page?.lines[0] : page?.lines.find((x) => x.id === focus)
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  useEffect(() => {
+    const current = ++gen.current
+    const controller = new AbortController()
+    let stopped = false
+    busy.current = true
+    viewRef.current = undefined
+    setLoaded(undefined)
+    fail(undefined)
+    pending.current = undefined
+    focusScroll.current = false
+    if (q.record === null) {
+      busy.current = false
+      return () => {
+        stopped = true
+        controller.abort()
+        if (gen.current === current) gen.current++
+      }
+    }
+    readRef
+      .current<Page>(sourceQuery(q.source, segment, q.record ?? undefined), controller.signal)
+      .then((page) => {
+        if (stopped || !alive.current || gen.current !== current) return
+        const next = fromPage(page)
+        viewRef.current = next
+        focusScroll.current = true
+        setLoaded({ key: queryKey, view: next })
+      })
+      .catch((e) => {
+        if (stopped || !alive.current || gen.current !== current) return
+        fail(describe(e))
+      })
+      .finally(() => {
+        if (!stopped && gen.current === current) busy.current = false
+      })
+    return () => {
+      stopped = true
+      controller.abort()
+      if (gen.current === current) gen.current++
+    }
+  }, [q.source, q.record, segment, queryKey])
+  function anchorAt() {
+    const scroller = content.current
+    const body = host.current
+    if (!scroller || !body) return
+    const top = scroller.getBoundingClientRect().top
+    const visible = Array.from(body.querySelectorAll<HTMLElement>('[data-record]')).find(
+      (x) => x.getBoundingClientRect().bottom > top,
+    )
+    const id = visible?.dataset.record
+    pending.current = visible && id ? { id, top: visible.getBoundingClientRect().top - top } : undefined
+  }
+  function loadEdge(side: 'older' | 'newer') {
+    if (busy.current) return
+    const current = viewRef.current
+    if (!current?.lines.length) return
+    if (side === 'older' ? current.start === 0 : current.start + current.lines.length >= current.total)
+      return
+    const first = current.lines[0].id
+    const last = current.lines.at(-1)?.id
+    if (!first || !last) return
+    const generation = gen.current
+    const query = {
+      ...sourceQuery(q.source, segment),
+      ...(side === 'older' ? { before: first } : { after: last }),
+    }
+    busy.current = true
+    let applied = false
+    if (side === 'older') anchorAt()
+    read<Page>(query)
+      .then((page) => {
+        if (!alive.current || gen.current !== generation) return
+        const now = viewRef.current
+        if (!now || now.lines[0]?.id !== first || now.lines.at(-1)?.id !== last) return
+        if (side === 'older') {
+          if (page.end !== now.start) return
+          const known = new Set(now.lines.map((x) => x.id))
+          const older = page.lines.filter((x) => !known.has(x.id))
+          if (!older.length) return
+          const next = {
+            source: page.source,
+            lines: [...older, ...now.lines],
+            start: page.start,
+            total: page.total,
+          }
+          viewRef.current = next
+          applied = true
+          setLoaded({ key: queryKey, view: next })
+        } else {
+          if (page.start !== now.start + now.lines.length) return
+          const known = new Set(now.lines.map((x) => x.id))
+          const newer = page.lines.filter((x) => !known.has(x.id))
+          if (!newer.length) return
+          const next = {
+            source: page.source,
+            lines: [...now.lines, ...newer],
+            start: now.start,
+            total: page.total,
+          }
+          viewRef.current = next
+          applied = true
+          setLoaded({ key: queryKey, view: next })
+        }
+        fail(undefined)
+      })
+      .catch((e) => {
+        if (!alive.current || gen.current !== generation) return
+        fail(describe(e))
+      })
+      .finally(() => {
+        if (side === 'older' && !applied) pending.current = undefined
+        if (gen.current === generation) busy.current = false
+      })
+  }
+  check.current = () => {
+    const scroller = content.current
+    const current = viewRef.current
+    if (!scroller || !current || busy.current || !current.lines.length) return
+    const olderAvailable = current.start > 0
+    const newerAvailable = current.start + current.lines.length < current.total
+    const nearTop = scroller.scrollTop <= 80
+    const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 80
+    if (nearTop && olderAvailable) loadEdge('older')
+    else if (nearBottom && newerAvailable) loadEdge('newer')
+  }
+  useLayoutEffect(() => {
+    const scroller = content.current
+    const body = host.current
+    if (!scroller || !body || !view) return
+    if (pending.current) {
+      const saved = pending.current
+      pending.current = undefined
+      const node = body.querySelector<HTMLElement>('[data-record="' + CSS.escape(saved.id) + '"]')
+      if (node) {
+        const delta = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - saved.top
+        if (Math.abs(delta) > 0.5) scroller.scrollTop += delta
+      }
+    } else if (focusScroll.current) {
+      focusScroll.current = false
+      const row = body.querySelector('.found') ?? body
+      row.scrollIntoView({ block: 'nearest' })
+    }
+    check.current()
+  }, [view])
+  const b = s.branches.find((x) => x.id === q.branch)
+  const source = view?.source ?? q.source
+  const current = b?.source === source
+  const chosen = segment ? view?.lines[0] : view?.lines.find((x) => x.id === focus)
   const range = { source, first: chosen?.segment }
   return (
-    <Modal title={q.title ?? tr('composer.source.title')} wide>
+    <Modal
+      title={q.title ?? tr('composer.source.title')}
+      wide
+      contentRef={content}
+      onContentScroll={() => check.current()}
+    >
       <div className="inspect-head">
         <div className="row wrap">
           <b>{lookup(s, q.branch)}</b>
           <small>
             {tr(current ? 'composer.source.current' : 'composer.source.history')}
             {segment
-              ? page && ' · ' + tr('common.records.count', { count: page.total })
+              ? view && ' · ' + tr('common.records.count', { count: view.total })
               : ' · ' + short(source)}
           </small>
           <span className="grow" />
           {segment && (
-            <button
-              type="button"
-              onClick={() => {
-                set({ around: q.record ?? undefined })
-                limitTo(undefined)
-              }}
-            >
+            <button type="button" onClick={() => limitTo(undefined)}>
               {tr('composer.source.viewContext')}
             </button>
           )}
@@ -228,15 +382,14 @@ function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
             )}
           </div>
         )}
-        {page && q.record !== null && <PageActions page={page} load={set} />}
       </div>
       <div ref={host} className="source-view">
-        {q.record === null ? null : !page ? (
+        {q.record === null ? null : !view ? (
           <Load error={error} />
         ) : (
-          page.lines.map((r, i) => (
+          view.lines.map((r, i) => (
             <div key={r.id}>
-              {!segment && r.segment !== page.lines[i - 1]?.segment && (
+              {!segment && r.segment !== view.lines[i - 1]?.segment && (
                 <button
                   type="button"
                   className="segment-link"
@@ -257,6 +410,7 @@ function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
             </div>
           ))
         )}
+        {error && view && <Load error={error} />}
       </div>
     </Modal>
   )
@@ -396,23 +550,162 @@ function DeliveryDialog({ id }: { id: string }) {
   )
 }
 
+type ResultPart = { start: number; end: number; text: string }
+type ResultPage = { start: number; end: number; total: number; text: string; truncated?: boolean }
 function ResultDialog({ query: q }: { query: Extract<Inspect, { kind: 'result' }> }) {
   const tr = useT()
   const { read } = useTree()
-  const [offset, move] = useState(q.start ?? 0)
-  const length = q.end !== undefined && q.start !== undefined ? Math.min(65536, q.end - q.start) : 8192
-  const { value, error } = useLoad<{
-    start: number
-    end: number
-    total: number
-    text: string
-    truncated?: boolean
-  }>(q.record + '/' + q.result + '/' + offset, (signal) =>
-    read({ kind: 'result', record: q.record, result: q.result, offset, length }, signal),
-  )
+  const readRef = useRef(read)
+  readRef.current = read
+  const initialOffset = q.start ?? 0
+  const [parts, setParts] = useState<ResultPart[]>([])
+  const [total, setTotal] = useState<number | undefined>()
+  const [truncated, setTruncated] = useState(false)
+  const [error, fail] = useState<string | undefined>()
+  const partsRef = useRef(parts)
+  const range = useRef({ start: initialOffset, end: initialOffset, total: initialOffset, loaded: false })
+  const pre = useRef<HTMLPreElement>(null)
+  const alive = useRef(true)
+  const gen = useRef(0)
+  const busy = useRef(false)
+  const pendingPrepend = useRef(false)
+  const previousHeight = useRef(0)
+  const check = useRef(() => {})
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  useEffect(() => {
+    const current = ++gen.current
+    const controller = new AbortController()
+    let stopped = false
+    const offset = q.start ?? 0
+    const length = q.end !== undefined && q.start !== undefined ? Math.min(65536, q.end - q.start) : 8192
+    busy.current = true
+    partsRef.current = []
+    setParts([])
+    range.current = { start: offset, end: offset, total: offset, loaded: false }
+    setTotal(undefined)
+    setTruncated(false)
+    fail(undefined)
+    pendingPrepend.current = false
+    readRef
+      .current<ResultPage>(
+        {
+          kind: 'result',
+          record: q.record,
+          result: q.result,
+          offset,
+          length,
+        },
+        controller.signal,
+      )
+      .then((page) => {
+        if (stopped || !alive.current || gen.current !== current) return
+        const part = { start: page.start, end: page.end, text: page.text }
+        partsRef.current = [part]
+        range.current = { start: page.start, end: page.end, total: page.total, loaded: true }
+        setParts([part])
+        setTotal(page.total)
+        setTruncated(!!page.truncated)
+      })
+      .catch((e) => {
+        if (stopped || !alive.current || gen.current !== current) return
+        fail(describe(e))
+      })
+      .finally(() => {
+        if (!stopped && gen.current === current) busy.current = false
+      })
+    return () => {
+      stopped = true
+      controller.abort()
+      if (gen.current === current) gen.current++
+    }
+  }, [q.record, q.result, q.start, q.end])
+  function loadEdge(side: 'older' | 'newer') {
+    if (busy.current) return
+    const now = range.current
+    if (!now.loaded) return
+    if (side === 'older' ? now.start <= 0 : now.end >= now.total) return
+    const current = gen.current
+    const offset = side === 'older' ? Math.max(0, now.start - 8192) : now.end
+    const length = side === 'older' ? now.start - offset : Math.min(8192, now.total - now.end)
+    if (length <= 0) return
+    busy.current = true
+    const prevStart = now.start
+    const prevEnd = now.end
+    let applied = false
+    if (side === 'older' && pre.current) {
+      pendingPrepend.current = true
+      previousHeight.current = pre.current.scrollHeight
+    }
+    read<ResultPage>({
+      kind: 'result',
+      record: q.record,
+      result: q.result,
+      offset,
+      length,
+    })
+      .then((page) => {
+        if (!alive.current || gen.current !== current) return
+        const latest = range.current
+        if (latest.start !== prevStart || latest.end !== prevEnd) return
+        if (side === 'older') {
+          if (page.end !== latest.start || page.start >= latest.start) return
+          const part = { start: page.start, end: page.end, text: page.text }
+          const next = [part, ...partsRef.current]
+          partsRef.current = next
+          range.current = { ...latest, start: page.start, total: page.total }
+          setParts(next)
+          setTotal(page.total)
+          if (page.truncated) setTruncated(true)
+        } else {
+          if (page.start !== latest.end || page.end <= latest.end) return
+          const part = { start: page.start, end: page.end, text: page.text }
+          const next = [...partsRef.current, part]
+          partsRef.current = next
+          range.current = { ...latest, end: page.end, total: page.total }
+          setParts(next)
+          setTotal(page.total)
+          if (page.truncated) setTruncated(true)
+        }
+        applied = true
+        fail(undefined)
+      })
+      .catch((e) => {
+        if (!alive.current || gen.current !== current) return
+        fail(describe(e))
+      })
+      .finally(() => {
+        if (side === 'older' && !applied) pendingPrepend.current = false
+        if (gen.current === current) busy.current = false
+      })
+  }
+  check.current = () => {
+    const scroller = pre.current
+    const now = range.current
+    if (!scroller || !now.loaded || busy.current) return
+    const nearTop = scroller.scrollTop <= 80
+    const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 80
+    if (nearTop && now.start > 0) loadEdge('older')
+    else if (nearBottom && now.end < now.total) loadEdge('newer')
+  }
+  useLayoutEffect(() => {
+    const scroller = pre.current
+    if (!scroller || !parts.length) return
+    if (pendingPrepend.current) {
+      pendingPrepend.current = false
+      scroller.scrollTop += scroller.scrollHeight - previousHeight.current
+    }
+  }, [parts])
+  const start = parts[0]?.start ?? initialOffset
+  const end = parts.at(-1)?.end ?? initialOffset
+  const text = parts.map((part) => part.text).join('')
   return (
     <Modal title={tr('composer.result.title')} wide>
-      {!value ? (
+      {!parts.length ? (
         <Load error={error} />
       ) : (
         <>
@@ -420,32 +713,37 @@ function ResultDialog({ query: q }: { query: Extract<Inspect, { kind: 'result' }
             {tr('composer.result.meta', {
               record: short(q.record),
               result: q.result,
-              total: value.total,
+              total: total ?? 0,
             })}
           </p>
           <div className="row wrap">
-            <button type="button" disabled={!offset} onClick={() => move(0)}>
-              {tr('composer.result.first')}
-            </button>
-            <button type="button" disabled={!offset} onClick={() => move(Math.max(0, offset - length))}>
-              {tr('composer.result.previous')}
-            </button>
             <small>
-              {value.total ? offset + 1 : 0} – {value.end}
+              {total ? start + 1 : 0} – {end}
             </small>
-            <button type="button" disabled={value.end >= value.total} onClick={() => move(value.end)}>
-              {tr('composer.result.next')}
-            </button>
             <span className="grow" />
-            <CopyText text={value.text} />
+            <CopyText text={text} />
           </div>
           {q.end !== undefined && q.start !== undefined && (
             <p className="muted">{tr('composer.result.range', { start: q.start + 1, end: q.end })}</p>
           )}
-          {value.truncated && <p className="negative">{tr('composer.result.truncated')}</p>}
-          <pre key={offset} className="raw">
-            {value.text || tr('composer.result.empty')}
+          {truncated && <p className="negative">{tr('composer.result.truncated')}</p>}
+          <pre
+            ref={pre}
+            className="raw result-text"
+            onScroll={() => check.current()}
+            onWheel={(e) => {
+              const scroller = pre.current
+              const now = range.current
+              if (!scroller || !now.loaded || busy.current) return
+              const nearTop = scroller.scrollTop <= 80
+              const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 80
+              if (e.deltaY < 0 && nearTop && now.start > 0) loadEdge('older')
+              else if (e.deltaY > 0 && nearBottom && now.end < now.total) loadEdge('newer')
+            }}
+          >
+            {text || tr('composer.result.empty')}
           </pre>
+          {error && <Load error={error} />}
         </>
       )}
     </Modal>

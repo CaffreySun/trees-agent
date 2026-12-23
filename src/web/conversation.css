@@ -41,16 +41,6 @@
   max-width: 370px;
   line-height: 1.8;
 }
-.paging {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  margin: 6px auto;
-  gap: 6px;
-}
-.paging button {
-  font-size: 12px;
-}
 .segment-boundary {
   border: none;
   border-top: 1px solid var(--line);
@@ -186,6 +176,10 @@
   max-width: 100%;
   max-height: 50vh;
   tab-size: 2;
+}
+.modal pre.result-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .reading pre code,
 .modal pre code {

@@ -328,10 +328,12 @@ export interface Token {
 }
 export function trigger(draft: Input, caret: number): Token | undefined {
   const text = draft.text.slice(0, caret)
-  // A path separator, repeated trigger, or ./ in a relative path stays literal.
-  const found = /(?:^|\s|(?![@/\\]|\.[/])\p{P})([@/])([^\s/@]*)$/u.exec(text)
+  // Unicode punctuation includes _ and -, which commonly end a directory
+  // name or the local part of an address. Keep those separators literal.
+  const found = /(?:^|\s|(?![@/\\_-]|\.[/])\p{P})([@/])([^\s/@]*)$/u.exec(text)
   if (!found) return
   const start = caret - found[2].length - 1
+  if (found[1] === '/' && /\b[a-z]:$/i.test(text.slice(0, start))) return
   if (draft.mentions?.some((m) => m.span && m.span[0] <= start && start < m.span[1])) return
   return { symbol: found[1] as Token['symbol'], query: found[2], start, end: caret }
 }

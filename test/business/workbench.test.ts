@@ -58,11 +58,27 @@ test('输入法候选按光标前文本识别，路径和邮箱留在正文。�
     '请查@接',
     '文档/说明.md',
     '用户@域名.com',
+    'user_@example.com',
+    '用户-@域名.com',
+    '文档-/说明.md',
+    '请查 src_/说明.md',
+    '文件 C:/说明.md',
+    'C:/',
     './目录',
     '../文件',
   ])
     assert.equal(trigger({ text }, text.length), undefined)
-  for (const lead of ['', '请查 ', '请查\n', '请查，', '请查：', '请查「', 'check,', 'check(']) {
+  for (const lead of [
+    '',
+    '请查 ',
+    '请查\n',
+    '请查，',
+    '请查：',
+    '请查「',
+    'check,',
+    'check(',
+    'check:',
+  ]) {
     for (const symbol of ['@', '/']) {
       const text = lead + symbol + '查'
       assert.equal(trigger({ text }, text.length)?.start, lead.length)

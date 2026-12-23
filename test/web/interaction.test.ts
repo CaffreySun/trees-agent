@@ -13,7 +13,14 @@ test('中文路径、邮箱和紧跟汉字的 @ 原样发送，空格或标点�
   const page = await window()
   const input = page.getByRole('textbox', { name: '消息', exact: true })
   const menu = page.locator('.suggestions')
-  const lines = ['请比较 文档/说明.md', '请核对 用户@域名.com', '请给@复查']
+  const lines = [
+    '请比较 文档/说明.md',
+    '请核对 用户@域名.com',
+    '请给@复查',
+    '请查 user_@example.com',
+    '请查 文档-/说明.md',
+    '请查 C:/说明.md',
+  ]
   for (const [i, line] of lines.entries()) {
     await input.fill(line)
     assert.equal(await menu.count(), 0)

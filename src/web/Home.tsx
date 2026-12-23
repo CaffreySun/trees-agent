@@ -1,4 +1,5 @@
 import { FolderPlus, PanelLeft, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react'
+import { useT } from './i18n.tsx'
 import { Sidebar } from './Navigation.tsx'
 import { LastProject, OpenProject, type ProjectControls, Recent, reopenTrusted } from './Projects.tsx'
 import { Settings } from './Settings.tsx'
@@ -6,6 +7,7 @@ import { Icon, Mark, type Site, useDialogs } from './ui.tsx'
 
 export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site, 'left' | 'setLeft'>) {
   const { open } = useDialogs()
+  const tr = useT()
   const { directory, online } = controls
   const settings = directory.global
   const last = directory.recent[0]
@@ -27,7 +29,7 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
       onClick={() => open(<OpenProject controls={controls} />)}
     >
       <FolderPlus />
-      添加项目
+      {tr('shell.nav.addProject')}
     </button>
   )
   const models = settings && (
@@ -38,12 +40,12 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
       onClick={() => open(<Settings initial="models" />)}
     >
       <SlidersHorizontal />
-      {settings.connections.length ? '管理模型' : '配置模型'}
+      {settings.connections.length ? tr('shell.model.manage') : tr('shell.model.configure')}
     </button>
   )
   const offline = !online && (
     <p className="muted" role="status">
-      正在连接本机服务…
+      {tr('shell.home.connecting')}
     </p>
   )
   if (directory.single || directory.firstRun)
@@ -54,21 +56,21 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
             <Mark />
             <span className="grow" />
             {settings && (
-              <Icon label="设置" onClick={configure}>
+              <Icon label={tr('shell.nav.settings')} onClick={configure}>
                 <SettingsIcon />
               </Icon>
             )}
           </header>
           {directory.single ? (
             <>
-              <h1>项目暂时不可用</h1>
-              <p>请核对原目录，然后在启动终端停止并重新打开。</p>
+              <h1>{tr('shell.home.projectUnavailable')}</h1>
+              <p>{tr('shell.home.projectUnavailableHint')}</p>
               {recent}
             </>
           ) : (
             <>
-              <h1>打开一个项目</h1>
-              <p className="muted">选择一个你信任的本机文件夹，创建会话、管理分支。</p>
+              <h1>{tr('shell.home.openProject')}</h1>
+              <p className="muted">{tr('shell.home.openProjectHint')}</p>
               <div className="home-actions row wrap">
                 {add('primary grow')}
                 {models}
@@ -81,7 +83,7 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
     )
 
   const toggle = (
-    <Icon label="切换导航" className="welcome-nav" onClick={() => setLeft(!left)}>
+    <Icon label={tr('app.welcome.nav')} className="welcome-nav" onClick={() => setLeft(!left)}>
       <PanelLeft />
     </Icon>
   )
@@ -89,7 +91,7 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
     <>
       <header className="row">
         {!left && toggle}
-        <strong>工作区</strong>
+        <strong>{tr('shell.nav.workspace')}</strong>
         <span className="grow" />
         {add(left && !last ? 'add-project mobile-only' : 'add-project')}
       </header>
@@ -97,11 +99,11 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
         {recent}
         {directory.workbench?.unavailable && (
           <p role="alert" className="negative">
-            无法读取或保存工作台位置，请检查数据目录中的 workbench.json。
+            {tr('app.workbench.locationUnavailable')}
           </p>
         )}
         {!last && !directory.unavailable.length && !directory.recentUnavailable && (
-          <p className="muted">暂无最近项目</p>
+          <p className="muted">{tr('shell.home.noRecent')}</p>
         )}
         {offline}
       </div>
@@ -111,7 +113,7 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
           <span className="grow" />
           <button type="button" onClick={configure}>
             <SettingsIcon />
-            设置
+            {tr('shell.nav.settings')}
           </button>
         </div>
       )}
@@ -134,7 +136,11 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
           ) : (
             <>
               <img src="/icon.svg" width="44" height="44" alt="" />
-              <h1>{directory.unavailable.length ? '项目暂时不可用' : '暂无打开的项目'}</h1>
+              <h1>
+                {directory.unavailable.length
+                  ? tr('shell.home.projectUnavailable')
+                  : tr('shell.home.noOpenProject')}
+              </h1>
               {add('primary')}
             </>
           )}

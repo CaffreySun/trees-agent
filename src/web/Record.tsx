@@ -1,6 +1,7 @@
 import { Ellipsis, GitBranch, GitFork, Layers, Link2, MapPin, Minimize2 } from 'lucide-react'
 import type { Line } from '../core/index.ts'
 import { AttachmentItems } from './Attachments.tsx'
+import { useLocale, useT } from './i18n.tsx'
 import { Rich } from './Rich.tsx'
 import { ToolCalls } from './ToolCalls.tsx'
 import { CopyText, lookup, Mark, Menu, Meta, short, useTree } from './ui.tsx'
@@ -21,17 +22,19 @@ export function RecordView({
   connected?: boolean
 }) {
   const { snapshot: s, branch: b, inspect, edit, writable } = useTree()
+  const tr = useT()
+  const locale = useLocale()
   const user = r.kind === 'message' && r.actor === 'user' && !r.from
   const replacement = r.kind === 'omit' || r.kind === 'summary'
   const branchMessage = r.kind === 'message' && !!r.from
   const name = user
-    ? '你'
+    ? tr('shell.record.you')
     : replacement
       ? r.kind === 'summary'
         ? r.automatic
-          ? '自动压缩摘要'
-          : '压缩摘要'
-        : '主动省略'
+          ? tr('common.context.autoSummary')
+          : tr('common.context.summary')
+        : tr('shell.record.omitted')
       : branchMessage
         ? lookup(s, r.from)
         : 'Trees Agent'
@@ -41,19 +44,19 @@ export function RecordView({
     <>
       {r.executionId && (
         <button type="button" onClick={() => inspect({ kind: 'turn', record: r.id })}>
-          查看本轮输入
+          {tr('shell.record.viewTurn')}
         </button>
       )}
       <button
         type="button"
-        title={'记录 ' + r.id}
-        aria-label={'查看记录位置 ' + short(r.id)}
+        title={tr('shell.record.recordTitle', { id: r.id })}
+        aria-label={tr('shell.record.locationAria', { short: short(r.id) })}
         onClick={() => inspect({ kind: 'locations', record: r.id })}
       >
         <MapPin />
-        {hasTools && '记录位置'}
+        {hasTools && tr('shell.record.location')}
         <time>
-          {new Date(r.created).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+          {new Date(r.created).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
         </time>
       </button>
     </>
@@ -94,11 +97,17 @@ export function RecordView({
         <div className="entry-title">
           {!continued && <b>{name}</b>}
           {branchMessage && (
-            <span className="chip">{r.actor === 'user' ? '用户发送' : 'Agent 发送'}</span>
+            <span className="chip">
+              {r.actor === 'user' ? tr('shell.record.sentByUser') : tr('shell.record.sentByAgent')}
+            </span>
           )}
-          {!continued && r.branch !== b.id && <span className="chip">来自 {lookup(s, r.branch)}</span>}
-          {r.inProgress && !hasTools && <small>进行中</small>}
-          {r.interrupted && <small className="negative">已中断</small>}
+          {!continued && r.branch !== b.id && (
+            <span className="chip">
+              {tr('shell.record.fromBranch', { branch: lookup(s, r.branch) })}
+            </span>
+          )}
+          {r.inProgress && !hasTools && <small>{tr('shell.record.inProgress')}</small>}
+          {r.interrupted && <small className="negative">{tr('shell.record.interrupted')}</small>}
         </div>
         <Meta input={r} />
         <div className="reading">
@@ -109,12 +118,12 @@ export function RecordView({
               onClick={() => r.messageId && inspect({ kind: 'delivery', messageId: r.messageId })}
             >
               <Link2 />
-              原文引用 · {r.attachment.characters} 字
+              {tr('shell.record.quote', { count: r.attachment.characters })}
             </button>
           ) : (
             <>
               {!!r.attachments?.length && (
-                <AttachmentItems attachments={r.attachments} label="消息附件" />
+                <AttachmentItems attachments={r.attachments} label={tr('shell.record.attachments')} />
               )}
               {r.kind === 'response' || r.kind === 'summary'
                 ? r.text && <Rich text={r.text} />
@@ -124,7 +133,7 @@ export function RecordView({
           {hasTools && (
             <ToolCalls line={r} expanded={expanded}>
               {copy}
-              <Menu icon={<Ellipsis />} label="本轮操作">
+              <Menu icon={<Ellipsis />} label={tr('shell.record.turnMenu')}>
                 {history}
               </Menu>
             </ToolCalls>
@@ -141,24 +150,24 @@ export function RecordView({
               onClick={() => r.messageId && inspect({ kind: 'delivery', messageId: r.messageId })}
             >
               <Link2 />
-              查看来源
+              {tr('shell.record.viewSource')}
             </button>
           )}
           {r.reference && (
             <button type="button" onClick={() => inspect({ kind: 'original', record: r.id })}>
               <Link2 />
-              查看原文
+              {tr('shell.record.viewOriginal')}
             </button>
           )}
           {actions && writable && (
             <>
               <button type="button" onClick={() => edit('fork', range)}>
                 <GitFork />
-                分叉
+                {tr('shell.action.fork')}
               </button>
               <button type="button" onClick={() => edit('replace', range)}>
                 <Minimize2 />
-                压缩
+                {tr('shell.action.compress')}
               </button>
             </>
           )}

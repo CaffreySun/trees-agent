@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Line } from '../core/index.ts'
 import { Composer } from './Composer.tsx'
 import { Fault } from './client.ts'
+import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { RecordView } from './Record.tsx'
 import { levelText } from './thinking.ts'
@@ -27,6 +28,7 @@ export function PageActions({
   page: Page
   load: (p: { before?: string; after?: string }) => void
 }) {
+  const tr = useT()
   if (!page.lines.length || (!page.start && page.total === page.end)) return null
   return (
     <div className="paging">
@@ -36,7 +38,7 @@ export function PageActions({
         onClick={() => load({ before: page.lines[0].id })}
       >
         <ChevronLeft />
-        较早
+        {tr('shell.history.older')}
       </button>
       <small>
         {page.start + 1} – {page.end} / {page.total}
@@ -46,17 +48,18 @@ export function PageActions({
         disabled={page.end === page.total}
         onClick={() => load({ after: page.lines.at(-1)?.id })}
       >
-        较新
+        {tr('shell.history.newer')}
         <ChevronRight />
       </button>
       <button type="button" disabled={page.end === page.total} onClick={() => load({})}>
-        最新
+        {tr('shell.history.latest')}
       </button>
     </div>
   )
 }
 function Context() {
   const { branch: b, snapshot: s, writable, read, edit, inspect } = useTree()
+  const tr = useT()
   const { value, error } = useLoad<{ source: string; segments: Segment[] }>(
     b.id,
     (signal) => read({ kind: 'segments', source: b.source }, signal),
@@ -89,16 +92,18 @@ function Context() {
       <div className="selection-bar">
         <div className="content-width">
           <div className="row wrap">
-            <h2>当前上下文</h2>
+            <h2>{tr('shell.context.current')}</h2>
             {value && (
               <small role="status" className={selected.length ? 'accent' : undefined}>
-                {selected.length ? '已选 ' + recordCount(selected) : recordCount(rows)}
+                {selected.length
+                  ? tr('shell.context.selected', { records: recordCount(selected) })
+                  : recordCount(rows)}
               </small>
             )}
             <span className="grow" />
             <button type="button" onClick={() => inspect({ kind: 'replacements', branch: b.id })}>
               <History />
-              替换历史
+              {tr('shell.action.replacements')}
             </button>
           </div>
           {!s.info.archived && (
@@ -111,7 +116,7 @@ function Context() {
                   end(rows.at(-1)?.id ?? '')
                 }}
               >
-                全选
+                {tr('shell.context.selectAll')}
               </button>
               <button
                 type="button"
@@ -121,11 +126,11 @@ function Context() {
                   end('')
                 }}
               >
-                清除
+                {tr('shell.context.clear')}
               </button>
               {rows.length > 1 && selected.length < 2 && (
                 <small className="selection-help">
-                  {selected.length ? '再勾选一处即可连续选择' : '勾选首尾可连续选择'}
+                  {selected.length ? tr('shell.context.selectSecond') : tr('shell.context.selectEnds')}
                 </small>
               )}
               <span className="grow" />
@@ -136,7 +141,7 @@ function Context() {
                 onClick={() => edit('sendSummary', range)}
               >
                 <Send />
-                发送摘要
+                {tr('shell.action.sendSummary')}
               </button>
               <button
                 type="button"
@@ -145,7 +150,7 @@ function Context() {
                 onClick={() => edit('replace', range)}
               >
                 <Minimize2 />
-                压缩
+                {tr('shell.action.compress')}
               </button>
             </div>
           )}
@@ -156,7 +161,7 @@ function Context() {
           {!value ? (
             <Load error={error} />
           ) : !rows.length ? (
-            <p className="muted">当前上下文为空</p>
+            <p className="muted">{tr('shell.context.empty')}</p>
           ) : (
             rows.map((r, n) => (
               <section key={r.id} className={'segment-row' + (checked.has(r.id) ? ' chosen' : '')}>
@@ -164,7 +169,7 @@ function Context() {
                   {!s.info.archived && (
                     <input
                       type="checkbox"
-                      aria-label={'选择 ' + labels[n].choice}
+                      aria-label={tr('shell.context.selectAria', { choice: labels[n].choice })}
                       checked={checked.has(r.id)}
                       onChange={() => toggle(r.id)}
                     />
@@ -184,23 +189,23 @@ function Context() {
                         source,
                         record: r.first,
                         segment: r.id,
-                        title: '上下文记录',
+                        title: tr('shell.context.recordTitle'),
                       })
                     }
                   >
                     <List />
-                    查看 {r.count} 条记录
+                    {tr('shell.context.viewRecords', { count: r.count })}
                   </button>
                   {writable && (
                     <button type="button" onClick={() => edit('fork', { source, first: r.id })}>
                       <GitFork />
-                      从这里分叉
+                      {tr('shell.context.forkHere')}
                     </button>
                   )}
                   {r.running && (
                     <small className="row accent">
                       <LoaderCircle className="spin" />
-                      响应中
+                      {tr('shell.context.responding')}
                     </small>
                   )}
                 </div>
@@ -231,6 +236,7 @@ const positions = new Map<
 >()
 function Chat() {
   const { snapshot: s, branch: b, space, read, inspect } = useTree()
+  const tr = useT()
   const scroll = useRef<HTMLDivElement>(null)
   const [{ cursor, visit }, load] = useState<{ cursor: Offset; visit: number }>(() => ({
     cursor: positions.get(b.id)?.cursor ?? {},
@@ -354,10 +360,15 @@ function Chat() {
               <button
                 className="origin"
                 type="button"
-                onClick={() => b.origin && inspect({ kind: 'source', ...b.origin, title: '分叉出处' })}
+                onClick={() =>
+                  b.origin &&
+                  inspect({ kind: 'source', ...b.origin, title: tr('shell.history.origin.title') })
+                }
               >
                 <GitBranch />
-                从「{lookup(s, b.origin.branch)}」{b.origin.record ? '分叉' : '的会话起点创建'}
+                {b.origin.record
+                  ? tr('shell.history.origin.fork', { branch: lookup(s, b.origin.branch) })
+                  : tr('shell.history.origin.start', { branch: lookup(s, b.origin.branch) })}
               </button>
             )}
             {!page ? (
@@ -371,8 +382,8 @@ function Chat() {
                     <h2>{lookup(s, b.id)}</h2>
                     <p className="muted">
                       {s.info.archived
-                        ? '没有已写入的消息。'
-                        : '点 + 添加引用、命令或技能，也能直接输入 @ 或 /。'}
+                        ? tr('shell.history.emptyArchived')
+                        : tr('shell.history.emptyHint')}
                     </p>
                   </div>
                 )}
@@ -403,18 +414,17 @@ function Chat() {
               <p className="muted row waiting" role="status">
                 <LoaderCircle className="spin" />
                 {b.retry
-                  ? '模型暂时未响应，等待 ' +
-                    b.retry.seconds +
-                    ' 秒后重试（' +
-                    b.retry.attempt +
-                    '/' +
-                    b.retry.count +
-                    '）'
+                  ? tr('shell.history.retry', {
+                      seconds: b.retry.seconds,
+                      attempt: b.retry.attempt,
+                      count: b.retry.count,
+                    })
                   : busy
-                    ? '等待模型响应'
-                    : '本轮使用'}{' '}
+                    ? tr('shell.history.waitingModel')
+                    : tr('shell.history.using')}{' '}
                 · {modelTitle(space, b.executionModel)}
-                {b.executionThinking && ' · 思考 ' + levelText[b.executionThinking]}
+                {b.executionThinking &&
+                  tr('shell.history.thinking', { level: levelText[b.executionThinking] })}
               </p>
             )}
             {page && !!page.total && page.end < page.total && <PageActions page={page} load={show} />}
@@ -430,12 +440,12 @@ function Chat() {
             }}
           >
             <ArrowDown />
-            {fresh ? '查看新消息' : '回到最新'}
+            {fresh ? tr('shell.history.viewNew') : tr('shell.history.backToLatest')}
           </button>
         )}
       </div>
       {s.info.archived ? (
-        <div className="archive-tip">归档会话只读，取消归档后可继续工作。</div>
+        <div className="archive-tip">{tr('shell.history.archiveTip')}</div>
       ) : (
         <Composer />
       )}

@@ -1,4 +1,5 @@
 import type { Capacity } from '../core/index.ts'
+import { useLocale, useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { EditModel } from './Models.tsx'
 import type { Connection } from './types.ts'
@@ -15,6 +16,8 @@ function percentage(ratio?: number) {
 export function ContextUsage({ model }: { model: Connection }) {
   const { branch, space, snapshot, read } = useTree()
   const { open } = useDialogs()
+  const tr = useT()
+  const locale = useLocale()
   // A response can grow in place. Read again when the execution finishes,
   // without rebuilding the entire model input for every streamed token.
   const { value, error } = useLoad<Capacity>(
@@ -29,10 +32,10 @@ export function ContextUsage({ model }: { model: Connection }) {
   const percent = percentage(ratio)
   const label =
     !error && !value
-      ? '正在估算上下文'
+      ? tr('shell.usage.estimating')
       : ratio === undefined
-        ? '上下文用量未知'
-        : '上下文已用约 ' + percent
+        ? tr('shell.usage.unknown')
+        : tr('shell.usage.used', { percent })
   return (
     <div className="context-usage">
       <Menu
@@ -62,29 +65,33 @@ export function ContextUsage({ model }: { model: Connection }) {
         {input !== undefined ? (
           <>
             <span className="usage-count">
-              <strong>约 {input.toLocaleString('zh-CN')}</strong>
-              {size ? ' / ' + size.toLocaleString('zh-CN') : ''} tokens
+              <strong>{tr('shell.usage.approx', { value: input.toLocaleString(locale) })}</strong>
+              {size ? ' / ' + size.toLocaleString(locale) : ''} {tr('shell.usage.unit')}
             </span>
             {(reference || !size || model.editable) && (
               <div className="row usage-meta">
-                {reference ? <span>参考 {reference.provider}</span> : !size && <span>窗口大小未知</span>}
+                {reference ? (
+                  <span>{tr('shell.usage.reference', { provider: reference.provider })}</span>
+                ) : (
+                  !size && <span>{tr('shell.usage.noWindow')}</span>
+                )}
                 {model.editable && (
                   <button
                     type="button"
                     className="usage-edit"
-                    aria-label="设置上下文窗口"
+                    aria-label={tr('shell.usage.setWindowLabel')}
                     onClick={() =>
                       open(<EditModel target={model} version={space.version} focusCapacity />)
                     }
                   >
-                    设置窗口
+                    {tr('shell.usage.setWindow')}
                   </button>
                 )}
               </div>
             )}
           </>
         ) : (
-          <span>{error ? '暂时无法估算' : '正在估算…'}</span>
+          <span>{error ? tr('shell.usage.error') : tr('shell.usage.loading')}</span>
         )}
       </Menu>
     </div>

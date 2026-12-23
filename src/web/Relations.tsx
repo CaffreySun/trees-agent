@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useT } from './i18n.tsx'
 import { type Coordinate, directions, geometry } from './state/graph.ts'
 import {
   Icon,
@@ -55,6 +56,7 @@ function arrow(a: Coordinate, b: Coordinate) {
 type View = { scale: number; x: number; y: number }
 function Topology() {
   const { snapshot: s, branch, visit } = useTree()
+  const tr = useT()
   const graph = geometry(s.branches, branch.id)
   const links = directions(s.relations)
   const [filter, choose] = useState('all')
@@ -101,11 +103,15 @@ function Topology() {
   }
   const { width, height } = graph
   return (
-    <Modal wide title="分支拓扑">
+    <Modal wide title={tr('shell.topology.title')}>
       <div className="row wrap graph-actions">
-        <select aria-label="消息连线" value={filter} onChange={(e) => choose(e.target.value)}>
-          <option value="all">全部消息方向</option>
-          <option value="none">隐藏消息连线</option>
+        <select
+          aria-label={tr('shell.topology.links')}
+          value={filter}
+          onChange={(e) => choose(e.target.value)}
+        >
+          <option value="all">{tr('shell.topology.allLinks')}</option>
+          <option value="none">{tr('shell.topology.noLinks')}</option>
           {links.map((l) => (
             <option key={l.key} value={l.key}>
               {lookup(s, l.from)} → {lookup(s, l.to)} · {l.links.length}
@@ -113,17 +119,17 @@ function Topology() {
           ))}
         </select>
         <span className="grow" />
-        <Icon label="缩小" onClick={() => zoom(0.8)}>
+        <Icon label={tr('shell.topology.zoomOut')} onClick={() => zoom(0.8)}>
           <Minus />
         </Icon>
         <small>{Math.round(view.scale * 100)}%</small>
-        <Icon label="放大" onClick={() => zoom(1.25)}>
+        <Icon label={tr('shell.topology.zoomIn')} onClick={() => zoom(1.25)}>
           <Plus />
         </Icon>
-        <Icon label="适应窗口" onClick={() => position(true)}>
+        <Icon label={tr('shell.topology.fit')} onClick={() => position(true)}>
           <Maximize2 />
         </Icon>
-        <Icon label="定位当前" onClick={() => position()}>
+        <Icon label={tr('shell.topology.focus')} onClick={() => position()}>
           <Crosshair />
         </Icon>
       </div>
@@ -192,7 +198,7 @@ function Topology() {
           </svg>
           <span className="graph-node graph-root" style={{ left: graph.root.x, top: graph.root.y }}>
             <span className="cut">{s.info.name}</span>
-            <small>会话起点</small>
+            <small>{tr('common.branch.origin')}</small>
           </span>
           {graph.nodes.map((n) => {
             const b = s.branches.find((x) => x.id === n.id)
@@ -214,13 +220,14 @@ function Topology() {
           })}
         </div>
       </div>
-      <small>实线表示分叉，虚线箭头表示消息方向。拖动画布平移，滚轮缩放。</small>
+      <small>{tr('shell.topology.note')}</small>
     </Modal>
   )
 }
 
 export function Relations({ close }: { close: () => void }) {
   const drawer = useDrawer(1119)
+  const tr = useT()
   const { snapshot: s, branch: b, visit, inspect, writable, edit } = useTree(),
     { open } = useDialogs()
   const [name, set] = useState(''),
@@ -251,18 +258,18 @@ export function Relations({ close }: { close: () => void }) {
         type="button"
         tabIndex={-1}
         className="veil graph-veil"
-        aria-label="收起关系列表"
+        aria-label={tr('shell.relations.hide')}
         onClick={close}
       />
-      <aside ref={drawer} tabIndex={-1} className="relations" aria-label="会话关系">
+      <aside ref={drawer} tabIndex={-1} className="relations" aria-label={tr('shell.relations.aside')}>
         <header className="row">
-          <h2>分支关系</h2>
+          <h2>{tr('shell.relations.title')}</h2>
           <small>{s.branches.length}</small>
           <span className="grow" />
-          <Icon label="打开拓扑图" onClick={() => open(<Topology />)}>
+          <Icon label={tr('shell.relations.openTopology')} onClick={() => open(<Topology />)}>
             <Network />
           </Icon>
-          <Icon label="关闭分支关系" onClick={close}>
+          <Icon label={tr('shell.relations.close')} onClick={close}>
             <X />
           </Icon>
         </header>
@@ -270,19 +277,23 @@ export function Relations({ close }: { close: () => void }) {
           <label className="filter grow">
             <Search />
             <input
-              aria-label="查找分支"
+              aria-label={tr('shell.relations.search')}
               type="search"
-              placeholder="查找分支"
+              placeholder={tr('shell.relations.search')}
               value={name}
               onChange={(e) => set(e.target.value)}
             />
           </label>
-          <select aria-label="分支状态" value={state} onChange={(e) => filter(e.target.value)}>
-            <option value="">全部状态</option>
-            <option value="running">执行中</option>
-            <option value="waiting">等待共享响应</option>
-            <option value="stopped">已停止</option>
-            <option value="idle">空闲</option>
+          <select
+            aria-label={tr('shell.relations.status')}
+            value={state}
+            onChange={(e) => filter(e.target.value)}
+          >
+            <option value="">{tr('shell.relations.allStates')}</option>
+            <option value="running">{tr('common.status.running')}</option>
+            <option value="waiting">{tr('common.status.waiting')}</option>
+            <option value="stopped">{tr('common.status.stopped')}</option>
+            <option value="idle">{tr('common.status.idle')}</option>
           </select>
         </div>
         <div className="relation-scroll">
@@ -291,12 +302,12 @@ export function Relations({ close }: { close: () => void }) {
             {s.info.name}
             <span className="grow" />
             {writable && (
-              <Icon label="新建分支" onClick={() => edit('blank')}>
+              <Icon label={tr('shell.action.newBranch')} onClick={() => edit('blank')}>
                 <Plus />
               </Icon>
             )}
           </div>
-          {rows.length === 0 && <p className="muted">没有匹配的分支</p>}
+          {rows.length === 0 && <p className="muted">{tr('shell.relations.empty')}</p>}
           {rows.map(({ n, branch: x }) => (
             <div
               key={n.id}
@@ -306,7 +317,7 @@ export function Relations({ close }: { close: () => void }) {
               <div className={'row' + (x.id === b.id ? ' selected' : '')}>
                 {!searching && n.children.length ? (
                   <Icon
-                    label={'展开或折叠 ' + x.name}
+                    label={tr('shell.relations.toggle', { name: x.name })}
                     onClick={() =>
                       fold((old) =>
                         old.includes(x.id) ? old.filter((id) => id !== x.id) : [...old, x.id],
@@ -326,7 +337,11 @@ export function Relations({ close }: { close: () => void }) {
                 </button>
               </div>
               {(searching || n.depth > 4) && (
-                <small>上级 · {n.parent ? lookup(s, n.parent) : '会话起点'}</small>
+                <small>
+                  {tr('shell.relations.parent', {
+                    branch: n.parent ? lookup(s, n.parent) : tr('common.branch.origin'),
+                  })}
+                </small>
               )}
             </div>
           ))}
@@ -334,20 +349,23 @@ export function Relations({ close }: { close: () => void }) {
             <button
               type="button"
               className="source-link"
-              onClick={() => b.origin && inspect({ kind: 'source', ...b.origin, title: '分叉来源' })}
+              onClick={() =>
+                b.origin &&
+                inspect({ kind: 'source', ...b.origin, title: tr('shell.relations.originTitle') })
+              }
             >
-              查看分叉来源 · {lookup(s, b.origin.branch)}
+              {tr('shell.relations.origin', { branch: lookup(s, b.origin.branch) })}
             </button>
           )}
           <div className="row section-heading">
-            <h3>分支消息</h3>
+            <h3>{tr('shell.relations.messages')}</h3>
             <span className="grow" />
             <button type="button" onClick={() => open(<Topology />)}>
               <Network />
-              查看拓扑
+              {tr('shell.relations.viewTopology')}
             </button>
           </div>
-          {!links.length && <p className="muted">分支间发出消息后，这里会显示去向和接收位置。</p>}
+          {!links.length && <p className="muted">{tr('shell.relations.noMessages')}</p>}
           {links.map((l) => (
             <details key={l.key} className="way">
               <summary>
@@ -355,7 +373,7 @@ export function Relations({ close }: { close: () => void }) {
                 <span>
                   {lookup(s, l.from)} → {lookup(s, l.to)}
                   <small>
-                    已写入 {l.written} · 排队 {l.queued}
+                    {tr('shell.relations.linkCounts', { written: l.written, queued: l.queued })}
                   </small>
                 </span>
               </summary>
@@ -365,7 +383,7 @@ export function Relations({ close }: { close: () => void }) {
                   key={x.messageId}
                   onClick={() => inspect({ kind: 'delivery', messageId: x.messageId })}
                 >
-                  {short(x.messageId)} · {x.summary ? '摘要 · ' : ''}
+                  {short(x.messageId)} · {x.summary ? tr('shell.relations.summaryPrefix') : ''}
                   {receiptText(x)}
                 </button>
               ))}

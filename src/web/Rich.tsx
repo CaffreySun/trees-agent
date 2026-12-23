@@ -2,10 +2,12 @@ import { ArrowUpRight } from 'lucide-react'
 import { isValidElement, memo, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { type Translator, useT } from './i18n.tsx'
 import { CopyText, Modal, useDialogs } from './ui.tsx'
 
 function Website({ href, children }: { href?: string; children?: ReactNode }) {
   const { open } = useDialogs()
+  const tr = useT()
   const target = href && /^https?:\/\//i.test(href) ? URL.parse(href) : null
   if (!target || target.username || target.password) return <span>{children}</span>
   return (
@@ -16,15 +18,15 @@ function Website({ href, children }: { href?: string; children?: ReactNode }) {
       onClick={() =>
         open(
           <Modal
-            title="确认打开网页"
+            title={tr('shell.rich.openTitle')}
             foot={
               <a className="external" href={target.href} rel="noopener noreferrer" target="_blank">
-                打开网页
+                {tr('shell.rich.openLink')}
                 <ArrowUpRight />
               </a>
             }
           >
-            <p>链接来自模型输出。请核对实际地址，确认信任这个网站再继续。</p>
+            <p>{tr('shell.rich.openNotice')}</p>
             <strong dir="ltr">{target.host}</strong>
             <code className="link-address" dir="ltr">
               {target.href}
@@ -39,6 +41,7 @@ function Website({ href, children }: { href?: string; children?: ReactNode }) {
   )
 }
 function CodeBlock({ children }: { children?: ReactNode }) {
+  const tr = useT()
   if (
     !isValidElement<{ className?: string; children?: ReactNode }>(children) ||
     typeof children.props.children !== 'string'
@@ -48,23 +51,26 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   return (
     <div className="snippet">
       <div className="row">
-        <span>{language ?? '代码'}</span>
+        <span>{language ?? tr('shell.rich.code')}</span>
         <span className="grow" />
-        <CopyText text={children.props.children} label="复制代码" />
+        <CopyText text={children.props.children} label={tr('shell.rich.copyCode')} />
       </div>
       <pre>{children}</pre>
     </div>
   )
 }
-const components: Components = {
-  img: ({ alt }) => <span>{alt || '图片'}</span>,
-  a: Website,
-  pre: CodeBlock,
+function componentsFor(tr: Translator): Components {
+  return {
+    img: ({ alt }) => <span>{alt || tr('shell.rich.image')}</span>,
+    a: Website,
+    pre: CodeBlock,
+  }
 }
 export const Rich = memo(function Rich({ text }: { text: string }) {
+  const tr = useT()
   return (
     <div className="markdown">
-      <Markdown skipHtml remarkPlugins={[remarkGfm]} components={components}>
+      <Markdown skipHtml remarkPlugins={[remarkGfm]} components={componentsFor(tr)}>
         {text}
       </Markdown>
     </div>

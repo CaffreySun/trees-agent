@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import type { Snapshot } from '../protocol/index.ts'
 import { AttachmentItems, useAttachmentInput } from './Attachments.tsx'
 import { command, describe, Fault, request, sessionPath, uncertain } from './client.ts'
+import { useT } from './i18n.tsx'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
 import { failedFiles, type Opening, orderedAttachments, uploadingFiles } from './state/input.ts'
@@ -12,23 +13,32 @@ import { Icon, Modal, useDialogs, useSite } from './ui.tsx'
 export function Access() {
   const { space } = useSite()
   const { open } = useDialogs()
+  const tr = useT()
   const trusted = space.access === 'trusted'
   const title = trusted
-    ? '已信任'
+    ? tr('shell.access.trusted')
     : space.allowShell
-      ? '已启用本机命令'
+      ? tr('shell.access.shell')
       : space.readOnly
-        ? '项目只读'
-        : '项目可读写'
+        ? tr('shell.access.readOnly')
+        : tr('shell.access.readWrite')
+  const tag = trusted
+    ? tr('shell.access.tag.trusted')
+    : space.allowShell
+      ? tr('shell.access.tag.shell')
+      : space.readOnly
+        ? tr('shell.access.tag.readOnly')
+        : tr('shell.access.tag.readWrite')
+  const hint = trusted ? tr('shell.access.trustedTitle') : title
   return (
     <button
       type="button"
       className="access"
       aria-label={title}
       data-shell={space.allowShell && !trusted}
-      data-access={trusted ? '已信任' : space.allowShell ? '命令' : space.readOnly ? '只读' : '可写'}
+      data-access={tag}
       onClick={() => open(<Settings initial="project" />)}
-      title={(trusted ? '已信任 · 可读写文件、直接执行本机命令' : title) + ' · 查看项目权限'}
+      title={tr('common.format.join', { left: hint, right: tr('shell.access.viewPermissions') })}
     >
       {trusted || space.readOnly ? (
         <ShieldCheck />
@@ -44,6 +54,7 @@ export function Access() {
 
 function useOpening(target: Space) {
   const { go, online, refresh, notify, directory, space: active, local, dispatch } = useSite()
+  const tr = useT()
   const space = directory.folders.find((f) => f.space.id === target.id)?.space ?? target
   const workspace = space.id
   const draft = local.openings[workspace] ?? { name: '', task: '' }
@@ -101,7 +112,7 @@ function useOpening(target: Space) {
     refresh()
     if (!first) return
     if (check) {
-      notify('会话已创建，首条消息待核对。')
+      notify(tr('shell.opening.createdCheck'))
       return
     }
     try {
@@ -115,7 +126,7 @@ function useOpening(target: Space) {
       dispatch({ type: 'ack', operationId: child })
     } catch (e) {
       dispatch({ type: uncertain(e) ? 'uncertain' : 'failed', operationId: child })
-      notify(uncertain(e) ? '会话已创建，首条消息待核对。' : describe(e))
+      notify(uncertain(e) ? tr('shell.opening.createdCheck') : describe(e))
     }
   }
 
@@ -133,6 +144,7 @@ function useOpening(target: Space) {
 
 function Choice({ state, onChoose }: { state: ReturnType<typeof useOpening>; onChoose?: () => void }) {
   const { draft, space, selected, prepare } = state
+  const tr = useT()
   const { open } = useDialogs()
   const frozen = !!draft.operationId
   return (
@@ -156,13 +168,18 @@ function Choice({ state, onChoose }: { state: ReturnType<typeof useOpening>; onC
           className="choose-missing"
           onClick={state.configure ?? (() => open(<Settings initial="models" />))}
         >
-          {space.missingDefault ? '调整默认模型' : selected ? '补充密钥' : '配置模型'}
+          {space.missingDefault
+            ? tr('shell.model.adjustDefault')
+            : selected
+              ? tr('shell.model.addKey')
+              : tr('shell.model.configure')}
         </button>
       )}
     </>
   )
 }
 export function CreateSession({ space }: { space: Space }) {
+  const tr = useT()
   const state = useOpening(space)
   const {
     draft: { name, task, operationId },
@@ -174,8 +191,14 @@ export function CreateSession({ space }: { space: Space }) {
   const attach = useAttachmentInput(state.space, state.draft)
   return (
     <Modal
-      title="新建会话"
-      submit={operationId ? '按原请求创建或打开' : first ? '创建并发送' : '创建会话'}
+      title={tr('shell.session.new')}
+      submit={
+        operationId
+          ? tr('shell.session.submit.createResume')
+          : first
+            ? tr('shell.session.submit.createAndSend')
+            : tr('shell.session.submit.create')
+      }
       disabled={disabled}
       onSubmit={create}
     >
@@ -184,25 +207,25 @@ export function CreateSession({ space }: { space: Space }) {
         {space.root}
       </p>
       <label className="field">
-        会话名称
+        {tr('shell.session.name')}
         <input
           data-focus
           value={name}
           maxLength={200}
           readOnly={!!operationId}
           onChange={(e) => prepare({ name: e.target.value })}
-          placeholder="留空用任务开头命名"
+          placeholder={tr('shell.session.namePlaceholder')}
         />
       </label>
       <div className={'field attachment-field' + (attach.dragging ? ' dragging' : '')} {...attach.pass}>
         <label className="field">
-          首条任务（可选）
+          {tr('shell.opening.firstTask')}
           <textarea
             rows={3}
             readOnly={!!operationId}
             value={task}
             onChange={(e) => prepare({ task: e.target.value })}
-            placeholder="留空只创建会话，稍后再发送任务"
+            placeholder={tr('shell.opening.firstTaskPlaceholder')}
           />
         </label>
         <AttachmentItems
@@ -217,11 +240,12 @@ export function CreateSession({ space }: { space: Space }) {
       <div className="row start-choices">
         <Choice state={state} />
       </div>
-      {operationId && <p className="notice">将按同一请求核对创建结果，保留首条任务等待你确认。</p>}
+      {operationId && <p className="notice">{tr('shell.opening.resumeNotice')}</p>}
     </Modal>
   )
 }
 export function QuickStart() {
+  const tr = useT()
   const { space, notify } = useSite()
   const { open } = useDialogs()
   const state = useOpening(space)
@@ -253,13 +277,11 @@ export function QuickStart() {
   }
   return (
     <>
-      {!selected?.available && !operationId && (
-        <p>当前模型不可用，请选择其他模型或调整设置。草稿会保留。</p>
-      )}
+      {!selected?.available && !operationId && <p>{tr('shell.opening.modelUnavailable')}</p>}
       <div className={'starter' + (attach.dragging ? ' dragging' : '')} {...attach.pass}>
         {attach.dragging && (
           <div className="compose-drop" aria-hidden="true">
-            松开以添加附件
+            {tr('shell.opening.dropRelease')}
           </div>
         )}
         <AttachmentItems
@@ -273,11 +295,11 @@ export function QuickStart() {
         <textarea
           ref={taskInput}
           rows={3}
-          aria-label="新会话任务"
+          aria-label={tr('shell.opening.taskLabel')}
           value={task}
           readOnly={busy || !!operationId}
           autoCapitalize="sentences"
-          placeholder="描述你想在这个项目里完成的任务…"
+          placeholder={tr('shell.opening.taskPlaceholder')}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault()
@@ -290,7 +312,9 @@ export function QuickStart() {
           <Choice state={state} onChoose={() => taskInput.current?.focus()} />
           <span className="grow" />
           <Icon
-            label={operationId && !busy ? '核对会话' : '开始任务'}
+            label={
+              operationId && !busy ? tr('shell.opening.checkSession') : tr('shell.opening.startTask')
+            }
             onClick={start}
             disabled={busy || disabled || !first}
             className="send"
@@ -300,9 +324,11 @@ export function QuickStart() {
         </div>
       </div>
       <div className="start-note row">
-        <button aria-label="新建会话" type="button" onClick={review} disabled={busy}>
+        <button aria-label={tr('shell.session.new')} type="button" onClick={review} disabled={busy}>
           <PenLine />
-          <span className="cut">{operationId ? '核对创建结果' : name || '命名或新建空会话'}</span>
+          <span className="cut">
+            {operationId ? tr('shell.opening.checkResult') : name || tr('shell.opening.nameOrEmpty')}
+          </span>
         </button>
       </div>
     </>

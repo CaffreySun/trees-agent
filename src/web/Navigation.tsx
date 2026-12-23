@@ -29,6 +29,7 @@ import type { SessionInfo } from '../sdk/index.ts'
 import { ControlDialog } from './Controls.tsx'
 import { browserLogin, describe, request, sessionPath } from './client.ts'
 import { SearchRecords } from './Dialogs.tsx'
+import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { Access, CreateSession } from './Opening.tsx'
 import { OpenProject as ManagedOpen, ProjectBadge } from './Projects.tsx'
@@ -54,11 +55,18 @@ function OpenProject() {
   const site = useSite()
   const { go, space, refresh, online } = site
   const [directory, set] = useState('')
+  const tr = useT()
   if (site.directory.managed) return <ManagedOpen controls={site} />
+  const access = space.readOnly
+    ? tr('shell.openProject.access.readOnly')
+    : tr('shell.openProject.access.readWrite')
+  const commands = space.allowShell
+    ? tr('shell.openProject.commandsOn')
+    : tr('shell.openProject.commandsOff')
   return (
     <Modal
-      title="打开工作区"
-      submit="信任并打开"
+      title={tr('shell.openProject.title')}
+      submit={tr('shell.openProject.submit')}
       disabled={!directory.trim() || !online}
       onSubmit={async () => {
         const target = await request<Space>('', '/workspaces', {
@@ -70,29 +78,35 @@ function OpenProject() {
       }}
     >
       <label className="field">
-        项目目录
+        {tr('shell.openProject.directory')}
         <input
           data-focus
           required
           value={directory}
           onChange={(e) => set(e.target.value)}
-          placeholder="输入本机项目的绝对路径"
+          placeholder={tr('shell.openProject.directoryPlaceholder')}
         />
       </label>
-      <p className="muted">
-        仅打开可信项目。Agent 将读取项目指令和技能，{space.readOnly ? '只能读取' : '可以读写'}
-        这里的文件，并把任务材料发送给你选择的模型。
-        {space.allowShell
-          ? '本服务允许执行系统命令，命令可能影响目录外的文件。'
-          : '本服务没有启用系统命令。'}
-      </p>
+      <p className="muted">{tr('shell.openProject.notice', { access, commands })}</p>
     </Modal>
   )
 }
 type Life = 'rename' | 'archive' | 'restore' | 'delete'
-const titles = { rename: '重命名会话', archive: '归档会话', restore: '取消归档', delete: '删除会话' }
+const titles = {
+  rename: 'shell.session.rename',
+  archive: 'shell.session.archive',
+  restore: 'shell.session.restore',
+  delete: 'shell.session.delete',
+} as const
+const notices = {
+  delete: 'shell.session.notify.delete',
+  archive: 'shell.session.notify.archive',
+  rename: 'shell.session.notify.rename',
+  restore: 'shell.session.notify.restore',
+} as const
 export function SessionChange({ kind, info }: { kind: Life; info: SessionInfo }) {
   const { space, go, afterDelete, online, refresh, notify } = useSite()
+  const tr = useT()
   const [name, set] = useState(info.name)
   const [op] = useState(() => crypto.randomUUID())
   const base = sessionPath(info.id)
@@ -105,17 +119,17 @@ export function SessionChange({ kind, info }: { kind: Life; info: SessionInfo })
     impact && impact.running.length + impact.queued + impact.waiting.length + impact.pending.length > 0
   const label =
     kind === 'delete'
-      ? '确认永久删除'
+      ? tr('shell.session.submit.delete')
       : kind === 'archive'
         ? busy
-          ? '停止并归档'
-          : '确认归档'
+          ? tr('shell.session.submit.archiveBusy')
+          : tr('shell.session.submit.archive')
         : kind === 'restore'
-          ? '恢复会话'
-          : '保存'
+          ? tr('shell.session.submit.restore')
+          : tr('shell.session.submit.save')
   return (
     <Modal
-      title={titles[kind]}
+      title={tr(titles[kind])}
       submit={label}
       disabled={!online || !!(needs && !impact) || !name.trim()}
       danger={kind === 'delete'}
@@ -133,19 +147,12 @@ export function SessionChange({ kind, info }: { kind: Life; info: SessionInfo })
         refresh()
         if (kind === 'delete') afterDelete(info.id)
         if (kind === 'restore') go(space.id, info.id)
-        notify(
-          {
-            delete: '会话已删除',
-            archive: '会话已归档',
-            rename: '名称已更新',
-            restore: '会话已恢复，已停止的任务仍保持暂停',
-          }[kind],
-        )
+        notify(tr(notices[kind]))
       }}
     >
       {kind === 'rename' ? (
         <label className="field">
-          会话名称
+          {tr('shell.session.name')}
           <input
             data-focus
             required
@@ -162,22 +169,22 @@ export function SessionChange({ kind, info }: { kind: Life; info: SessionInfo })
           <Load error={error} />
         ) : (
           <p className="muted">
-            {impact.running.length} 个执行中 · {impact.waiting.length} 个等待中 · {impact.queued}{' '}
-            条排队消息 · {impact.pending.length} 个分支有待处理工作
+            {tr('shell.session.impact', {
+              running: impact.running.length,
+              waiting: impact.waiting.length,
+              queued: impact.queued,
+              pending: impact.pending.length,
+            })}
           </p>
         ))}
-      {kind === 'delete' && (
-        <p className="negative">
-          将停止所有工作并永久删除整棵会话树、历史和队列。已修改的项目文件不会回滚。
-        </p>
-      )}
+      {kind === 'delete' && <p className="negative">{tr('shell.session.deleteWarning')}</p>}
       {kind === 'archive' && (
         <p>
-          {busy && '当前工作将被停止。已经执行的外部操作可能仍然生效。'}
-          历史和消息队列保留，归档后只能查看。
+          {busy && tr('shell.session.archive.busyWarning')}
+          {tr('shell.session.archive.note')}
         </p>
       )}
-      {kind === 'restore' && <p>恢复后可以继续操作，之前停止的工作需要单独恢复。</p>}
+      {kind === 'restore' && <p>{tr('shell.session.restore.note')}</p>}
     </Modal>
   )
 }
@@ -189,6 +196,7 @@ export function Sidebar({
   children: ReactNode
 }) {
   const drawer = useDrawer(899)
+  const tr = useT()
   useEffect(() => {
     function esc(e: KeyboardEvent) {
       if (e.key === 'Escape' && !document.querySelector('dialog[open]') && innerWidth < 900)
@@ -200,17 +208,21 @@ export function Sidebar({
   return (
     <>
       <button
-        aria-label="关闭导航"
+        aria-label={tr('shell.nav.close')}
         type="button"
         tabIndex={-1}
         className="veil nav-veil"
         onClick={() => setLeft(false)}
       />
-      <aside ref={drawer} tabIndex={-1} className="nav" aria-label="工作区导航">
+      <aside ref={drawer} tabIndex={-1} className="nav" aria-label={tr('shell.nav.label')}>
         <div className="nav-head">
           <Mark />
           <span className="grow" />
-          <Icon className="mobile-only" label="收起导航" onClick={() => setLeft(false)}>
+          <Icon
+            className="mobile-only"
+            label={tr('shell.nav.collapseDrawer')}
+            onClick={() => setLeft(false)}
+          >
             <PanelLeft />
           </Icon>
         </div>
@@ -233,6 +245,7 @@ export function Navigation() {
     notify,
   } = useSite()
   const { open } = useDialogs()
+  const tr = useT()
   const [query, setQuery] = useState('')
   const [closed, toggle] = useState<string[]>([])
   const [archive, swap] = useState(false)
@@ -240,7 +253,7 @@ export function Navigation() {
   async function another() {
     const tab = window.open('about:blank', '_blank')
     if (!tab) {
-      notify('请允许为本机工作台打开新窗口。')
+      notify(tr('shell.nav.popupBlocked'))
       return
     }
     try {
@@ -264,15 +277,15 @@ export function Navigation() {
       <label className="filter">
         <Search />
         <input
-          aria-label="查找会话"
+          aria-label={tr('shell.nav.search')}
           type="search"
-          placeholder="查找会话"
+          placeholder={tr('shell.nav.search')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
       </label>
       <header className="row">
-        <strong>{archive ? '已归档' : '工作区'}</strong>
+        <strong>{archive ? tr('shell.nav.archived') : tr('shell.nav.workspace')}</strong>
         <span className="grow" />
         {space.canOpen &&
           (directory.managed ? (
@@ -283,10 +296,14 @@ export function Navigation() {
               onClick={() => open(<OpenProject />)}
             >
               <FolderPlus />
-              添加项目
+              {tr('shell.nav.addProject')}
             </button>
           ) : (
-            <Icon disabled={!online} label="打开工作区" onClick={() => open(<OpenProject />)}>
+            <Icon
+              disabled={!online}
+              label={tr('shell.openProject.title')}
+              onClick={() => open(<OpenProject />)}
+            >
               <FolderPlus />
             </Icon>
           ))}
@@ -307,7 +324,9 @@ export function Navigation() {
             <section key={f.space.id}>
               <div className={'project row' + (active ? ' here' : '')}>
                 <Icon
-                  label={(visible ? '折叠' : '展开') + (f.space.label ?? lastName(f.space.directory))}
+                  label={tr(visible ? 'shell.nav.collapse' : 'shell.nav.expand', {
+                    name: f.space.label ?? lastName(f.space.directory),
+                  })}
                   onClick={() =>
                     toggle((old) =>
                       visible ? [...old, f.space.id] : old.filter((x) => x !== f.space.id),
@@ -329,7 +348,7 @@ export function Navigation() {
                 <ProjectBadge target={f.space} />
                 {!archive && (
                   <Icon
-                    label="新建会话"
+                    label={tr('shell.session.new')}
                     disabled={!online}
                     onClick={() => open(<CreateSession space={f.space} />)}
                   >
@@ -372,14 +391,20 @@ export function Navigation() {
                                 {b.state !== 'idle' && <Status branch={b} />}
                               </button>
                             ))}
-                            {branches.length > 10 && <small>最近 10 条 · 全部见分支关系</small>}
+                            {branches.length > 10 && <small>{tr('shell.nav.recentLimit')}</small>}
                           </div>
                         )}
                       </div>
                     )
                   })}
                   {!items.length && (
-                    <p className="empty-nav">{q ? '无匹配会话' : archive ? '暂无归档' : '暂无会话'}</p>
+                    <p className="empty-nav">
+                      {q
+                        ? tr('shell.nav.noMatch')
+                        : archive
+                          ? tr('shell.nav.emptyArchived')
+                          : tr('shell.nav.empty')}
+                    </p>
                   )}
                 </>
               )}
@@ -390,15 +415,15 @@ export function Navigation() {
       <div className="nav-foot">
         <button type="button" className={archive ? 'selected' : ''} onClick={() => swap(!archive)}>
           {archive ? <ArchiveRestore /> : <Archive />}
-          {archive ? '返回会话' : '已归档'}
+          {archive ? tr('shell.nav.backToSessions') : tr('shell.nav.archived')}
         </button>
         <span className="grow" />
-        <Icon label="在新窗口打开" disabled={!online} onClick={another}>
+        <Icon label={tr('shell.nav.newWindow')} disabled={!online} onClick={another}>
           <SquareArrowOutUpRight />
         </Icon>
         <button type="button" onClick={() => open(<Settings />)}>
           <SettingsIcon />
-          设置
+          {tr('shell.nav.settings')}
         </button>
       </div>
     </Sidebar>
@@ -419,6 +444,7 @@ export function Topbar({
   const { space, left, setLeft, online } = useSite()
   const { snapshot: s, branch: b, writable, inspect, edit } = useTree()
   const { open } = useDialogs()
+  const tr = useT()
   const info = s.info
   const change = (kind: Life) => open(<SessionChange kind={kind} info={info} />)
   function search() {
@@ -441,7 +467,7 @@ export function Topbar({
   return (
     <header className="top">
       <div className="top-line">
-        <Icon label="切换导航" onClick={() => setLeft(!left)}>
+        <Icon label={tr('app.welcome.nav')} onClick={() => setLeft(!left)}>
           <PanelLeft />
         </Icon>
         <span className="crumb muted">
@@ -453,7 +479,7 @@ export function Topbar({
         </span>
         <div className="session-menu">
           <Menu
-            label="会话操作"
+            label={tr('shell.topbar.sessionMenu')}
             icon={
               <>
                 <strong className="cut">{info.name}</strong>
@@ -463,7 +489,7 @@ export function Topbar({
           >
             <button type="button" onClick={() => change('rename')} disabled={!online}>
               <PenLine />
-              重命名会话
+              {tr('shell.session.rename')}
             </button>
             <button
               type="button"
@@ -471,7 +497,7 @@ export function Topbar({
               onClick={() => change(info.archived ? 'restore' : 'archive')}
             >
               <Archive />
-              {info.archived ? '取消归档' : '归档会话'}
+              {info.archived ? tr('shell.session.restore') : tr('shell.session.archive')}
             </button>
             {!info.archived && (
               <button
@@ -480,7 +506,7 @@ export function Topbar({
                 onClick={() => open(<ControlDialog kind="pause" target={b} />)}
               >
                 <Pause />
-                停止全部分支
+                {tr('shell.topbar.stopAll')}
               </button>
             )}
             <button
@@ -490,35 +516,35 @@ export function Topbar({
               onClick={() => change('delete')}
             >
               <Trash2 />
-              删除会话
+              {tr('shell.session.delete')}
             </button>
             {s.allowance && (
               <small>
-                模型调用 {s.allowance.used} / {s.allowance.limit}
+                {tr('shell.topbar.allowance', { used: s.allowance.used, limit: s.allowance.limit })}
               </small>
             )}
           </Menu>
         </div>
         {info.archived && (
           <button type="button" className="chip" onClick={() => change('restore')}>
-            已归档 · 恢复
+            {tr('shell.topbar.archivedRestore')}
           </button>
         )}
         <span className="grow" />
         <Access />
-        <button aria-label="搜索记录" type="button" onClick={search}>
+        <button aria-label={tr('shell.topbar.search')} type="button" onClick={search}>
           <Search />
-          <span>搜索记录</span>
+          <span>{tr('shell.topbar.search')}</span>
           <kbd>⌘ K</kbd>
         </button>
         <button
-          aria-label="分支关系"
+          aria-label={tr('shell.relations.title')}
           type="button"
           className={right ? 'selected' : ''}
           onClick={() => onRight(!right)}
         >
           <PanelRight />
-          <span>分支关系</span>
+          <span>{tr('shell.relations.title')}</span>
         </button>
       </div>
       <div className="branch-head">
@@ -527,7 +553,7 @@ export function Topbar({
           {lookup(s, b.id)}
         </h1>
         <Status branch={b} />
-        <Menu label="分支操作">
+        <Menu label={tr('shell.topbar.branchMenu')}>
           {!info.archived && (
             <>
               <button
@@ -536,15 +562,15 @@ export function Topbar({
                 onClick={() => open(<ControlDialog kind="rename" target={b} />)}
               >
                 <PenLine />
-                重命名分支
+                {tr('shell.action.renameBranch')}
               </button>
               <button type="button" disabled={!writable} onClick={() => edit('blank')}>
                 <Plus />
-                新建分支
+                {tr('shell.action.newBranch')}
               </button>
               <button type="button" disabled={!writable || !b.tip.record} onClick={() => edit('fork')}>
                 <GitFork />
-                分叉
+                {tr('shell.action.fork')}
               </button>
               <button
                 type="button"
@@ -552,7 +578,7 @@ export function Topbar({
                 onClick={() => edit('replace')}
               >
                 <Shrink />
-                压缩
+                {tr('shell.action.compress')}
               </button>
               <button
                 type="button"
@@ -560,7 +586,7 @@ export function Topbar({
                 onClick={() => edit('direct')}
               >
                 <Send />
-                分支发消息
+                {tr('shell.action.sendToBranch')}
               </button>
               <button
                 type="button"
@@ -568,7 +594,7 @@ export function Topbar({
                 onClick={() => edit('sendSummary')}
               >
                 <Send />
-                发送摘要
+                {tr('shell.action.sendSummary')}
               </button>
               <hr />
               {action(b, 'stop') && (
@@ -578,14 +604,14 @@ export function Topbar({
                   onClick={() => open(<ControlDialog kind="stop" target={b} />)}
                 >
                   <Square />
-                  停止分支
+                  {tr('shell.action.stopBranch')}
                 </button>
               )}
             </>
           )}
           <button type="button" onClick={() => inspect({ kind: 'replacements', branch: b.id })}>
             <History />
-            替换历史
+            {tr('shell.action.replacements')}
           </button>
         </Menu>
         <span className="grow" />
@@ -596,7 +622,7 @@ export function Topbar({
           onClick={() => onMode('chat')}
         >
           <MessageSquareText />
-          对话
+          {tr('shell.action.chat')}
         </button>
         <button
           className={'tab' + (mode === 'context' ? ' current' : '')}
@@ -605,7 +631,7 @@ export function Topbar({
           onClick={() => onMode('context')}
         >
           <Layers />
-          上下文
+          {tr('shell.action.context')}
         </button>
       </div>
     </header>

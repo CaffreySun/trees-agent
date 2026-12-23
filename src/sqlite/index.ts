@@ -42,23 +42,14 @@ export function openSessionStore(directory: string) {
     const db = openDatabase(join(directory, 'state.db'))
     state = db
     const layout = db.prepare('PRAGMA user_version').get()?.user_version
-    requireThat(layout === 0 || layout === 1, 'incompatible')
-    let backup: string | undefined
-    if (layout === 0 && db.prepare("SELECT 1 FROM sqlite_schema WHERE name='meta'").get()) {
-      const current = db.prepare('SELECT format FROM meta WHERE id=1').get()
-      requireThat(!current || current.format === 1, 'incompatible')
-      backup = join(directory, 'before-layout-1-' + crypto.randomUUID() + '.db')
-      prepareDatabase(backup)
-      db.prepare('VACUUM INTO ?').run(backup)
-    }
-    db.exec(`PRAGMA synchronous=FULL; PRAGMA journal_mode=WAL;
- CREATE TABLE IF NOT EXISTS meta(id INTEGER PRIMARY KEY CHECK (id=1),session TEXT NOT NULL, version INTEGER,format INTEGER);
- CREATE TABLE IF NOT EXISTS entries(kind TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(kind,key));
- CREATE TABLE IF NOT EXISTS commits(id TEXT PRIMARY KEY,version INTEGER UNIQUE,digest TEXT NOT NULL);`)
-    if (layout === 0) {
+    const empty = layout === 0 && !db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()
+    requireThat(empty || layout === 1, 'incompatible')
+    db.exec('PRAGMA synchronous=FULL; PRAGMA journal_mode=WAL;')
+    if (empty) {
       db.exec(`BEGIN IMMEDIATE;
-      ALTER TABLE entries ADD COLUMN changed INTEGER NOT NULL DEFAULT 0;
-      UPDATE entries SET changed=(SELECT version FROM meta WHERE id=1);
+      CREATE TABLE meta(id INTEGER PRIMARY KEY CHECK (id=1),session TEXT NOT NULL,version INTEGER,format INTEGER);
+      CREATE TABLE entries(kind TEXT NOT NULL,key TEXT NOT NULL,data TEXT NOT NULL,changed INTEGER NOT NULL,PRIMARY KEY(kind,key));
+      CREATE TABLE commits(id TEXT PRIMARY KEY,version INTEGER UNIQUE,digest TEXT NOT NULL);
       CREATE INDEX entries_revision ON entries(changed);
       PRAGMA user_version=1;
       COMMIT;`)
@@ -142,7 +133,6 @@ export function openSessionStore(directory: string) {
     }
     return {
       ...storage,
-      backup,
       load,
       close() {
         try {

@@ -20,8 +20,7 @@ function clear(path: string) {
   const names = readdirSync(path)
   for (const name of names) {
     requireThat(
-      /^(?:owner|state|before-layout-1-[a-f0-9-]{36})\.db(?:-wal|-shm|-journal)?$/.test(name) &&
-        lstatSync(join(path, name)).isFile(),
+      /^(?:owner|state)\.db(?:-wal|-shm|-journal)?$/.test(name) && lstatSync(join(path, name)).isFile(),
       'unexpected_session_file',
     )
   }

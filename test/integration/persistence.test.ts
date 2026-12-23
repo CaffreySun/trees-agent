@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -367,47 +367,23 @@ test('加载断开的节点引用要失败，不能覆盖持久化会话', async
   assert.deepEqual(storage.load('x'), saved)
 })
 
-test('升级旧库前保留可读副本，旧凭据与会话版本不变，未知格式不可写打开', async (t) => {
-  const { DatabaseSync } = await import('node:sqlite')
-  const dir = mkdtempSync(join(tmpdir(), 'trees-upgrade-'))
-  t.after(() => rmSync(dir, { force: true, recursive: true }))
-  const path = join(dir, 'state.db')
-  const legacy = new DatabaseSync(path)
-  legacy.exec(`CREATE TABLE meta(id INTEGER PRIMARY KEY,session TEXT, version INTEGER, format INTEGER);
- CREATE TABLE entries(kind TEXT, key TEXT, data TEXT, PRIMARY KEY(kind,key));
- CREATE TABLE commits(id TEXT PRIMARY KEY,version INTEGER UNIQUE,digest TEXT);
- INSERT INTO meta VALUES(1,'sample',1,1);
- INSERT INTO entries VALUES('session','main','{"initialBranchId":"a"}'),('branches','a','{"id":"a","model":"m","queue":[],"name":"A","source":"v","tip":null}'),('sources','v','{"branch":"a","tip":null,"omitted":[]}');
- INSERT INTO commits VALUES('first',1,'old');`)
-  legacy.close()
-  const storage = openSessionStore(dir)
-  try {
-    assert.ok(storage.backup)
-    const previous = new DatabaseSync(storage.backup, { readOnly: true })
-    assert.equal(previous.prepare('SELECT session FROM meta').get()?.session, 'sample')
-    previous.close()
-    const sessionId = 'sample'
-    assert.deepEqual(await storage.resolveChange(sessionId, 'first'), {
-      kind: 'committed',
-      changeId: 'first',
-      version: 1,
-    })
-    const tree = await createTreesCore({
-      storage,
-      sessionId,
-      initialState: storage.load(sessionId),
-      model: 'm',
-    })
-    assert.equal((await tree.send({ to: 'a', text: '继续' })).version, 2)
-    await tree.close()
-  } finally {
-    storage.close()
-  }
-  const future = new DatabaseSync(path)
-  future.exec('PRAGMA user_version=999')
-  future.close()
-  assert.throws(() => openSessionStore(dir), /incompatible/)
-})
+for (const layout of [0, 999]) {
+  test(`已有数据的未支持布局 ${layout} 拒绝打开，保留原库且不生成副本`, async (t) => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const dir = mkdtempSync(join(tmpdir(), 'trees-layout-'))
+    t.after(() => rmSync(dir, { force: true, recursive: true }))
+    const path = join(dir, 'state.db')
+    const db = new DatabaseSync(path)
+    db.exec(`CREATE TABLE meta(id INTEGER PRIMARY KEY, session TEXT, version INTEGER, format INTEGER);
+      INSERT INTO meta VALUES(1, 'sample', 1, 1);
+      PRAGMA user_version=${layout};`)
+    db.close()
+    const before = readFileSync(path)
+    assert.throws(() => openSessionStore(dir).close(), { code: 'incompatible' })
+    assert.deepEqual(readFileSync(path), before)
+    assert.deepEqual(readdirSync(dir).sort(), ['owner.db', 'state.db'])
+  })
+}
 
 test('Agent 消息按原文引用写入后重开，原投递凭据可核对写入方式', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'trees-receive-'))

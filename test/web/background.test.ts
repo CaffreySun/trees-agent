@@ -108,7 +108,10 @@ test('退出此浏览器撤销同一登录的全部标签页，其他浏览器�
   const { home, page, cli, launch, errors } = await desktopTest(t)
   await launch(true)
   const address = page.url()
-  const second = await page.context().browser()?.newPage()
+  // Another browser profile starts signed out. Pin its language so the labels
+  // below don't depend on the machine running the tests.
+  const other = await page.context().browser()?.newContext({ locale: 'zh-CN' })
+  const second = await other?.newPage()
   assert.ok(second)
   second.setDefaultTimeout(5000)
   await second.goto(address)

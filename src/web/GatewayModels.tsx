@@ -1,6 +1,8 @@
 import { Search, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { describe, Fault, request } from './client.ts'
+import { useT } from './i18n.tsx'
+import { t } from './locale.ts'
 import { draftModel, type ModelDraft, ModelOptions, modeLabel, profile } from './ModelOptions.tsx'
 import type { Provider } from './types.ts'
 import { Modal, useDialogs, useSettings } from './ui.tsx'
@@ -47,12 +49,12 @@ export function useGatewayModels() {
       )
       if (controller.signal.aborted) return
       if (ids.length) set({ models: ids, public: !apiKey })
-      else fail('未找到模型，可以手动填写模型标识。')
+      else fail(t('models.gateway.noneFound'))
     } catch (e) {
       if (!controller.signal.aborted)
         fail(
           e instanceof Fault && e.message === 'unauthorized' && !apiKey
-            ? '服务要求验证身份。请填入 API 密钥再获取，或手动填写模型标识。'
+            ? t('models.gateway.unauthorized')
             : describe(e),
         )
     } finally {
@@ -83,14 +85,15 @@ function ConfigureModel({
   presets?: Provider[]
   catalog: Catalog
 }) {
+  const tr = useT()
   const [value, set] = useState(model)
   const conflict = catalog.duplicate(value)
   const data = profile(value, presets)
   const invalid = data.contextWindow !== undefined && data.contextWindow <= data.maxTokens
   return (
     <Modal
-      title="模型设置"
-      submit="保存设置"
+      title={tr('models.gateway.settings')}
+      submit={tr('models.action.saveSettings')}
       disabled={conflict || invalid}
       onSubmit={async () => {
         catalog.choose((list) => list.map((item) => (item.model === value.model ? value : item)))
@@ -98,12 +101,13 @@ function ConfigureModel({
     >
       <h3>{value.model}</h3>
       <ModelOptions value={value} set={set} presets={presets} duplicate={conflict} />
-      {invalid && <p className="negative">输出预留须小于上下文窗口。</p>}
+      {invalid && <p className="negative">{tr('models.edit.reserveInvalid')}</p>}
     </Modal>
   )
 }
 
 export function GatewayModels({ catalog, presets }: { catalog: Catalog; presets?: Provider[] }) {
+  const tr = useT()
   const { open } = useDialogs()
   const [filter, search] = useState('')
   const { models = [], chosen, choose, reset } = catalog
@@ -111,24 +115,22 @@ export function GatewayModels({ catalog, presets }: { catalog: Catalog; presets?
   return (
     <section className="model-picker">
       <div className="row">
-        <h3 className="grow">选择模型</h3>
+        <h3 className="grow">{tr('models.picker.choose')}</h3>
         <small className="muted">
-          已选 {chosen.length} / {models.length}
+          {tr('models.picker.selected', { count: chosen.length, total: models.length })}
         </small>
         <button type="button" onClick={reset}>
-          手动填写
+          {tr('models.gateway.manual')}
         </button>
       </div>
-      {models.length >= 512 && (
-        <small className="muted">列表最多显示 512 个模型。找不到时可手动填写。</small>
-      )}
+      {models.length >= 512 && <small className="muted">{tr('models.gateway.limit')}</small>}
       {models.length > 5 && (
         <div className="filter-models">
           <Search />
           <input
             type="search"
-            placeholder="搜索模型标识"
-            aria-label="搜索模型"
+            placeholder={tr('models.gateway.searchPlaceholder')}
+            aria-label={tr('models.picker.search')}
             value={filter}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.preventDefault()
@@ -165,28 +167,29 @@ export function GatewayModels({ catalog, presets }: { catalog: Catalog; presets?
               {item && (
                 <button
                   type="button"
-                  aria-label={'配置 ' + id}
+                  aria-label={tr('models.gateway.configure', { id })}
                   className={conflict ? 'negative' : 'accent'}
                   onClick={() =>
                     open(<ConfigureModel model={item} presets={presets} catalog={catalog} />)
                   }
                 >
-                  <SlidersHorizontal /> {conflict ? '连接名重复' : modeLabel(item, presets)}
+                  <SlidersHorizontal />{' '}
+                  {conflict ? tr('models.gateway.conflict') : modeLabel(item, presets)}
                 </button>
               )}
             </div>
           )
         })}
-        {!list.length && <p className="muted">没有匹配的模型，请换个关键词。</p>}
+        {!list.length && <p className="muted">{tr('models.picker.empty')}</p>}
       </div>
       <small className={catalog.conflict ? 'negative' : 'muted'}>
         {catalog.conflict
-          ? '连接名重复。点击模型旁的设置修改名称。'
+          ? tr('models.gateway.duplicate')
           : chosen.length >= 128
-            ? '每次最多添加 128 个模型。'
+            ? tr('models.gateway.maxAdd')
             : chosen.length
-              ? '点击模型旁的设置可单独调整思考方式和容量。'
-              : '列表由网关提供，请选择支持对话和工具调用的模型。'}
+              ? tr('models.gateway.tip')
+              : tr('models.gateway.source')}
       </small>
     </section>
   )

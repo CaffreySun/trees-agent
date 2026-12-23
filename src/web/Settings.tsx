@@ -24,6 +24,11 @@ const fonts = [
   'DejaVu Sans Mono',
   'Ubuntu Mono',
 ]
+const themes = {
+  auto: 'models.settings.appearance.themeAuto',
+  light: 'models.settings.appearance.themeLight',
+  dark: 'models.settings.appearance.themeDark',
+} as const
 function available(font: string) {
   if (font === 'monospace') return true
   const ctx = document.createElement('canvas').getContext('2d')
@@ -38,6 +43,7 @@ function available(font: string) {
   )
 }
 function AppearanceTab() {
+  const tr = useT()
   const { directory, space, refresh, preview, applied, online } = useSettings()
   const base = directory.appearance
   const [local, set] = useState<Style>(),
@@ -98,7 +104,7 @@ function AppearanceTab() {
   }
   const px = (kind: 'code' | 'text') => (
     <label className="field">
-      字号（px）
+      {tr('models.settings.appearance.fontSize')}
       <select
         value={style[kind].px}
         onChange={(e) => change({ ...style, [kind]: { ...style[kind], px: Number(e.target.value) } })}
@@ -113,7 +119,7 @@ function AppearanceTab() {
   )
   return (
     <fieldset className="settings-fields" disabled={!online}>
-      <legend>主题</legend>
+      <legend>{tr('models.settings.appearance.theme')}</legend>
       <div className="switches">
         {(['auto', 'light', 'dark'] as const).map((k) => (
           <button
@@ -122,13 +128,13 @@ function AppearanceTab() {
             aria-pressed={style.theme === k}
             onClick={() => change({ ...style, theme: k })}
           >
-            {{ auto: '跟随系统', light: '浅色', dark: '深色' }[k]}
+            {tr(themes[k])}
           </button>
         ))}
       </div>
       <div className="row field-row">
         <label className="field grow">
-          正文字体
+          {tr('models.settings.appearance.textFont')}
           <select
             value={style.text.font}
             onChange={(e) =>
@@ -138,55 +144,61 @@ function AppearanceTab() {
               })
             }
           >
-            <option value="system">系统默认</option>
-            <option value="sans">无衬线</option>
-            <option value="serif">衬线</option>
+            <option value="system">{tr('models.settings.appearance.fontSystem')}</option>
+            <option value="sans">{tr('models.settings.appearance.fontSans')}</option>
+            <option value="serif">{tr('models.settings.appearance.fontSerif')}</option>
           </select>
         </label>
         {px('text')}
       </div>
       <div className="row field-row">
         <label className="field grow">
-          代码字体
+          {tr('models.settings.appearance.codeFont')}
           <select
             value={style.code.font}
             onChange={(e) => change({ ...style, code: { ...style.code, font: e.target.value } })}
           >
             {[...new Set([...menu, style.code.font])].map((k) => (
               <option key={k} value={k}>
-                {k === 'monospace' ? '系统等宽字体' : k}
+                {k === 'monospace' ? tr('models.settings.appearance.systemMonospace') : k}
               </option>
             ))}
           </select>
         </label>
         {px('code')}
       </div>
-      {!available(style.code.font) && <small>设备上未找到这种等宽字体，暂用系统等宽字体。</small>}
+      {!available(style.code.font) && <small>{tr('models.settings.appearance.missingFont')}</small>}
       <details>
-        <summary>使用其他本机等宽字体</summary>
+        <summary>{tr('models.settings.appearance.otherFont')}</summary>
         <div className="row">
-          <input aria-label="字体名称" value={custom} onChange={(e) => font(e.target.value)} />
+          <input
+            aria-label={tr('models.settings.appearance.fontName')}
+            value={custom}
+            onChange={(e) => font(e.target.value)}
+          />
           <button
             type="button"
             className="secondary"
             disabled={!custom || !available(custom)}
             onClick={() => change({ ...style, code: { ...style.code, font: custom } })}
           >
-            应用
+            {tr('models.settings.appearance.apply')}
           </button>
         </div>
       </details>
       <section className="setting reading">
-        分页接口 · Page 2 / 12
+        {tr('models.settings.appearance.sample')}
         <pre>
           <code>const next = page + 1</code>
         </pre>
       </section>
       <div className="row">
-        <small>{writing ? '正在保存…' : '自动保存，适用于所有工作区'}</small>
+        <small>
+          {writing ? tr('models.settings.appearance.saving') : tr('models.settings.appearance.saved')}
+        </small>
         <span className="grow" />
         <button type="button" className="secondary" onClick={() => change('reset')}>
-          恢复默认
+          {tr('models.action.resetDefaults')}
         </button>
       </div>
       {error && (
@@ -197,7 +209,12 @@ function AppearanceTab() {
     </fieldset>
   )
 }
-const sections = { appearance: '外观', language: '语言', models: '模型', project: '项目与技能' }
+const sections = {
+  appearance: 'models.settings.tab.appearance',
+  language: 'common.language.tab',
+  models: 'models.settings.tab.models',
+  project: 'models.settings.tab.project',
+} as const
 function LanguageTab() {
   const { directory, space, online, appliedLanguage } = useSettings()
   const tr = useT()
@@ -259,21 +276,33 @@ function LanguageTab() {
   )
 }
 function Disconnect() {
+  const tr = useT()
   if (browserLogin())
     return (
-      <Modal title="退出此浏览器" danger submit="确认退出" onSubmit={disconnect}>
-        <p>此浏览器中连接这个工作台的所有标签页都会退出，未发送的草稿将丢失。</p>
-        <p className="muted">其他浏览器和后台任务不受影响。下次运行 trees --new-window 可重新登录。</p>
+      <Modal
+        title={tr('models.settings.signOut')}
+        danger
+        submit={tr('models.settings.signOutConfirm')}
+        onSubmit={disconnect}
+      >
+        <p>{tr('models.settings.signOutBody')}</p>
+        <p className="muted">{tr('models.settings.signOutHint')}</p>
       </Modal>
     )
   return (
-    <Modal title="断开本窗口" danger submit="确认断开" onSubmit={disconnect}>
-      <p>本窗口的访问权限和未发送草稿将被清除。重新进入时，需要从终端获取新的打开链接。</p>
-      <p className="muted">正在执行的任务和已发送的消息会保留。其他独立配对的窗口不受影响。</p>
+    <Modal
+      title={tr('models.settings.disconnect')}
+      danger
+      submit={tr('models.settings.disconnectConfirm')}
+      onSubmit={disconnect}
+    >
+      <p>{tr('models.settings.disconnectBody')}</p>
+      <p className="muted">{tr('models.settings.disconnectHint')}</p>
     </Modal>
   )
 }
 export function Settings({ initial = 'appearance' }: { initial?: keyof typeof sections }) {
+  const tr = useT()
   const { space, online } = useSettings()
   const { open } = useDialogs()
   const project = 'id' in space
@@ -282,7 +311,7 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
   )
   const [tab, select] = useState(initial)
   return (
-    <Modal title="设置" medium={tab === 'models'}>
+    <Modal title={tr('models.settings.title')} medium={tab === 'models'}>
       <div className="switches">
         {tabs.map((k) => (
           <button key={k} type="button" aria-pressed={tab === k} onClick={() => select(k)}>
@@ -295,7 +324,7 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
             ) : (
               <BookOpen />
             )}
-            {sections[k]}
+            {tr(sections[k])}
           </button>
         ))}
       </div>
@@ -308,44 +337,52 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
       ) : (
         project && (
           <>
-            <h3>工作目录</h3>
+            <h3>{tr('models.settings.project.workingDirectory')}</h3>
             <p className="path">{space.root}</p>
             {space.grant ? (
               <ProjectAccess />
             ) : (
               <section className="setting">
-                <strong>本次启动的权限</strong>
+                <strong>{tr('models.settings.project.launchPermissions')}</strong>
                 <p>
                   {space.readOnly
-                    ? '项目只读。会话与全局设置仍会保存到本机。'
-                    : 'Agent 可以读取和改写项目文件。'}
-                  {space.canOpen ? '配对的窗口还可以打开其他本机项目。' : '仅限当前工作区。'}
+                    ? tr('models.settings.project.readOnlySession')
+                    : tr('models.settings.project.writeSession')}
+                  {space.canOpen
+                    ? tr('models.settings.project.pairedOther')
+                    : tr('models.settings.project.currentOnly')}
                 </p>
                 {space.allowShell ? (
-                  <p className="negative">
-                    本机命令已开启，没有沙箱。命令拥有当前系统用户的权限，能访问目录外的文件和网络。
-                  </p>
+                  <p className="negative">{tr('models.settings.project.shellOn')}</p>
                 ) : (
-                  <p>系统命令已关闭。要调整文件或命令权限，请重新启动服务。</p>
+                  <p>{tr('models.settings.project.shellOff')}</p>
                 )}
-                <p>
-                  发送任务时，项目指令、所选技能和工具读取的内容可能会发给当前分支的模型。请只打开可信的项目和服务。
-                </p>
-                <p className="muted">关闭窗口不会停止服务。可在启动终端按 Ctrl+C 退出。</p>
+                <p>{tr('models.settings.project.shareHint')}</p>
+                <p className="muted">{tr('models.settings.project.closeWindow')}</p>
               </section>
             )}
-            <h3>项目指令</h3>
-            {space.instructions.length === 0 && <p className="muted">没有发现 AGENTS.md</p>}
+            <h3>{tr('models.settings.project.instructions')}</h3>
+            {space.instructions.length === 0 && (
+              <p className="muted">{tr('models.settings.project.noInstructions')}</p>
+            )}
             {space.instructions.map((x) => (
               <p key={x.path}>
-                {x.source === 'project' ? '项目' : '全局'} · {x.path}
+                {x.source === 'project'
+                  ? tr('models.settings.source.project')
+                  : tr('models.settings.source.global')}{' '}
+                · {x.path}
               </p>
             ))}
-            <h3>技能</h3>
-            {space.skills.length === 0 && <p className="muted">没有发现可用技能</p>}
+            <h3>{tr('models.settings.project.skills')}</h3>
+            {space.skills.length === 0 && (
+              <p className="muted">{tr('models.settings.project.noSkills')}</p>
+            )}
             {space.skills.map((x) => (
               <section className="setting" key={x.id}>
-                <strong>{x.name}</strong> · {x.source === 'global' ? '全局' : '项目'}
+                <strong>{x.name}</strong> ·{' '}
+                {x.source === 'global'
+                  ? tr('models.settings.source.global')
+                  : tr('models.settings.source.project')}
                 <p>{x.description}</p>
               </section>
             ))}
@@ -355,7 +392,9 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
       {(tab === 'project' || (!project && (tab === 'appearance' || tab === 'language'))) && (
         <div className="row wrap">
           <small className="muted grow">
-            {browserLogin() ? '此浏览器记住登录 30 天，重启后自动连接' : '窗口凭据自配对起 12 小时有效'}
+            {browserLogin()
+              ? tr('models.settings.window.loginRemembered')
+              : tr('models.settings.window.loginWindow')}
           </small>
           <button
             type="button"
@@ -363,7 +402,7 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
             disabled={!online}
             onClick={() => open(<Disconnect />)}
           >
-            {browserLogin() ? '退出此浏览器' : '断开本窗口'}
+            {browserLogin() ? tr('models.settings.signOut') : tr('models.settings.disconnect')}
           </button>
         </div>
       )}

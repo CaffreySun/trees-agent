@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, ChevronUp, Search, X } from 'lucide-react'
 import { type KeyboardEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Thinking } from '../core/index.ts'
+import { useT } from './i18n.tsx'
 import { EditModel } from './Models.tsx'
 import { levelText } from './thinking.ts'
 import type { Space } from './types.ts'
@@ -45,6 +46,7 @@ function ModelList({
   select: (id: string) => void
   back?: () => void
 }) {
+  const tr = useT()
   const [query, search] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const items = useMemo(
@@ -70,7 +72,7 @@ function ModelList({
     <>
       <div className="picker-heading">
         {back && (
-          <Icon label="返回模型菜单" onClick={back}>
+          <Icon label={tr('models.choice.back')} onClick={back}>
             <ChevronLeft />
           </Icon>
         )}
@@ -78,8 +80,8 @@ function ModelList({
         <input
           ref={input}
           type="search"
-          aria-label="搜索模型或提供商"
-          placeholder="搜索模型或提供商…"
+          aria-label={tr('models.choice.search')}
+          placeholder={tr('models.choice.searchPlaceholder')}
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}
@@ -88,7 +90,7 @@ function ModelList({
         />
         {query && (
           <Icon
-            label="清空搜索"
+            label={tr('models.choice.clearSearch')}
             onClick={() => {
               search('')
               input.current?.focus()
@@ -101,7 +103,7 @@ function ModelList({
       <div className="picker-list">
         {!providers.size && (
           <div className="picker-empty" role="status">
-            没有匹配的模型
+            {tr('models.choice.empty')}
           </div>
         )}
         {Array.from(providers, ([provider, rows]) => (
@@ -117,7 +119,11 @@ function ModelList({
                 onClick={() => select(row.id)}
               >
                 <span>{row.name}</span>
-                {!row.available ? <small>缺少密钥</small> : row.id === value && <Check />}
+                {!row.available ? (
+                  <small>{tr('models.key.missing')}</small>
+                ) : (
+                  row.id === value && <Check />
+                )}
               </button>
             ))}
           </fieldset>
@@ -128,14 +134,19 @@ function ModelList({
 }
 
 export function ModelChoice({ space, value, thinking, change, disabled, next, modelsOnly }: Props) {
+  const tr = useT()
   const dialogs = useDialogs()
   const model = space.connections.find((c) => c.id === value)
   const configure = model?.editable && model.available && model.levels.length === 0
   const level =
     !modelsOnly && model?.available && model.levels.length ? (thinking ?? model.recommended) : undefined
-  const name = model ? modelName(space, model) : '选择模型'
+  const name = model ? modelName(space, model) : tr('common.model.choose')
   const prefix = name === model?.model && !name.endsWith('/') ? name.lastIndexOf('/') + 1 : 0
-  const label = model ? name + ' · ' + model.provider + (model.available ? '' : ' · 缺少密钥') : name
+  const label = model
+    ? model.available
+      ? tr('models.choice.label', { name, provider: model.provider })
+      : tr('models.choice.labelMissingKey', { name, provider: model.provider })
+    : name
   const [view, show] = useState<View>()
   const menu = useRef<HTMLFieldSetElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -218,21 +229,23 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
         type="button"
         ref={trigger}
         className="model-btn"
-        aria-label="切换模型"
-        aria-description={label + (level ? ' · 推理等级 ' + levelText[level] : '')}
+        aria-label={tr('models.choice.switchModel')}
+        aria-description={
+          level ? tr('models.choice.levelDescription', { label, level: levelText[level] }) : label
+        }
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         disabled={disabled}
         title={label}
         onClick={() => (open ? close() : show(modelsOnly ? 'models' : 'main'))}
       >
-        {next && <span>下轮</span>}
+        {next && <span>{tr('models.choice.nextTurn')}</span>}
         <span className="cut">
           {prefix > 0 && <span className="model-route">{name.slice(0, prefix)}</span>}
           {name.slice(prefix)}
         </span>
         {model && <span className="provider-name cut">· {model.provider}</span>}
-        {model && !model.available && <span>缺少密钥</span>}
+        {model && !model.available && <span>{tr('models.key.missing')}</span>}
         {level && <span className="model-level">{levelText[level]}</span>}
         <ChevronUp />
       </button>
@@ -241,7 +254,7 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
           ref={menu}
           id={id}
           popover="manual"
-          aria-label="模型与推理等级"
+          aria-label={tr('models.choice.menu')}
           className="model-picker"
           data-view={view}
           onKeyDown={press}
@@ -251,11 +264,11 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
               <button
                 type="button"
                 data-choice
-                aria-label="模型"
+                aria-label={tr('models.choice.model')}
                 aria-description={label}
                 onClick={() => show('models')}
               >
-                模型
+                {tr('models.choice.model')}
                 <span className="cut" title={label}>
                   {name}
                 </span>
@@ -264,8 +277,8 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
               <button
                 type="button"
                 data-choice
-                aria-label="推理等级"
-                aria-description={level ? levelText[level] : '服务默认'}
+                aria-label={tr('models.choice.reasoning')}
+                aria-description={level ? levelText[level] : tr('models.mode.serviceDefault')}
                 disabled={!configure && (!level || model?.levels.length === 1)}
                 onClick={() => {
                   if (configure) {
@@ -274,9 +287,13 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
                   } else show('levels')
                 }}
               >
-                推理等级
+                {tr('models.choice.reasoning')}
                 <span>
-                  {level ? levelText[level] + (model?.levels.length === 1 ? ' · 固定' : '') : '服务默认'}
+                  {level
+                    ? model?.levels.length === 1
+                      ? tr('models.choice.levelFixed', { level: levelText[level] })
+                      : levelText[level]
+                    : tr('models.mode.serviceDefault')}
                 </span>
                 <ChevronRight />
               </button>
@@ -294,10 +311,10 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
           ) : (
             <>
               <div className="picker-heading">
-                <Icon label="返回模型菜单" onClick={back}>
+                <Icon label={tr('models.choice.back')} onClick={back}>
                   <ChevronLeft />
                 </Icon>
-                推理等级
+                {tr('models.choice.reasoning')}
               </div>
               <div className="picker-list">
                 {model?.levels.map((item) => (
@@ -314,7 +331,7 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
                   >
                     <span>
                       {levelText[item]}
-                      {item === model.recommended && <small>推荐</small>}
+                      {item === model.recommended && <small>{tr('models.choice.recommended')}</small>}
                     </span>
                     {item === level && <Check />}
                   </button>

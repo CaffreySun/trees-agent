@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Delivery, Hit, Place, ReadResult, Replacement } from '../core/index.ts'
 import { request } from './client.ts'
 import { PageActions } from './History.tsx'
+import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { RecordView } from './Record.tsx'
 import { levelText } from './thinking.ts'
@@ -10,6 +11,7 @@ import type { Page, ReferenceProgress, TurnInput } from './types.ts'
 import { CopyText, type Inspect, Load, lookup, Modal, receiptText, short, useTree } from './ui.tsx'
 
 function Positions({ locations }: { locations: Place[] }) {
+  const tr = useT()
   const { snapshot: s, inspect } = useTree()
   return (
     <div className="places">
@@ -21,7 +23,11 @@ function Positions({ locations }: { locations: Place[] }) {
             inspect({ kind: 'source', branch: p.branch, source: p.source, record: p.record })
           }
         >
-          {lookup(s, p.branch)} · {p.current ? '当前' : '替换前'} {short(p.source)}
+          {tr('composer.dialogs.position', {
+            branch: lookup(s, p.branch),
+            place: tr(p.current ? 'composer.current' : 'composer.before'),
+            source: short(p.source),
+          })}
           <ChevronRight />
         </button>
       ))}
@@ -29,6 +35,7 @@ function Positions({ locations }: { locations: Place[] }) {
   )
 }
 export function SearchRecords() {
+  const tr = useT()
   const { snapshot: s, branch: b, read, inspect } = useTree()
   const [query, set] = useState(''),
     [scope, choose] = useState('session'),
@@ -70,15 +77,15 @@ export function SearchRecords() {
     inspect({ kind: 'source', source: p.source, branch: p.branch, record: p.record })
   }
   return (
-    <Modal wide title={'搜索记录 · ' + s.info.name}>
+    <Modal wide title={tr('composer.search.title', { name: s.info.name })}>
       <div className="row field-row">
         <label className="filter grow">
           <Search />
           <input
             data-focus
-            aria-label="关键词或记录编号"
+            aria-label={tr('composer.search.inputLabel')}
             type="search"
-            placeholder="搜索消息、工具结果或记录编号"
+            placeholder={tr('composer.search.placeholder')}
             value={query}
             onChange={(e) => {
               set(e.target.value)
@@ -98,17 +105,17 @@ export function SearchRecords() {
           />
         </label>
         <select
-          aria-label="搜索范围"
+          aria-label={tr('composer.search.scope')}
           value={scope}
           onChange={(e) => {
             choose(e.target.value)
             point(undefined)
           }}
         >
-          <option value="session">整个会话</option>
+          <option value="session">{tr('composer.search.wholeSession')}</option>
           {s.branches.map((x) => (
             <option key={x.id} value={x.id}>
-              {lookup(s, x.id)} · 当前
+              {tr('composer.search.branchOption', { branch: lookup(s, x.id) })}
             </option>
           ))}
         </select>
@@ -116,16 +123,16 @@ export function SearchRecords() {
       {scope !== 'session' && (
         <label className="tick">
           <input type="checkbox" checked={references} onChange={(e) => include(e.target.checked)} />
-          包括历史引用中的原文
+          {tr('composer.search.references')}
         </label>
       )}
       <div className="hits" ref={host}>
         {!term ? (
-          <p className="muted">输入关键词后，选择记录所在的分支与上下文版本。</p>
+          <p className="muted">{tr('composer.search.hint')}</p>
         ) : !value || error ? (
           <Load error={error} />
         ) : (
-          <small>{rows.length} 条记录</small>
+          <small>{tr('common.records.count', { count: rows.length })}</small>
         )}
         {rows.map((hit) => (
           <section key={hit.record} className="hit" data-active={hit === focus}>
@@ -140,6 +147,7 @@ export function SearchRecords() {
   )
 }
 function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
+  const tr = useT()
   const { read, snapshot: s, edit, writable, visit } = useTree()
   const [segment, limitTo] = useState(q.segment)
   const [position, set] = useState<{ before?: string; after?: string; around?: string }>({
@@ -170,13 +178,15 @@ function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
   const chosen = segment ? page?.lines[0] : page?.lines.find((x) => x.id === focus)
   const range = { source, first: chosen?.segment }
   return (
-    <Modal title={q.title ?? '记录出处'} wide>
+    <Modal title={q.title ?? tr('composer.source.title')} wide>
       <div className="inspect-head">
         <div className="row wrap">
           <b>{lookup(s, q.branch)}</b>
           <small>
-            {current ? '当前上下文' : '历史版本'}
-            {segment ? page && ' · ' + page.total + ' 条记录' : ' · ' + short(source)}
+            {tr(current ? 'composer.source.current' : 'composer.source.history')}
+            {segment
+              ? page && ' · ' + tr('common.records.count', { count: page.total })
+              : ' · ' + short(source)}
           </small>
           <span className="grow" />
           {segment && (
@@ -187,32 +197,32 @@ function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
                 limitTo(undefined)
               }}
             >
-              查看所在上下文
+              {tr('composer.source.viewContext')}
             </button>
           )}
           <button type="button" className="secondary" onClick={() => visit(q.branch)}>
-            打开当前分支
+            {tr('composer.source.openBranch')}
           </button>
         </div>
-        {q.record === null && <p>该位置为会话起点，没有继承对话。</p>}
+        {q.record === null && <p>{tr('composer.source.origin')}</p>}
         {chosen && b && writable && (
           <div className="row wrap">
             {!segment && (chosen.kind === 'message' || chosen.kind === 'response') && (
-              <small>相关的消息、回复和工具结果会一起选中</small>
+              <small>{tr('composer.source.groupHint')}</small>
             )}
             <button type="button" onClick={() => edit('fork', range, b)}>
               <GitFork />
-              从这里分叉
+              {tr('composer.source.forkHere')}
             </button>
             {s.branches.length > 1 && (
               <button type="button" onClick={() => edit('sendSummary', range, b)}>
                 <Send />
-                发送摘要
+                {tr('composer.sendSummary')}
               </button>
             )}
             {current && (
               <button type="button" onClick={() => edit('replace', range, b)}>
-                压缩
+                {tr('composer.source.compact')}
               </button>
             )}
           </div>
@@ -235,10 +245,10 @@ function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
                   {r.segment === chosen?.segment ? (
                     <>
                       <Check />
-                      已选中
+                      {tr('composer.source.selected')}
                     </>
                   ) : (
-                    '选择这里'
+                    tr('composer.source.chooseHere')
                   )}
                 </button>
               )}
@@ -251,6 +261,7 @@ function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
   )
 }
 function ReadProgress({ message: m }: { message: Delivery }) {
+  const tr = useT()
   const { snapshot: s, read, inspect } = useTree()
   const b = s.branches.find((x) => x.id === m.to)
   const { value, error } = useLoad<ReferenceProgress>(
@@ -263,14 +274,17 @@ function ReadProgress({ message: m }: { message: Delivery }) {
     <section className="notice">
       <div className="row wrap">
         <strong>
-          工具已返回 {value.returned} / {value.total} 字
+          {tr('composer.readProgress.returned', {
+            returned: value.returned,
+            total: value.total,
+          })}
         </strong>
-        <span>后续成功请求中已包含 {value.confirmed} 字</span>
+        <span>{tr('composer.readProgress.confirmed', { confirmed: value.confirmed })}</span>
       </div>
-      <small>只统计接收分支按引用调取的正文，重复部分只计一次。不能据此判断任务已完成。</small>
+      <small>{tr('composer.readProgress.note')}</small>
       {!!value.pages.length && (
         <details>
-          <summary>核对 {value.pages.length} 次返回</summary>
+          <summary>{tr('composer.readProgress.pages', { count: value.pages.length })}</summary>
           {value.pages.map((p) => (
             <button
               type="button"
@@ -285,7 +299,14 @@ function ReadProgress({ message: m }: { message: Delivery }) {
                 })
               }
             >
-              第 {p.start + 1}–{p.end} 字 · {p.confirmed ? '已包含' : '待核对'} <ChevronRight />
+              {tr('composer.readProgress.page', {
+                start: p.start + 1,
+                end: p.end,
+                state: tr(
+                  p.confirmed ? 'composer.readProgress.included' : 'composer.readProgress.pending',
+                ),
+              })}{' '}
+              <ChevronRight />
             </button>
           ))}
         </details>
@@ -294,6 +315,7 @@ function ReadProgress({ message: m }: { message: Delivery }) {
   )
 }
 function DeliveryDialog({ id }: { id: string }) {
+  const tr = useT()
   const { snapshot: s, space, base, inspect } = useTree()
   const { value: m, error } = useLoad<Delivery>(
     id,
@@ -301,26 +323,41 @@ function DeliveryDialog({ id }: { id: string }) {
     s.relations.find((x) => x.messageId === id)?.state,
   )
   return (
-    <Modal title="消息投递" wide>
+    <Modal title={tr('composer.delivery.title')} wide>
       {!m ? (
         <Load error={error} />
       ) : (
         <>
           <h3>
-            {m.from ? lookup(s, m.from) + ' · ' : ''}
-            {m.actor === 'agent' ? 'Agent' : '用户'} → {lookup(s, m.to)}
+            {tr('composer.delivery.route', {
+              from:
+                (m.from ? lookup(s, m.from) + ' · ' : '') +
+                tr(m.actor === 'agent' ? 'composer.queue.agent' : 'composer.delivery.user'),
+              to: lookup(s, m.to),
+            })}
           </h3>
           <p>
-            {receiptText(m)} · {short(m.messageId)} · {Array.from(m.text).length} 字
+            {tr('composer.delivery.meta', {
+              receipt: receiptText(m),
+              id: short(m.messageId),
+              chars: tr('composer.chars', { count: Array.from(m.text).length }),
+            })}
           </p>
           <div className="row wrap">
             {m.sentAt && (
               <button
                 type="button"
                 className="secondary"
-                onClick={() => m.sentAt && inspect({ kind: 'source', ...m.sentAt, title: '发送位置' })}
+                onClick={() =>
+                  m.sentAt &&
+                  inspect({
+                    kind: 'source',
+                    ...m.sentAt,
+                    title: tr('composer.delivery.sentAt'),
+                  })
+                }
               >
-                发送位置
+                {tr('composer.delivery.sentAt')}
               </button>
             )}
             {m.receivedAt && (
@@ -328,10 +365,15 @@ function DeliveryDialog({ id }: { id: string }) {
                 type="button"
                 className="secondary"
                 onClick={() =>
-                  m.receivedAt && inspect({ kind: 'source', ...m.receivedAt, title: '首次接收位置' })
+                  m.receivedAt &&
+                  inspect({
+                    kind: 'source',
+                    ...m.receivedAt,
+                    title: tr('composer.delivery.receivedAt'),
+                  })
                 }
               >
-                首次接收位置
+                {tr('composer.delivery.receivedAt')}
               </button>
             )}
             {m.reference && (
@@ -340,7 +382,7 @@ function DeliveryDialog({ id }: { id: string }) {
                 className="secondary"
                 onClick={() => m.reference && inspect({ kind: 'range', source: m.reference.source })}
               >
-                摘要选区原文
+                {tr('composer.delivery.selection')}
               </button>
             )}
             <CopyText text={m.text} />
@@ -354,6 +396,7 @@ function DeliveryDialog({ id }: { id: string }) {
 }
 
 function ResultDialog({ query: q }: { query: Extract<Inspect, { kind: 'result' }> }) {
+  const tr = useT()
   const { read } = useTree()
   const [offset, move] = useState(q.start ?? 0)
   const length = q.end !== undefined && q.start !== undefined ? Math.min(65536, q.end - q.start) : 8192
@@ -367,38 +410,40 @@ function ResultDialog({ query: q }: { query: Extract<Inspect, { kind: 'result' }
     read({ kind: 'result', record: q.record, result: q.result, offset, length }, signal),
   )
   return (
-    <Modal title="已保存的工具结果" wide>
+    <Modal title={tr('composer.result.title')} wide>
       {!value ? (
         <Load error={error} />
       ) : (
         <>
           <p>
-            记录 {short(q.record)} · 调用 {q.result} · 已保存 {value.total} 字
+            {tr('composer.result.meta', {
+              record: short(q.record),
+              result: q.result,
+              total: value.total,
+            })}
           </p>
           <div className="row wrap">
             <button type="button" disabled={!offset} onClick={() => move(0)}>
-              开头
+              {tr('composer.result.first')}
             </button>
             <button type="button" disabled={!offset} onClick={() => move(Math.max(0, offset - length))}>
-              上一页
+              {tr('composer.result.previous')}
             </button>
             <small>
               {value.total ? offset + 1 : 0} – {value.end}
             </small>
             <button type="button" disabled={value.end >= value.total} onClick={() => move(value.end)}>
-              下一页
+              {tr('composer.result.next')}
             </button>
             <span className="grow" />
             <CopyText text={value.text} />
           </div>
           {q.end !== undefined && q.start !== undefined && (
-            <p className="muted">
-              本次工具实际返回第 {q.start + 1}–{q.end} 字。翻页可查阅保存的其他内容。
-            </p>
+            <p className="muted">{tr('composer.result.range', { start: q.start + 1, end: q.end })}</p>
           )}
-          {value.truncated && <p className="negative">还有内容未能取得，不能继续回查。</p>}
+          {value.truncated && <p className="negative">{tr('composer.result.truncated')}</p>}
           <pre key={offset} className="raw">
-            {value.text || '（无正文）'}
+            {value.text || tr('composer.result.empty')}
           </pre>
         </>
       )}
@@ -406,29 +451,39 @@ function ResultDialog({ query: q }: { query: Extract<Inspect, { kind: 'result' }
   )
 }
 function InputDialog({ id }: { id: string }) {
+  const tr = useT()
   const { read, space, snapshot: s } = useTree()
   const { value, error } = useLoad<TurnInput>(id, (signal) => read({ kind: 'turn', record: id }, signal))
   const c = value?.capacity
   const current = space.connections.find((x) => x.id === value?.model)
   const model = value?.modelInfo
   return (
-    <Modal title="本轮输入" wide>
+    <Modal title={tr('composer.inputDialog.title')} wide>
       {!value ? (
         <Load error={error} />
       ) : (
         <>
           <h3>
             {lookup(s, value.owner)} ·{' '}
-            {model ? model.provider + ' / ' + model.model : '历史连接 ' + value.model}
+            {model
+              ? model.provider + ' / ' + model.model
+              : tr('composer.inputDialog.historyModel', { model: value.model })}
           </h3>
           {model?.target && current && current.modelTarget !== model.target && (
-            <p className="notice">当前同名连接与当时的发送目标不同。</p>
+            <p className="notice">{tr('composer.inputDialog.targetChanged')}</p>
           )}
-          {value.thinking && <p className="muted">思考等级 · {levelText[value.thinking]}</p>}
-          <p>以下为当时交给模型的对话内容，保留当轮的省略提示。系统指令和工具定义未展开。</p>
+          {value.thinking && (
+            <p className="muted">
+              {tr('composer.inputDialog.thinking', { level: levelText[value.thinking] })}
+            </p>
+          )}
+          <p>{tr('composer.inputDialog.hint')}</p>
           <p className="muted">
-            估计输入 {c?.input ?? '未知'} · 输出预留 {c?.reserve ?? '未知'} · 窗口 {c?.window ?? '未知'}{' '}
-            token
+            {tr('composer.inputDialog.capacity', {
+              input: c?.input ?? tr('common.unknown'),
+              reserve: c?.reserve ?? tr('common.unknown'),
+              window: c?.window ?? tr('common.unknown'),
+            })}
           </p>
           {value.lines.map((r) => (
             <RecordView key={r.id} line={r} />
@@ -439,6 +494,7 @@ function InputDialog({ id }: { id: string }) {
   )
 }
 function Changes({ id }: { id: string }) {
+  const tr = useT()
   const { snapshot: s, read, inspect } = useTree()
   const { value, error } = useLoad<{ items: Replacement[] }>(
     id,
@@ -446,29 +502,43 @@ function Changes({ id }: { id: string }) {
     s.version,
   )
   return (
-    <Modal title="替换历史">
-      <p>{lookup(s, id)} · 按发生时间排列</p>
+    <Modal title={tr('composer.changes.title')}>
+      <p>{tr('composer.changes.subtitle', { branch: lookup(s, id) })}</p>
       {!value ? (
         <Load error={error} />
       ) : value.items.length === 0 ? (
-        <small>还没有压缩或主动省略记录</small>
+        <small>{tr('composer.changes.empty')}</small>
       ) : (
         value.items.map((r, i) => (
           <section key={r.id} className="setting">
             <strong>
-              {i + 1} · {r.automatic ? '自动压缩' : r.mode === 'summary' ? '摘要压缩' : '主动省略'}
+              {tr('composer.changes.entry', {
+                index: i + 1,
+                kind: tr(
+                  r.automatic
+                    ? 'composer.compression.automatic'
+                    : r.mode === 'summary'
+                      ? 'composer.compression.summary'
+                      : 'composer.compression.omit',
+                ),
+              })}
             </strong>
             <div className="row wrap">
               <button type="button" onClick={() => inspect({ kind: 'original', record: r.record })}>
-                查看原文
+                {tr('composer.changes.original')}
               </button>
               <button
                 type="button"
                 onClick={() =>
-                  inspect({ kind: 'source', branch: id, source: r.before, title: '替换前的上下文' })
+                  inspect({
+                    kind: 'source',
+                    branch: id,
+                    source: r.before,
+                    title: tr('composer.changes.beforeTitle'),
+                  })
                 }
               >
-                替换前
+                {tr('composer.before')}
               </button>
               <button
                 type="button"
@@ -478,11 +548,11 @@ function Changes({ id }: { id: string }) {
                     branch: id,
                     source: r.after,
                     record: r.record,
-                    title: '替换后的上下文',
+                    title: tr('composer.changes.afterTitle'),
                   })
                 }
               >
-                替换后
+                {tr('composer.after')}
               </button>
             </div>
           </section>
@@ -492,6 +562,7 @@ function Changes({ id }: { id: string }) {
   )
 }
 function Related({ query }: { query: Extract<Inspect, { kind: 'range' | 'locations' | 'original' }> }) {
+  const tr = useT()
   const { snapshot: s, read, inspect } = useTree()
   const original = query.kind !== 'locations'
   const record = query.kind === 'range' ? query.source : query.record
@@ -505,7 +576,7 @@ function Related({ query }: { query: Extract<Inspect, { kind: 'range' | 'locatio
     read({ kind: 'read', target }, signal),
   )
   return (
-    <Modal title={original ? '选区原文' : '记录位置'} wide>
+    <Modal title={tr(original ? 'composer.related.original' : 'composer.related.locations')} wide>
       {!value ? (
         <Load error={error} />
       ) : (
@@ -513,7 +584,7 @@ function Related({ query }: { query: Extract<Inspect, { kind: 'range' | 'locatio
           {value.locations && (
             <>
               <p className="row muted">
-                记录 {record}
+                {tr('composer.related.record', { record })}
                 <CopyText text={record} />
               </p>
               <Positions locations={value.locations} />
@@ -523,7 +594,7 @@ function Related({ query }: { query: Extract<Inspect, { kind: 'range' | 'locatio
             <>
               <div className="row wrap">
                 <h3>
-                  {lookup(s, value.branch)} · {value.lines.length} 条记录
+                  {lookup(s, value.branch)} · {tr('common.records.count', { count: value.lines.length })}
                 </h3>
                 <button
                   type="button"
@@ -536,11 +607,11 @@ function Related({ query }: { query: Extract<Inspect, { kind: 'range' | 'locatio
                       branch: value.branch,
                       source: value.source,
                       record: value.lines?.[0].id,
-                      title: '原文所在上下文',
+                      title: tr('composer.related.contextTitle'),
                     })
                   }
                 >
-                  查看所在上下文
+                  {tr('composer.source.viewContext')}
                 </button>
               </div>
               {value.lines.map((r) => (

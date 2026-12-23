@@ -1,11 +1,14 @@
 import type { Snapshot } from '../../protocol/index.ts'
+import { t } from '../locale.ts'
 import type { Folder, Space } from '../types.ts'
 import type { Choice, PendingCommand, Token } from './input.ts'
 
 export type Option = Choice & { group: string; hint?: string; folder?: boolean }
-export const compression: Record<PendingCommand, { label: string; hint: string }> = {
-  replace: { label: '压缩', hint: '发送后直接压缩全部对话' },
-  customReplace: { label: '自定义压缩', hint: '发送后弹窗选择范围和方式' },
+export function commandText(id: PendingCommand) {
+  return {
+    label: t(`composer.command.${id}.label`),
+    hint: t(`composer.command.${id}.hint`),
+  }
 }
 export function candidates(
   token: Token | undefined,
@@ -15,31 +18,48 @@ export function candidates(
 ) {
   if (!token) return []
   const options: Option[] = []
-  if (token.symbol !== '@')
+  if (token.symbol !== '@') {
+    const group = t('composer.menu.group.commands')
     options.push(
       ...(['replace', 'customReplace'] as const).map((id) => ({
         id,
-        ...compression[id],
+        ...commandText(id),
         kind: 'command' as const,
-        group: '命令',
+        group,
       })),
-      { id: 'fork', label: '分叉', hint: '选择从哪里开始新分支', kind: 'command', group: '命令' },
-      { id: 'blank', label: '新建分支', hint: '从空上下文开始', kind: 'command', group: '命令' },
+      {
+        id: 'fork',
+        label: t('composer.command.fork.label'),
+        hint: t('composer.command.fork.hint'),
+        kind: 'command',
+        group,
+      },
+      {
+        id: 'blank',
+        label: t('composer.command.blank.label'),
+        hint: t('composer.command.blank.hint'),
+        kind: 'command',
+        group,
+      },
       {
         id: 'direct',
-        label: '分支发消息',
-        hint: '直接投递给另一个分支',
+        label: t('composer.command.direct.label'),
+        hint: t('composer.command.direct.hint'),
         kind: 'command',
-        group: '命令',
+        group,
       },
       ...space.skills.map((m) => ({
         id: m.id,
         label: m.name,
-        hint: (m.source === 'project' ? '项目' : '全局') + ' · ' + m.description,
+        hint:
+          t(m.source === 'project' ? 'composer.menu.skill.project' : 'composer.menu.skill.global') +
+          ' · ' +
+          m.description,
         kind: 'skill' as const,
-        group: '技能',
+        group: t('composer.menu.group.skills'),
       })),
     )
+  }
   if (token.symbol !== '/')
     options.push(
       ...s.branches.map((b) => ({
@@ -47,14 +67,14 @@ export function candidates(
         label: b.name,
         hint: b.id.slice(0, 6),
         kind: 'branch' as const,
-        group: '分支',
+        group: t('composer.menu.group.branches'),
       })),
       ...(entries ?? []).map((e) => ({
         id: e.path,
         label: e.path,
         kind: 'path' as const,
         folder: e.directory,
-        group: e.directory ? '目录' : '文件',
+        group: t(e.directory ? 'composer.menu.group.folders' : 'composer.menu.group.files'),
       })),
     )
   const query = token.query.toLowerCase()

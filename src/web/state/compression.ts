@@ -1,4 +1,5 @@
 import type { Operation } from '../../core/index.ts'
+import { t } from '../locale.ts'
 import type { Branch } from '../types.ts'
 import type { Compression, CompressionSpan } from './input.ts'
 
@@ -30,35 +31,47 @@ export function compressionMode(entry: Pick<Compression, 'body' | 'span'>): 'sum
 }
 
 function modeLabel(mode: 'summary' | 'omit') {
-  return mode === 'omit' ? '主动省略' : '摘要压缩'
+  return t(mode === 'omit' ? 'composer.compression.omit' : 'composer.compression.summary')
 }
 
+// The trailing ` · <segments> · <records>` part attached to every note.
 function rangeLabel(span: CompressionSpan | undefined) {
   if (!span) return ''
   const segments =
-    span.first === span.last ? '第 ' + span.first + ' 段' : '第 ' + span.first + '–' + span.last + ' 段'
-  return segments + ' · ' + span.records + ' 条'
+    span.first === span.last
+      ? t('composer.compressionNote.segments.one', { first: span.first })
+      : t('composer.compressionNote.segments.range', { first: span.first, last: span.last })
+  return t('composer.compressionNote.scope', { segments, count: span.records })
 }
 
 export function compressionNote(entry: Compression, finding = entry.finding) {
   const mode = compressionMode(entry)
-  const range = rangeLabel(entry.span)
-  const scope = range ? ' · ' + range : ''
+  const scope = rangeLabel(entry.span)
   const full = modeLabel(mode) + scope
-  if (entry.problem) return '暂时查不到压缩结果 · ' + entry.problem + ' · ' + full
+  if (entry.problem) return t('composer.compressionNote.problem', { problem: entry.problem, full })
   switch (finding) {
     case 'running':
-      return full + (mode === 'omit' ? ' · 正在处理' : ' · 正在生成摘要')
+      return t(
+        mode === 'omit'
+          ? 'composer.compressionNote.runningOmit'
+          : 'composer.compressionNote.runningSummary',
+        { full },
+      )
     case 'absent':
-      return '未查到这次' + (mode === 'omit' ? '主动省略' : '压缩') + '，原对话未变' + scope
+      return t(
+        mode === 'omit'
+          ? 'composer.compressionNote.absentOmit'
+          : 'composer.compressionNote.absentSummary',
+        { scope },
+      )
     case 'foreign':
-      return '服务已重启，这次压缩未受理，请重新确认 · ' + full
+      return t('composer.compressionNote.foreign', { full })
     case 'stale':
-      return '原选区已被替换，请重新确认范围 · ' + full
+      return t('composer.compressionNote.stale', { full })
     case 'rejected':
-      return '原请求被拒绝，请重新确认范围 · ' + full
+      return t('composer.compressionNote.rejected', { full })
     default:
-      return modeLabel(mode) + '待核对' + scope
+      return t('composer.compressionNote.default', { mode: modeLabel(mode), scope })
   }
 }
 
@@ -74,10 +87,12 @@ export function compressionText(
   const { mode, phase, attempt = 1 } = notice
   const what = modeLabel(mode)
   // These outcomes are final even when the queue snapshot hasn't caught up.
-  if (phase === 'done') return '已提交' + what + '，原文可从替换历史查看。'
-  if (phase === 'cancelled') return '已取消压缩，原对话未变。'
+  if (phase === 'done') return t('composer.compressionText.done', { what })
+  if (phase === 'cancelled') return t('composer.compressionText.cancelled')
   const failure = (error?: string) =>
-    '压缩失败，原对话未变。' + (error ? '（' + describe(error) + '）' : '')
+    error
+      ? t('composer.compressionText.failedWith', { error: describe(error) })
+      : t('composer.compressionText.failed')
   const job = branch.work?.find((j) => j.id === notice.operationId)
   if (job?.phase === 'failed' && job.attempt >= attempt) return failure(job.error)
   if (phase === 'failed') {
@@ -86,5 +101,5 @@ export function compressionText(
     return failure(notice.error)
   }
   // The queue owns live progress. A running receipt only proves acceptance.
-  return '已提交' + what + '。'
+  return t('composer.compressionText.submitted', { what })
 }

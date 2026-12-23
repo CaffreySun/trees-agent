@@ -441,7 +441,7 @@ test('按原范围重提被拒后保留旧命令的绑定，放弃时不移除�
     kind: 'replace' as const,
     branch: 'a',
     guard: 'g',
-    range: { view: 'v', firstSegment: 'first', lastSegment: 'third' },
+    range: { view: 'v', firstSegment: 'first', lastSegment: 'third', confirmed: true as const },
     mode: 'summary' as const,
   }
   const span = { mode: body.mode, first: 1, last: 3, records: 6 }
@@ -496,13 +496,11 @@ test('同分支同实例的完整请求在待确认和提交中都复用原操�
   const body = {
     kind: 'replace',
     mode: 'summary',
-    range: { view: 'v1', firstSegment: 's1', lastSegment: 's2' },
-  } as never
-  const other = {
-    kind: 'replace',
-    mode: 'summary',
-    range: { view: 'v1', firstSegment: 's1', lastSegment: 's1' },
-  } as never
+    branch: 'a',
+    guard: 'g',
+    range: { view: 'v1', firstSegment: 's1', lastSegment: 's2', confirmed: true },
+  } as const
+  const other = { ...body, range: { ...body.range, lastSegment: 's1' } }
   const span = { mode: 'summary' as const, first: 1, last: 2, records: 4 }
   let state = input(initial, {
     type: 'compressBegin',

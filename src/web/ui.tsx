@@ -11,8 +11,8 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { Action, Control, Delivery, Input } from '../core/index.ts'
-import type { Accepted, CommandBody, Snapshot } from '../protocol/index.ts'
+import type { Action, Delivery, Input } from '../core/index.ts'
+import type { Accepted, CommandBody, ControlBody, Snapshot } from '../protocol/index.ts'
 import { describe, Fault } from './client.ts'
 import type { Directory } from './live.ts'
 import type { CompressionNotice } from './state/compression.ts'
@@ -64,7 +64,7 @@ export function useSite() {
   if (!s) throw Error('no workspace')
   return s
 }
-type Intent<C> = C extends unknown ? Omit<C, 'branch' | 'guard' | 'operationId'> : never
+type Intent<C = ControlBody> = C extends unknown ? Omit<C, 'branch' | 'guard'> : never
 export interface TreeContextValue {
   snapshot: Snapshot
   branch: Branch
@@ -73,7 +73,7 @@ export interface TreeContextValue {
   space: Space
   read: <T>(body: object, signal?: AbortSignal) => Promise<T>
   command: (cmd: CommandBody, id?: string, epoch?: string) => Promise<Accepted>
-  control: (cmd: Intent<Control>, b?: Branch) => Promise<Accepted>
+  control: (cmd: Intent, b?: Branch) => Promise<Accepted>
   inspect: (query: Inspect) => void
   edit: (what: EditTarget, range?: PickRange, branch?: Branch) => void
   visit: (branch: string) => void
@@ -103,7 +103,7 @@ export function useTree() {
 export function action(b: Branch, kind: Action['kind'], target?: string) {
   return b.actions.find((a) => a.kind === kind && a.target === target)
 }
-export function guarded(b: Branch, cmd: Intent<Control>): CommandBody {
+export function guarded(b: Branch, cmd: Intent): CommandBody {
   const target = 'messageId' in cmd ? cmd.messageId : 'jobId' in cmd ? cmd.jobId : undefined
   const allowed = action(b, cmd.kind, target)
   if (!allowed) throw new Fault('stale_action', 409)

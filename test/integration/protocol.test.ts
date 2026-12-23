@@ -62,6 +62,64 @@ test('上下文预览保留来信来源，记录翻页只在当前选择内移�
   await assert.rejects(read(session, { ...query, segment: 'missing' }), /stale_point/)
 })
 
+for (const mode of ['summary', 'omit']) {
+  test(`手动替换 ${mode} 必须确认范围，晚到的回复留在选区外`, async (t) => {
+    const home = mkdtempSync(join(tmpdir(), 'trees-range-'))
+    const workspace = join(home, 'project')
+    mkdirSync(workspace)
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const provider = capture(async (_, i) => {
+      if (i) return frames('摘要')
+      started.resolve()
+      await release.promise
+      return frames('晚到的回复')
+    })
+    const app = await openTrees({
+      home,
+      workspace,
+      trusted: true,
+      connections: [{ id: 'm', ...fixture }],
+      fetch: provider.fetch,
+    })
+    const session = await app.sessions.create({ name: '确认范围' })
+    const wire = channel(session)
+    t.after(async () => {
+      release.resolve()
+      await wire.close()
+      await app.close()
+      rmSync(home, { force: true, recursive: true })
+    })
+    const branch = session.initialBranchId
+    await session.send({ to: branch, text: '问题' })
+    await started.promise
+    const [question] = await session.history({ current: branch })
+    const range = {
+      view: question.source,
+      firstSegment: question.segment,
+      lastSegment: question.segment,
+    }
+    const route = { sessionId: session.id, epoch: session.epoch, operationId: 'replace' }
+    const body = { kind: 'replace', mode, branch, guard: await session.guard(branch, 'replace') }
+    release.resolve()
+    await session.idle()
+    for (const selection of [range, { ...range, confirmed: false }]) {
+      await assert.rejects(wire.command({ ...route, body: { ...body, range: selection } }), {
+        code: 'invalid_request',
+      })
+    }
+    assert.equal(await session.operation(route.operationId), undefined)
+    const request = { ...route, body: { ...body, range: { ...range, confirmed: true } } }
+    await wire.command(request)
+    await session.idle()
+    assert.equal((await wire.command(request)).current?.phase, 'done')
+    const after = await session.history({ current: branch })
+    assert.equal(after.length, 2)
+    assert.equal(after[1].text, '晚到的回复')
+    assert.equal(provider.packets.length, mode === 'summary' ? 2 : 1)
+  })
+}
+
 test('同内容并发只投递一次，取消并重启后旧请求只回原凭据，陌生旧操作和冒充 Agent 均拒绝', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'trees-contract-')),
     workspace = join(home, 'project')

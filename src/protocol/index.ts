@@ -2,8 +2,11 @@ import type { Change, Control, Line, Message, Operation, Receipt } from '../core
 import type { Session } from '../sdk/index.ts'
 
 type Body<T> = T extends unknown ? Omit<T, 'operationId'> : never
+export type ControlBody =
+  | Body<Exclude<Control, { kind: 'replace' }>>
+  | (Body<Extract<Control, { kind: 'replace' }>> & { range: { confirmed: true } })
 export type CommandBody =
-  | Body<Control>
+  | ControlBody
   | ({ kind: 'send' } & Body<Message>)
   | { kind: 'pauseAll'; expected: string }
   | { kind: 'grant'; guard: string }

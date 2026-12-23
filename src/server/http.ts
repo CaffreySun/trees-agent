@@ -8,6 +8,7 @@ import type { App } from '../sdk/index.ts'
 import { readRegular } from '../sdk/regular-file.ts'
 import type { BrowserLogins } from './browser-logins.ts'
 import { type ChooseDirectory, folderPicker } from './folder-picker.ts'
+import { type ActiveLanguage, requestLanguage } from './language.ts'
 import type { ProjectHost } from './projects.ts'
 import { windows } from './windows.ts'
 import { manage, type OpenWorkspace } from './workspaces.ts'
@@ -107,10 +108,11 @@ export async function serve<Primary extends App | undefined>(
     openWorkspace?: OpenWorkspace
     projects?: ProjectHost
     chooseDirectory?: ChooseDirectory
+    language?: ActiveLanguage
   } = {},
 ) {
   const asset = webAssets(options.webRoot)
-  const { logins } = options
+  const { logins, language } = options
   const spaces = await manage(app, options.openWorkspace, options.projects)
   const choose = options.projects && !options.projects.single ? options.chooseDirectory : undefined
   const pick = folderPicker(choose)
@@ -278,13 +280,22 @@ export async function serve<Primary extends App | undefined>(
     const selected = req.headers['x-trees-workspace']
     requireThat(!Array.isArray(selected), 'invalid_workspace')
     const grant = req.headers['x-trees-grant']
+    // Names and notices generated for this request follow its language, and
+    // later background work follows the language of the latest request.
+    const locale = requestLanguage(await spaces.language(), req.headers['accept-language'])
+    if (language) language.current = locale
     if (method === 'POST' && url.pathname === '/v1/attachments') {
       const data = await rawInput(req, maxAttachmentBytes)
-      const result = await spaces.uploadAttachment(selected, grant, {
-        name: url.searchParams.get('name') ?? '',
-        mime: url.searchParams.get('mime') ?? '',
-        data,
-      })
+      const result = await spaces.uploadAttachment(
+        selected,
+        grant,
+        {
+          name: url.searchParams.get('name') ?? '',
+          mime: url.searchParams.get('mime') ?? '',
+          data,
+        },
+        locale,
+      )
       requireThat(active(client), 'access_denied')
       return reply(res, 200, result)
     }
@@ -326,7 +337,7 @@ export async function serve<Primary extends App | undefined>(
         case '/v1/workspaces/choose': {
           const controller = new AbortController()
           res.once('close', () => controller.abort())
-          const directory = await pick(body, controller.signal)
+          const directory = await pick(body, controller.signal, locale)
           requireThat(active(client) && !controller.signal.aborted, 'access_denied')
           return reply(res, 200, { target: directory ? spaces.inspect({ directory }) : null })
         }
@@ -353,7 +364,7 @@ export async function serve<Primary extends App | undefined>(
       (url.pathname === '/v1/events' || /^\/v1\/sessions\/[^/]+\/events$/.test(url.pathname))
     )
       return events(url, res, client, selected)
-    const result = await spaces.request(selected, grant, method, url, body)
+    const result = await spaces.request(selected, grant, method, url, body, locale)
     requireThat(result !== undefined, 'not_found')
     reply(
       res,

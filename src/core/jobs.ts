@@ -1,11 +1,19 @@
+import type { Locale } from '../i18n/types.ts'
 import { interruptible } from './async.ts'
 import { requestRecords } from './capacity.ts'
 import { at, enqueue, history, manual, replace } from './history.ts'
+import { language } from './language.ts'
 import { type Draft, type Ledger, requireThat, TreesError, type View } from './ledger.ts'
 import { generate, selected } from './material.ts'
 import { checkTarget } from './queue.ts'
 import type { Branch, Control, Job, Options } from './types.ts'
-export function submitJob(d: Draft, cmd: Extract<Control, { range: unknown }>, id: string) {
+export function submitJob(
+  d: Draft,
+  cmd: Extract<Control, { range: unknown }>,
+  id: string,
+  options: Options,
+  locale?: Locale,
+) {
   const b = d.edit('branches', cmd.branch)
   const sending = cmd.kind === 'sendSummary'
   const range = manual(d, b.id, cmd.range, !sending)
@@ -13,8 +21,10 @@ export function submitJob(d: Draft, cmd: Extract<Control, { range: unknown }>, i
   requireThat(kind === 'summary' || kind === 'omit' || (sending && kind === 'send'), 'invalid_mode')
   if (sending) requireThat(cmd.to !== b.id && d.find('branches', cmd.to), 'invalid_target')
   if (!sending) delete b.automatic
-  if (kind === 'omit' && !b.active && !hasReplacement(d, b)) return replace(d, b.id, range, 'omit')
-  const job: Job = { id, branch: b.id, kind, focus: cmd.focus, range }
+  const lang = locale ?? language(options)
+  if (kind === 'omit' && !b.active && !hasReplacement(d, b))
+    return replace(d, b.id, range, 'omit', undefined, false, lang)
+  const job: Job = { id, branch: b.id, kind, focus: cmd.focus, range, language: lang }
   if (sending) {
     job.to = cmd.to
     job.sentAt = at(d, b)
@@ -120,7 +130,16 @@ export function manualWork(db: Ledger, options: Options) {
             { to: job.to, text },
             { actor: 'user', from: b.id, sentAt: job.sentAt, reference: job.range },
           )
-        } else op.result = replace(d, b.id, job.range, job.kind, text)
+        } else
+          op.result = replace(
+            d,
+            b.id,
+            job.range,
+            job.kind,
+            text,
+            false,
+            job.language ?? language(options),
+          )
         complete(d, job.branch, job.id, 'done')
       })
     } catch (error) {

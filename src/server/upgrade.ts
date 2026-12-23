@@ -3,8 +3,12 @@ import { closeSync, openSync, readlinkSync, writeSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ReadStream } from 'node:tty'
 import { requireThat, TreesError } from '../core/ledger.ts'
+import { translate } from '../i18n/index.ts'
+import type { CliKey } from '../i18n/messages/cli.ts'
+import type { Params } from '../i18n/types.ts'
 import { installation, run } from './background.ts'
 import { callControl, localDirectory, privateSocket } from './control.ts'
+import { terminalLanguage } from './language.ts'
 
 function inspect(command: string, ...args: string[]) {
   return execFileSync(command, args, {
@@ -90,6 +94,8 @@ function reportRestart(fd: number, message: string) {
 }
 
 export async function upgrade(data: string, version: string) {
+  const locale = terminalLanguage(data)
+  const t = (key: CliKey, params?: Params) => translate(locale, key, params)
   let fd: number | undefined
   let stopped = false
   try {
@@ -103,42 +109,38 @@ export async function upgrade(data: string, version: string) {
     const { pid, port } = status
     fd = terminal()
     if (fd === undefined) {
-      console.error(
-        'Trees 后台正在运行。请在交互终端加 --foreground-scripts 重试，或确认任务结束后运行 trees-agent --stop 再安装。',
-      )
+      console.error(t('cli.upgrade.noTerminal'))
       process.exitCode = 1
       return
     }
     const answer = await confirm(
       fd,
-      '\nTrees ' +
-        status.version +
-        ' 正在运行（PID ' +
-        status.pid +
-        '，' +
-        (status.projects.length + status.unavailable) +
-        ' 个项目）。\n' +
-        '重启后按原顺序恢复可用项目，不自动继续任务。临时密钥和本次授权失效，保留已保存的信任、会话和设置。\n' +
-        '停止后台、安装 ' +
-        version +
-        ' 并自动重启？\n' +
-        '按 Y 立即确认，无需回车。按 N 或回车取消，60 秒内未选择自动取消。[y/N]\n',
+      t('cli.upgrade.confirm', {
+        version: status.version,
+        pid: status.pid,
+        projects: t('cli.upgrade.projects', {
+          count: status.projects.length + status.unavailable,
+        }),
+        next: version,
+      }),
     )
     if (answer !== 'confirm') {
       writeSync(
         fd,
-        '\n' + (answer === 'timeout' ? '等待确认超时，' : '') + '已取消安装，Trees 后台未停止。\n',
+        t('cli.upgrade.cancelled', {
+          timeout: answer === 'timeout' ? t('cli.upgrade.timeout') : '',
+        }),
       )
       process.exitCode = 1
       return
     }
-    writeSync(fd, '\n已确认，正在核对并停止原后台…\n')
+    writeSync(fd, t('cli.upgrade.confirmed'))
     dir.verify()
     const result = await callControl({ kind: 'upgrade', pid, installation: installation() }, socket)
     if (result?.kind === 'error') throw new TreesError(result.code)
     requireThat(result?.kind === 'stopped', 'service_changed')
     stopped = true
-    reportRestart(fd, '原后台已停止，正在启动 Trees ' + version + '…')
+    reportRestart(fd, t('cli.upgrade.stopping', { version }))
     // The old listener releases its socket only after sending the reply.
     for (let i = 0; i < 100 && privateSocket() === socket; i++) await delay(25)
     dir.verify()
@@ -156,18 +158,13 @@ export async function upgrade(data: string, version: string) {
       { connections: [], keys: [] },
     )
     requireThat(started?.kind === 'workbench', 'startup_failed')
-    reportRestart(fd, 'Trees ' + version + ' 已自动重启。已登录的工作台会自动重连。')
+    reportRestart(fd, t('cli.upgrade.restarted', { version }))
   } catch (error) {
     const code = error instanceof TreesError ? error.code : undefined
-    if (code === 'workspace_busy')
-      console.error('Trees 有未完成的任务、审批或保存操作。后台未停止，请处理后重新安装。')
-    else if (stopped)
-      console.error(
-        'Trees 已停止，无法确认重启成功。请用 trees-agent --status 检查，未运行时用 trees-agent 启动。',
-      )
-    else if (code === 'service_changed')
-      console.error('Trees 后台已更换或来自其他安装目录。已取消安装，请用 trees-agent --status 核对。')
-    else console.error('Trees 无法完成升级。请运行 trees-agent --status 核对后台，再重试安装。')
+    if (code === 'workspace_busy') console.error(t('cli.upgrade.busyError'))
+    else if (stopped) console.error(t('cli.upgrade.stoppedError'))
+    else if (code === 'service_changed') console.error(t('cli.upgrade.changedError'))
+    else console.error(t('cli.upgrade.failedError'))
     process.exitCode = 1
   } finally {
     if (fd !== undefined) closeSync(fd)

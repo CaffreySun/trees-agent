@@ -1,3 +1,5 @@
+import type { Locale } from '../i18n/types.ts'
+
 export type Id = string
 export type AttachmentKind = 'image' | 'text' | 'binary'
 export interface Attachment {
@@ -105,6 +107,8 @@ export interface Options {
   measure?: (projection: Projection) => Capacity
   /** Opaque binding for the destination authorized for this branch. */
   modelTarget?: (model: string) => string | undefined
+  /** Current interface language for generated names and notices; defaults to Chinese. */
+  locale?: () => Locale
   modelInfo?: (model: string) => { provider: string; model: string }
   defaultThinking?: (model: string) => Thinking | undefined
   maxBatchBytes?: (model: string) => number | undefined
@@ -177,6 +181,8 @@ export interface Item extends Input {
   activity?: string
   interrupted?: boolean
   reference?: Interval
+  /** Number of records a manual omit record replaced. */
+  omittedRecords?: number
 }
 export interface Line extends Item {
   skillBodies?: Delivery['skillBodies']
@@ -265,6 +271,8 @@ export interface Job {
   focus?: string
   to?: Id
   sentAt?: Route
+  /** Interface language when the job was submitted, for generated notice text. */
+  language?: Locale
 }
 export interface Material {
   purpose: 'summary' | 'send' | 'question' | 'automatic'

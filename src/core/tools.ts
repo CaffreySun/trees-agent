@@ -2,6 +2,7 @@ import { exhausted } from './allowance.ts'
 import { activeCall, replacementResult, writeReplacement } from './calls.ts'
 import { requestRecords, retained } from './capacity.ts'
 import { at, enqueue, fork, history, replace, restrict } from './history.ts'
+import { language } from './language.ts'
 import { type Draft, type Ledger, requireThat, TreesError, type View } from './ledger.ts'
 import { generate } from './material.ts'
 import { savePage } from './pages.ts'
@@ -195,7 +196,7 @@ async function prepare(
       return (d) => {
         if (includesCurrent)
           requireThat(e.record && d.get('records', e.record).calls?.length === 1, 'must_be_only_call')
-        const result = replace(d, e.owner, range, mode, summary)
+        const result = replace(d, e.owner, range, mode, summary, false, language(options))
         if (includesCurrent)
           d.edit('executions', e.id).pendingReplacement = {
             replacement: result.replacement,

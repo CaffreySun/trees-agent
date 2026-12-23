@@ -6,10 +6,15 @@ import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { TreesError } from '../core/index.ts'
 import { requireThat } from '../core/ledger.ts'
+import { terminalLocale } from '../i18n/environment.ts'
+import { hasMessage, translate } from '../i18n/index.ts'
+import type { CliKey } from '../i18n/messages/cli.ts'
+import type { Locale, Params } from '../i18n/types.ts'
 import { reasoningProtocols } from '../policy/connections.ts'
 import type { Access } from '../policy/project-access.ts'
 import type { Profile } from '../sdk/index.ts'
 import type { Launch, Result } from './control.ts'
+import { terminalLanguage } from './language.ts'
 
 function argumentsForCli() {
   return parseArgs({
@@ -33,32 +38,33 @@ function argumentsForCli() {
     },
   })
 }
-function help() {
-  console.log('trees [项目目录] [--read-only | --write | --allow-shell] [--new-window | --no-open]')
-  console.log('trees 和 trees-agent 的参数和后台相同。')
-  console.log('trees 启动或复用本机工作台，在网页添加项目、创建会话。不会自动打开当前目录。')
-  console.log('网页会记住已信任的项目。打开后允许读写和直接执行本机命令。命令可访问项目外文件和网络。')
-  console.log(
-    'trees . 打开当前目录，trees <目录> 打开指定项目。终端新开项目默认只读，已打开的沿用当前权限。',
-  )
-  console.log('项目权限参数和 --single-workspace 都需要指定目录，例如 trees . --write。')
-  console.log('仅打开可信项目。只读也会保存会话，允许读取项目指令、技能并将内容发送给模型。')
-  console.log('  --workspace <目录>   指定要打开的项目，也可以直接传入路径')
-  console.log('  --read-only          锁定本项目只读，网页无法解除锁定')
-  console.log('  --write              允许读写本项目文件，关闭命令')
-  console.log('  --allow-shell        允许写入并逐条确认本机命令。获批命令可访问项目外内容')
-  console.log('  --new-window         另开工作台窗口或标签页')
-  console.log('  --no-open            只打印一次性链接，不切换现有窗口')
-  console.log('  --status             查看当前后台、项目与权限')
-  console.log('  --stop               停止当前后台及其全部项目')
-  console.log('  --single-workspace   独立前台服务，只打开启动项目，按 Ctrl+C 停止')
-  console.log('  --port <端口>        后台默认优先复用上次端口，0 表示重新分配')
-  console.log('  --data-dir <目录>    独立服务、设置和会话，默认 ~/.trees，须在项目外')
-  console.log('                       查看状态、调整权限或停止时请带上相同的 --data-dir')
-  console.log('  --calls <次数>       可选的会话模型调用上限，默认不限次数')
-  console.log('  --parallelism <数>   每个项目同时请求模型的上限，默认 4')
-  console.log('  -h, --help           查看帮助')
-  console.log('  -v, --version        查看版本')
+const helpLines: CliKey[] = [
+  'cli.help.usage',
+  'cli.help.same',
+  'cli.help.intro',
+  'cli.help.trust',
+  'cli.help.directory',
+  'cli.help.permissions',
+  'cli.help.readonlyNote',
+  'cli.help.option.workspace',
+  'cli.help.option.readOnly',
+  'cli.help.option.write',
+  'cli.help.option.allowShell',
+  'cli.help.option.newWindow',
+  'cli.help.option.noOpen',
+  'cli.help.option.status',
+  'cli.help.option.stop',
+  'cli.help.option.single',
+  'cli.help.option.port',
+  'cli.help.option.dataDir',
+  'cli.help.option.dataDirHint',
+  'cli.help.option.calls',
+  'cli.help.option.parallelism',
+  'cli.help.option.help',
+  'cli.help.option.version',
+]
+function help(locale: Locale) {
+  for (const key of helpLines) console.log(translate(locale, key))
 }
 function numeric(raw: string | undefined, fallback?: number) {
   if (raw === undefined) return fallback
@@ -66,7 +72,7 @@ function numeric(raw: string | undefined, fallback?: number) {
   if (!Number.isSafeInteger(n) || n < 1) throw new TreesError('invalid_limit')
   return n
 }
-function profiles() {
+function profiles(locale: Locale) {
   const { TREES_MODEL: model, TREES_BASE_URL: endpoint, TREES_API_KEY: apiKey } = process.env
   const list: Profile[] = []
   const keyless = process.env.TREES_LOCAL_NO_KEY === '1' ? true : undefined
@@ -84,7 +90,7 @@ function profiles() {
       apiKey,
       keyless,
       baseUrl: address.href,
-      provider: process.env.TREES_PROVIDER || 'OpenAI 兼容',
+      provider: process.env.TREES_PROVIDER || translate(locale, 'cli.provider.default'),
       contextWindow: numeric(process.env.TREES_CONTEXT_WINDOW),
       maxTokens: numeric(process.env.TREES_OUTPUT_TOKENS) ?? 4096,
       maxBatchBytes: numeric(process.env.TREES_BATCH_BYTES),
@@ -93,15 +99,18 @@ function profiles() {
   return list
 }
 
-const labels: Record<Access, string> = {
-  locked: '只读（终端锁定） · 命令关闭',
-  read: '只读 · 命令关闭',
-  write: '可读写 · 命令关闭',
-  shell: '可读写 · 本机命令逐条确认，可访问项目外内容',
-  trusted: '已信任 · 可读写，直接执行本机命令',
+const accessKeys: Record<Access, CliKey> = {
+  locked: 'cli.access.locked',
+  read: 'cli.access.read',
+  write: 'cli.access.write',
+  shell: 'cli.access.shell',
+  trusted: 'cli.access.trusted',
 }
-function link(url: string) {
-  console.log('请在五分钟内使用一次性链接打开工作台。链接可管理此服务中的所有项目，请勿分享。')
+function accessLabel(access: Access, locale: Locale) {
+  return translate(locale, accessKeys[access])
+}
+function link(url: string, locale: Locale) {
+  console.log(translate(locale, 'cli.link.hint'))
   console.log(url)
 }
 async function openBrowser(url: string) {
@@ -123,51 +132,71 @@ async function openBrowser(url: string) {
     child.stdin.end(url)
   })
 }
-async function show(result: Result | undefined, noOpen = false) {
+async function show(result: Result | undefined, noOpen = false, locale: Locale = terminalLocale()) {
+  const t = (key: CliKey, params?: Params) => translate(locale, key, params)
   if (!result) {
-    console.log('Trees 后台未运行。')
+    console.log(t('cli.status.notRunning'))
     return
   }
   if (result.kind === 'error') throw new TreesError(result.code)
   if (result.kind === 'stopped') {
-    console.log('Trees 后台及全部项目已停止。')
+    console.log(t('cli.status.stopped'))
     return
   }
   if (result.kind === 'status') {
     console.log(
-      'Trees ' +
-        result.version +
-        ' · PID ' +
-        result.pid +
-        ' · 127.0.0.1:' +
-        result.port +
-        ' · ' +
-        result.projects.length +
-        ' 个项目',
+      t('cli.status.header', {
+        version: result.version,
+        pid: result.pid,
+        port: result.port,
+        count: result.projects.length,
+      }),
     )
     for (const project of result.projects)
-      console.log(project.directory + ' · ' + labels[project.access])
-    if (result.unavailable) console.log(result.unavailable + ' 个项目无法访问，请在工作台核对。')
+      console.log(project.directory + ' · ' + accessLabel(project.access, locale))
+    if (result.unavailable) console.log(t('cli.status.unavailable', { count: result.unavailable }))
     return
   }
-  if (result.kind === 'workbench') console.log('Trees 工作台已就绪。可在网页添加项目、创建和管理会话。')
-  else console.log('Trees · ' + result.directory + ' · ' + labels[result.access])
-  if (result.switched === 'switched')
+  if (result.kind === 'workbench') console.log(t('cli.workbench.ready'))
+  else
     console.log(
-      result.kind === 'workbench' ? '已复用现有工作台，保留当前页面。' : '已在现有工作台中切换项目。',
+      t('cli.opened', { directory: result.directory, access: accessLabel(result.access, locale) }),
     )
+  if (result.switched === 'switched')
+    console.log(result.kind === 'workbench' ? t('cli.workbench.reused') : t('cli.workbench.switched'))
   else if (result.url) {
-    if (result.switched === 'busy') console.log('工作台有未完成的操作，保留了当前窗口。')
+    if (result.switched === 'busy') console.log(t('cli.workbench.busy'))
     if (
       noOpen ||
       !process.stdout.isTTY ||
       result.switched === 'busy' ||
       !(await openBrowser(result.url))
     )
-      link(result.url)
-    else console.log('已请求浏览器打开工作台。如未打开，请运行 trees --no-open 获取链接。')
+      link(result.url, locale)
+    else console.log(t('cli.workbench.browserOpened'))
   }
-  console.log('后台继续运行。用 trees --status 查看状态，trees --stop 停止全部项目。')
+  console.log(t('cli.workbench.background'))
+}
+// The terminal language for messages that may be printed before preflight
+// checks finish, including failures while parsing options. Find --data-dir in
+// the raw arguments so a saved preference still applies to those errors.
+let active: Locale | undefined
+function guessedDataDirectory() {
+  const args = process.argv.slice(2)
+  for (let index = 0; index < args.length; index++) {
+    const value = args[index]
+    if (value === '--data-dir') {
+      const next = args[index + 1]
+      if (next && !next.startsWith('-')) return resolve(next)
+    } else if (value?.startsWith('--data-dir=')) return resolve(value.slice('--data-dir='.length))
+  }
+  return resolve(homedir(), '.trees')
+}
+function guessedLanguage(): Locale {
+  return terminalLanguage(guessedDataDirectory())
+}
+function dataDirectory(values: ReturnType<typeof argumentsForCli>['values']) {
+  return resolve(values['data-dir'] ?? resolve(homedir(), '.trees'))
 }
 async function main() {
   if (process.argv.length === 3 && process.argv[2] === '--internal-service') {
@@ -177,16 +206,24 @@ async function main() {
   const { values, positionals } = argumentsForCli()
   const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
   if (values.version) return console.log(manifest.version)
-  if (values.help) return help()
+  const data = dataDirectory(values)
+  // Read the saved preference without creating the data directory or database,
+  // so help and early errors already follow the chosen language.
+  active = terminalLanguage(data)
+  if (values.help) return help(active)
   const directories = [...(values.workspace ?? []), ...positionals]
   if (directories.length > 1) throw new TreesError('multiple_workspaces')
   const [major, minor] = process.versions.node.split('.').map(Number)
   if (major < 24 || (major === 24 && minor < 14)) {
-    console.error('Trees 需要 Node.js ' + manifest.engines.node + '，当前为 ' + process.version)
+    console.error(
+      translate(active, 'cli.node.required', {
+        required: manifest.engines.node,
+        current: process.version,
+      }),
+    )
     process.exitCode = 1
     return
   }
-  const data = resolve(values['data-dir'] ?? resolve(homedir(), '.trees'))
   if (values.status || values.stop) {
     requireThat(
       !directories.length &&
@@ -196,7 +233,7 @@ async function main() {
       'invalid_command',
     )
     const { run } = await import('./background.ts')
-    return show(await run({ kind: values.stop ? 'stop' : 'status' }, data))
+    return show(await run({ kind: values.stop ? 'stop' : 'status' }, data), false, active)
   }
   requireThat(
     [values['read-only'], values.write, values['allow-shell']].filter(Boolean).length <= 1,
@@ -220,7 +257,7 @@ async function main() {
   )
   const port = values.port === '0' ? 0 : numeric(values.port)
   if (port && port > 65535) throw new TreesError('invalid_port')
-  const connections = profiles()
+  const connections = profiles(active)
   const keys: [string, string][] = []
   for (const [key, value] of Object.entries(process.env))
     if (value && (key === 'TREES_API_KEY' || key.startsWith('TREES_KEY_'))) {
@@ -239,7 +276,11 @@ async function main() {
     reuse: !values['new-window'] && !values['no-open'],
   }
   if (directory === undefined) {
-    return show(await run({ kind: 'workbench', ...options }, data, credentials), values['no-open'])
+    return show(
+      await run({ kind: 'workbench', ...options }, data, credentials),
+      values['no-open'],
+      active,
+    )
   }
   const open: Launch = {
     kind: 'open',
@@ -247,12 +288,18 @@ async function main() {
     target: projectPath(resolve(directory)),
     access,
   }
-  if (!values['single-workspace']) return show(await run(open, data, credentials), values['no-open'])
+  if (!values['single-workspace'])
+    return show(await run(open, data, credentials), values['no-open'], active)
   const { server, initial } = await startService({ data, open, credentials }, true, () => {})
   requireThat(initial, 'missing_workspace')
-  console.log('Trees · ' + open.target.directory + ' · ' + labels[initial.access])
-  link(server.openUrl)
-  console.log((process.stdin.isTTY ? '按回车生成新的打开链接，' : '') + '按 Ctrl+C 停止独立服务。')
+  console.log(
+    translate(active, 'cli.opened', {
+      directory: open.target.directory,
+      access: accessLabel(initial.access, active),
+    }),
+  )
+  link(server.openUrl, active)
+  console.log(translate(active, process.stdin.isTTY ? 'cli.single.footerTty' : 'cli.single.footer'))
   if (process.stdin.isTTY) process.stdin.on('data', () => console.log(server.issue()))
   const stop = async () => {
     process.stdin.pause()
@@ -260,7 +307,7 @@ async function main() {
       await server.close()
     } catch {
       process.exitCode = 1
-      console.error('保存状态待核对，重新打开会话检查进度。')
+      console.error(translate(active ?? terminalLocale(), 'cli.single.closeFailed'))
     }
   }
   process.once('SIGINT', stop)
@@ -274,41 +321,13 @@ export async function postinstall() {
 
 if (import.meta.main) main().catch(report)
 function report(error: unknown) {
+  const locale = active ?? guessedLanguage()
   const code =
     error instanceof TreesError
       ? error.code
       : ((error as NodeJS.ErrnoException)?.code ?? 'startup_failed')
-  const hints: Record<string, string> = {
-    EADDRINUSE: '端口已占用。用 --port 0 自动选择其他端口。',
-    EACCES: '请检查项目和数据目录的访问权限，或使用 --port 0 选择端口。',
-    EPERM: '请检查当前环境是否允许访问项目和数据目录，并监听本机端口。',
-    ENOENT: '找不到目录，请核对项目路径和数据目录。',
-    workspace_required: '缺少项目目录。请写明路径，用 . 表示当前目录。',
-    invalid_workspace: '请指定一个已存在的项目目录。',
-    invalid_permissions: '只能选择 --read-only、--write、--allow-shell 中的一项。',
-    invalid_command: '请检查命令组合。--status 和 --stop 仅可另加 --data-dir。',
-    unsafe_control_socket: '本地控制入口异常，请检查数据目录的 run/control.sock。',
-    unsafe_control_directory: '请核对数据目录下的 run 目录，它应为当前用户独占的真实目录。',
-    unsafe_browser_logins: '请核对 run/browser.json，它应为仅当前用户可读写的独立文件。',
-    invalid_browser_logins:
-      '无法读取浏览器登录记录。移走数据目录中的 run/browser.json 后重新启动，原登录将失效。',
-    overlapping_workspace: '已打开该目录的上级或子项目。请先在工作台关闭重叠项目。',
-    protected_path: '不能打开受保护的目录。',
-    terminal_required: '该目录存在终端只读锁定，请从锁定的原目录明确调整权限。',
-    workspace_busy: '请先等待该项目执行完毕或暂停任务，再提高权限。',
-    workspace_changed: '项目目录已被替换。请先关闭旧项目，核对路径后重新打开。',
-    service_version_changed:
-      '后台版本不同。等任务结束后运行 trees --stop，再重新启动。指定过 --data-dir 时请带上原参数。',
-    service_options_changed:
-      '端口、模型或额度与后台不同。请沿用原配置，或停止后台后再启动。独立配置可另指定 --data-dir。',
-    unsupported_platform: '此平台请使用 --single-workspace 在前台运行。',
-    control_failed: '未收到完整的后台响应，请用 --status 核对服务和项目状态。',
-    multiple_workspaces: '一次只能指定一个项目目录。',
-    data_in_workspace:
-      '项目与 Trees 数据目录不能互相包含。可单独运行 trees，在网页添加具体的项目子目录。',
-    unsafe_data_permissions: '请使用仅当前用户能访问的独立数据目录。',
-    incomplete_environment: '请检查 TREES_MODEL、TREES_BASE_URL 和密钥设置。',
-  }
-  console.error('Trees 无法启动。' + (hints[code] ?? '运行 trees --help 查看用法。') + ' (' + code + ')')
+  const key = 'cli.hint.' + code
+  const hint = translate(locale, hasMessage(key) ? key : 'cli.hint.fallback')
+  console.error(translate(locale, 'cli.failed', { hint, code }))
   process.exitCode = 1
 }

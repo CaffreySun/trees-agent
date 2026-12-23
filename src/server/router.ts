@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { requireThat, TreesError } from '../core/ledger.ts'
-import { locales } from '../i18n/types.ts'
+import { type Locale, locales } from '../i18n/types.ts'
 import { reasoningProtocols } from '../policy/connections.ts'
 import type { App, Session } from '../sdk/index.ts'
 import type { ServiceSettings } from '../sdk/settings.ts'
@@ -195,7 +195,7 @@ export function router(app: App) {
     })
     return current
   }
-  async function handle(method: string, url: URL, body: unknown) {
+  async function handle(method: string, url: URL, body: unknown, locale?: Locale) {
     const { pathname: p, searchParams: q } = url
     const sessions = app.sessions
     if (p === '/v1/browse' && method === 'GET') return app.browse(q.get('parent') ?? '.')
@@ -220,6 +220,7 @@ export function router(app: App) {
             }),
             body,
           ),
+          locale,
         )
         return (await get(session.id, session)).session.snapshot()
       }
@@ -248,8 +249,8 @@ export function router(app: App) {
     const bridge = await get(id),
       session = bridge.session
     if (method === 'POST') {
-      if (action === 'read') return read(session, body)
-      if (action === 'commands') return bridge.command(body)
+      if (action === 'read') return read(session, body, locale)
+      if (action === 'commands') return bridge.command(body, locale)
       if (action === 'reconcile') {
         await session.reconcile()
         return session.snapshot()

@@ -1,4 +1,5 @@
 import { history, move, replace } from './history.ts'
+import { language } from './language.ts'
 import { type Draft, id, requireThat, TreesError, type View } from './ledger.ts'
 import { batch, checkTarget, messages, overflow, project, tooLarge } from './queue.ts'
 import type { Branch, Capacity, Interval, Line, Material, Options } from './types.ts'
@@ -184,7 +185,7 @@ export function prepare(
       now = after.task.input ?? after.summary.input
     requireThat(old !== undefined && now !== undefined && now < old, 'no_savings')
     requireThat(!tooLarge(after.task), 'capacity_exceeded')
-    replace(d, b.id, plan.range, 'summary', text, true)
+    replace(d, b.id, plan.range, 'summary', text, true, language(options))
     return { keys, capacity: after.task }
   } catch (e) {
     stopForCapacity(b, e)

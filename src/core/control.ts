@@ -1,3 +1,4 @@
+import type { Locale } from '../i18n/types.ts'
 import { at, enqueue, fork, history } from './history.ts'
 import { cancelJobs, jobImpact, reviseJob, submitJob } from './jobs.ts'
 import { type Draft, fingerprint, requireThat, TreesError, type View } from './ledger.ts'
@@ -81,7 +82,7 @@ export function present(s: View, b: Branch, options: Options) {
     actions: actions(s, b, options),
   }
 }
-export function applyControl(d: Draft, cmd: Control, op: string, options: Options) {
+export function applyControl(d: Draft, cmd: Control, op: string, options: Options, locale?: Locale) {
   const branch = cmd.branch,
     b = d.get('branches', branch)
   const target = 'messageId' in cmd ? cmd.messageId : 'jobId' in cmd ? cmd.jobId : undefined
@@ -113,7 +114,7 @@ export function applyControl(d: Draft, cmd: Control, op: string, options: Option
     }
     case 'replace':
     case 'sendSummary':
-      return submitJob(d, cmd, op)
+      return submitJob(d, cmd, op, options, locale)
     case 'retryJob':
     case 'cancelJob':
       reviseJob(d, cmd.jobId, cmd.kind === 'retryJob')
@@ -149,13 +150,14 @@ export function applyControl(d: Draft, cmd: Control, op: string, options: Option
     }
     case 'forkSegment': {
       const input = { name: cmd.name, model: cmd.model, task: cmd.task }
-      if (cmd.at === 'root') return fork(d, { ...input, from: { start: branch } }, options)
+      if (cmd.at === 'root')
+        return fork(d, { ...input, from: { start: branch } }, options, undefined, locale)
       const { view, segment } = cmd.at
       const position = d.get('sources', view)
       requireThat(position.branch === branch && !position.bounds, 'invalid_source')
       const end = history(d, { source: view }).findLast((r) => r.segment === segment)
       requireThat(end, 'stale_segment')
-      return fork(d, { ...input, from: { source: view, record: end.id } }, options)
+      return fork(d, { ...input, from: { source: view, record: end.id } }, options, undefined, locale)
     }
     default:
       throw new TreesError('invalid_command')

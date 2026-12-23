@@ -2,6 +2,8 @@ import { z } from 'zod'
 import type { ReadTarget, Search } from '../core/index.ts'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import { valid } from '../core/schema.ts'
+import { translate } from '../i18n/index.ts'
+import type { Locale } from '../i18n/types.ts'
 import type { Segment } from '../protocol/index.ts'
 import type { Session } from '../sdk/index.ts'
 import { key, parse } from './validate.ts'
@@ -48,7 +50,7 @@ const commands = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('segments'), source: key }),
   z.strictObject({ kind: z.literal('impact') }),
 ])
-export async function read(session: Session, request: unknown) {
+export async function read(session: Session, request: unknown, locale: Locale = 'zh-CN') {
   const q = parse(commands, request)
   const snapshot = await session.snapshot()
   const envelope = { epoch: session.epoch, sessionId: session.id, version: snapshot.version }
@@ -117,9 +119,13 @@ export async function read(session: Session, request: unknown) {
         if (!previous || previous.id !== r.segment) {
           const text =
             r.text.trim() ||
-            (r.attachments?.length ? '附件：' + r.attachments.map((x) => x.name).join('、') : '') ||
+            (r.attachments?.length
+              ? translate(locale, 'server.segments.attachments', {
+                  names: r.attachments.map((x) => x.name).join(translate(locale, 'server.list.join')),
+                })
+              : '') ||
             r.calls?.[0]?.name ||
-            '响应'
+            translate(locale, 'server.segments.response')
           const preview = Array.from(text.slice(0, previewLimit * 2))
           segments.push({
             id: r.segment,

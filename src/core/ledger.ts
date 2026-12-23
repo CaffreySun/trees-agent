@@ -416,6 +416,7 @@ function validate(s: Draft) {
     }
   }
   for (const r of s.all('records')) {
+    requireThat(!('skillBodies' in r), 'corrupt_skill', r.id)
     if (r.kind === 'response') {
       const e = r.executionId && s.find('executions', r.executionId)
       requireThat(e && e.owner === r.branch && e.record === r.id, 'corrupt_response', r.id)
@@ -427,6 +428,7 @@ function validate(s: Draft) {
         'corrupt_delivery',
         r.id,
       )
+      requireThat(JSON.stringify(r.skills) === JSON.stringify(m.skills), 'corrupt_skill', r.id)
     }
     try {
       checkAttachments(r.attachments)

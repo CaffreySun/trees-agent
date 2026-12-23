@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
+import type { Delivery, Saved } from '../core/index.ts'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
 import { checkedRetry, type Profile, selectDefault } from '../policy/connections.ts'
 import { permitsPath } from '../policy/files.ts'
@@ -45,6 +46,35 @@ export interface Skill {
   source: 'global' | 'project'
 }
 type Source = Skill['source']
+function skillId(location: string, body: string) {
+  return location + '@' + fingerprint(body).slice(0, 16)
+}
+// Verify the snapshot on disk without looking up today's skill file. Versioned
+// IDs are an SDK convention, while Core also accepts hosts with opaque IDs.
+export function checkSavedSkills(state: Saved) {
+  for (const { table, key, value } of state.entries) {
+    if (table !== 'deliveries' || !value) continue
+    const { skills, skillBodies } = value as Delivery
+    if (skills === undefined && skillBodies === undefined) continue
+    requireThat(Array.isArray(skills), 'corrupt_skill', key)
+    if (!skills.length && skillBodies === undefined) continue
+    requireThat(
+      skillBodies &&
+        typeof skillBodies === 'object' &&
+        !Array.isArray(skillBodies) &&
+        Object.keys(skillBodies).length === skills.length,
+      'corrupt_skill',
+      key,
+    )
+    const seen = new Set<string>()
+    for (const id of skills) {
+      requireThat(typeof id === 'string' && typeof skillBodies[id] === 'string', 'corrupt_skill', key)
+      const location = skillLocation(id)
+      requireThat(!seen.has(location) && id === skillId(location, skillBodies[id]), 'corrupt_skill', key)
+      seen.add(location)
+    }
+  }
+}
 function controlPath(root: string, name: string) {
   const path = checkedPath(root, name)
   const info = lstatSync(path, { throwIfNoEntry: false })
@@ -171,7 +201,7 @@ export async function openConfiguration(options: Configuration, profiles = conne
         if (body === undefined) continue
         const name = /^name:\s*(.+)$/m.exec(body)?.[1]?.trim() || entry.name
         const description = /^description:\s*(.+)$/m.exec(body)?.[1]?.trim() || ''
-        const uid = item.source + '/' + entry.name + '@' + fingerprint(body).slice(0, 16)
+        const uid = skillId(item.source + '/' + entry.name, body)
         skills.set(uid, { id: uid, name, description, source: item.source, body })
       }
     }

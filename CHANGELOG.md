@@ -12,7 +12,7 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 - Session order tracks conversation activity. The search tool reports matching fields. Search results refresh without losing a matching selection. Paged command output shows the exit code. 会话顺序随对话更新。搜索工具返回命中字段。搜索结果刷新时仍会选中原来的命中记录。分页查看命令输出时也能看到退出码。
 - New messages preserve your reading position. Open sidebars block keyboard actions on covered controls, and assistive technology can identify the highlighted suggestion. 新消息到达时保留阅读位置。键盘不能再触发侧栏遮住的控件，辅助功能可以识别高亮的候选项。
 - File edits reject invalid UTF-8. Trees verifies replacement files before overwriting originals and copies access rules and extended attributes on macOS and Linux. 编辑工具拒绝改写无效的 UTF-8 文件。覆盖文件前先校验新内容，在 macOS 和 Linux 上同时复制访问规则和扩展属性。
-- Trees checks for missing execution and delivery records when reopening a session. 重开会话时检查历史引用的执行和投递记录是否缺失。
+- When reopening a session, Trees checks for missing execution and delivery records and verifies the saved text of selected skills. 重开会话时检查历史引用的执行和投递记录是否缺失，并核对随消息保存的技能正文。
 
 ## 0.4.13-preview.5 · Preview · 预览版
 

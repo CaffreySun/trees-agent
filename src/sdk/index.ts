@@ -16,7 +16,12 @@ import type { ApproveCommand } from '../policy/project-access.ts'
 import { openSessionStore, type SessionStore } from '../sqlite/index.ts'
 import { attachmentStore, maxAttachments } from './attachments.ts'
 import { type Checked, describe, type Listing, openCatalog } from './catalog.ts'
-import { type Configuration, connectionScope, openConfiguration } from './configuration.ts'
+import {
+  type Configuration,
+  checkSavedSkills,
+  connectionScope,
+  openConfiguration,
+} from './configuration.ts'
 import { lifecycle } from './lifecycle.ts'
 import { openServiceSettings, settingsFor } from './settings.ts'
 import { workspaceTools } from './workspace-tools.ts'
@@ -125,6 +130,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       )
       const state = store.load(key)
       requireThat(state || (creating && item.phase === 'creating'), 'missing_session_data')
+      if (state) checkSavedSkills(state)
       const model = state ? 'restored' : (creating?.model ?? 'unconfigured')
       const tree = await createTreesCore({
         sessionId: key,

@@ -207,6 +207,74 @@ test('技能正文随发送保存，排队期间更新、重开、分叉与删�
   assert.match(sent(4), /只检查日期/)
 })
 
+for (const [stage, damage] of [
+  ['queued', '缺少正文'],
+  ['written', '缺少正文'],
+  ['queued', '正文与版本不符'],
+  ['queued', '多出正文'],
+  ['history', '历史丢失技能编号'],
+  ['history', '历史记录多出技能正文'],
+] as const) {
+  test(`重开前核对所选技能，拒绝恢复且不改写本地记录 · ${stage} ${damage}`, async (t) => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const options = env(t)
+    const dir = join(options.workspace, '.agents/skills/review@team')
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, 'SKILL.md')
+    writeFileSync(file, '按当时的规则执行')
+    const provider = capture(() => frames('已完成'))
+    const boot = () => openTrees({ ...options, fetch: provider.fetch })
+    let app = await boot()
+    t.after(() => app.close())
+    const session = await app.sessions.create({ name: '技能快照' })
+    const branch = session.initialBranchId
+    const [{ id }] = (await app.workspace()).skills
+    const written = stage !== 'queued'
+    if (!written)
+      await session.control({ branch, kind: 'stop', guard: await session.guard(branch, 'stop') })
+    const msg = await session.send({ to: branch, text: '执行', skills: [id] })
+    await session.idle()
+    const table = stage === 'history' ? 'records' : 'deliveries'
+    const key = table === 'records' ? (await session.history({ current: branch }))[0].id : msg.messageId
+    await app.close()
+    const path = join(options.dataDir, 'sessions', session.id, 'state.db')
+    const db = new DatabaseSync(path)
+    const inspect = (db: InstanceType<typeof DatabaseSync>) => ({
+      version: db.prepare('SELECT version FROM meta').get()?.version,
+      entries: db.prepare('SELECT kind,key,data FROM entries ORDER BY rowid').all(),
+    })
+    const value = JSON.parse(
+      String(db.prepare('SELECT data FROM entries WHERE kind=? AND key=?').get(table, key)?.data),
+    )
+    if (damage === '历史丢失技能编号') delete value.skills
+    else if (damage === '历史记录多出技能正文') value.skillBodies = { [id]: '不应出现在历史里' }
+    else {
+      assert.equal(value.skillBodies[id], '按当时的规则执行')
+      if (damage === '缺少正文') delete value.skillBodies
+      else if (damage === '正文与版本不符') value.skillBodies[id] = '被替换的规则'
+      else value.skillBodies.extra = '无关内容'
+    }
+    assert.equal(
+      db
+        .prepare('UPDATE entries SET data=? WHERE kind=? AND key=?')
+        .run(JSON.stringify(value), table, key).changes,
+      1,
+    )
+    const before = inspect(db)
+    db.close()
+    writeFileSync(file, '磁盘上的新规则')
+    app = await boot()
+    await assert.rejects(app.sessions.open(session.id), { code: 'corrupt_skill' })
+    assert.equal(provider.packets.length, written ? 1 : 0)
+    const after = new DatabaseSync(path, { readOnly: true })
+    try {
+      assert.deepEqual(inspect(after), before)
+    } finally {
+      after.close()
+    }
+  })
+}
+
 test('技能超过 1 MiB 只跳过该文件，排队中的原任务、普通消息和其他技能仍能执行', async (t) => {
   const options = env(t)
   const dir = join(options.workspace, '.agents/skills')

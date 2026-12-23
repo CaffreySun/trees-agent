@@ -85,11 +85,20 @@ function recordText(r: Line) {
   return r.text
 }
 function resume(r?: Line): Message {
+  const cut = r?.kind === 'response' && r.truncated
+  const tip =
+    'for a file too large for one response, write the first part and add the rest with write append: true. Keep the user’s language preferences. '
   return {
     role: 'user',
     timestamp: r?.created ?? 0,
     content:
-      '[Trees resume] Continue from prior progress and check pending work. Keep the user’s language preferences. ' +
+      (cut
+        ? r.calls?.length
+          ? '[Trees resume] The previous response hit the output limit, so its tool calls did not run. Continue from prior progress; ' +
+            tip
+          : '[Trees resume] The previous response hit the output limit and was cut off. Continue from where it left off; ' +
+            tip
+        : '[Trees resume] Continue from prior progress and check pending work. Keep the user’s language preferences. ') +
       JSON.stringify({ previousResponse: identity(r) }),
   }
 }
@@ -225,6 +234,7 @@ function expand(
             page: c.page,
             omitted: c.omitted,
             truncated: c.truncated,
+            responseTruncated: r.truncated || undefined,
           }),
         },
       ],
@@ -303,8 +313,16 @@ export function transcript(
     { role: 'system', timestamp: 0, content: system },
     ...io.records.flatMap((r, i) => expand(r, model, io.records[i - 1], previous?.(r), readAttachment)),
   ]
-  if (messages.at(-1)?.role === 'assistant' || messages.length === 1)
-    messages.push(resume(io.records.at(-1)))
+  const last = io.records.at(-1)
+  const tail = messages.at(-1)
+  // A truncated response without historical reasoning ends in its skipped tool
+  // results; the resume note after them explains why those calls did not run.
+  if (
+    tail?.role === 'assistant' ||
+    messages.length === 1 ||
+    (tail?.role === 'toolResult' && last?.truncated)
+  )
+    messages.push(resume(last))
   return messages
 }
 

@@ -180,6 +180,8 @@ export interface Item extends Input {
   calls?: Call[]
   activity?: string
   interrupted?: boolean
+  /** The response stopped at the output limit; its tool calls did not run. */
+  truncated?: boolean
   reference?: Interval
   /** Number of records a manual omit record replaced. */
   omittedRecords?: number

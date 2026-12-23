@@ -94,7 +94,11 @@ export function finish(d: Draft, key: string, error?: string) {
     const b = d.edit('branches', e.owner)
     if (error !== 'process_exit') b.stopped = error
     b.interrupted = key
-    if (e.record) d.edit('records', e.record).interrupted = true
+    if (e.record) {
+      const r = d.edit('records', e.record)
+      r.interrupted = true
+      if (error === 'output_limit') r.truncated = true
+    }
   }
   for (const b of d.all('branches')) if (b.active === key) delete d.edit('branches', b.id).active
 }

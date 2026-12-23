@@ -251,6 +251,7 @@ test('Pi 参数截断、断流、服务拒绝均不执行工具或重试，不�
     assert.doesNotMatch(JSON.stringify([history, b]), /testing-only/)
     if (reason === 'length') {
       assert.equal(history[1].calls?.[0].state, 'skipped')
+      assert.equal(history[1].truncated, true)
       assert.equal(b.stopped, 'output_limit')
     } else if (reason === 'denied') {
       assert.equal(history.length, 1)
@@ -557,18 +558,72 @@ test('截断后继续仍标明半条响应，重建下轮历史时保留续接�
   await tree.send({ to: branch, text: '写一段' })
   await tree.idle()
   const [, part] = await tree.history({ current: branch })
+  assert.equal(part.truncated, true)
   await tree.control({ branch, kind: 'continue', guard: await tree.guard(branch, 'continue') })
   await tree.idle()
   const request = f.packets[1].messages.at(-1)
   assert.ok(request)
   assert.equal(request.role, 'user')
   assert.match(request.content, /^\[Trees resume\].*language/)
+  assert.match(request.content, /output limit and was cut off/)
+  assert.doesNotMatch(request.content, /did not run/)
+  assert.match(request.content, /append: true/)
   assert.deepEqual(JSON.parse(request.content.slice(request.content.indexOf('{'))), {
     previousResponse: { branch, record: part.id, interrupted: true },
   })
   await tree.send({ to: branch, text: '谢谢' })
   await tree.idle()
   assert.ok(f.packets[2].messages.some((m) => m.content === request.content))
+  await tree.close()
+})
+
+test('非推理模型在工具参数被截断后继续时收到输出上限和分段写入提示', async () => {
+  let ran = 0
+  const f = capture((_, index) =>
+    index === 0 ? frames('开始写', [{ name: 'write', args: {} }], 'length') : frames('继续完成'),
+  )
+  const tree = await createTreesCore({
+    model: 'm',
+    ...createPi({
+      connection: () => fixture,
+      fetch: f.fetch,
+      tools: () => [
+        {
+          name: 'write',
+          label: '写',
+          description: '写',
+          parameters: { type: 'object', properties: {} },
+          async execute() {
+            ran++
+            return { content: [], details: {} }
+          },
+        },
+      ],
+    }),
+  })
+  const branch = tree.initialBranchId
+  await tree.send({ to: branch, text: '写大文件' })
+  await tree.idle()
+  const [, part] = await tree.history({ current: branch })
+  assert.equal(part.truncated, true)
+  assert.equal(part.calls?.[0].state, 'skipped')
+  await tree.control({ branch, kind: 'continue', guard: await tree.guard(branch, 'continue') })
+  await tree.idle()
+  assert.equal(ran, 0)
+  const messages = f.packets[1].messages
+  assert.deepEqual(
+    messages.map((m) => m.role),
+    ['system', 'user', 'assistant', 'tool', 'user'],
+  )
+  const result = messages[3]
+  assert.match(result.content, /"state":"skipped"/)
+  assert.match(result.content, /"responseTruncated":true/)
+  const request = messages[4]
+  assert.match(request.content, /^\[Trees resume\].*output limit.*tool calls did not run/)
+  assert.match(request.content, /append: true/)
+  assert.deepEqual(JSON.parse(request.content.slice(request.content.indexOf('{'))), {
+    previousResponse: { branch, record: part.id, interrupted: true },
+  })
   await tree.close()
 })
 test('调用后才流出的文字不进入本次响应摘要，结束后原记录仍完整', async () => {

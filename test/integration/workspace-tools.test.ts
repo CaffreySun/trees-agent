@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
@@ -350,4 +359,242 @@ test('普通读写核对单一常规文件，缩短内容后没有旧尾部，�
     await assert.rejects(branch.read.execute('read', { path }), /protected_path/)
     await assert.rejects(branch.write.execute('write', { path, content: 'x' }), /protected_path/)
   }
+})
+
+test('同仓库的 git worktree 可读写，其他仓库、越界链接和受保护路径仍拒绝', async (t) => {
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore' })
+  } catch {
+    t.skip('git is unavailable')
+    return
+  }
+  const { base, root } = sandbox(t)
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  git('init', '-q')
+  git('config', 'user.name', 'Trees Test')
+  git('config', 'user.email', 'trees@example.invalid')
+  writeFileSync(join(root, 'readme.md'), 'main\n')
+  git('add', 'readme.md')
+  git('commit', '-q', '-m', 'init')
+  const wt = join(base, 'wt')
+  git('worktree', 'add', '-q', '-b', 'work', wt)
+  const tools = workspaceTools(root, { allowShell: true })
+  const a = tools.forBranch('a')
+  const target = join(wt, 'src', 'a.ts')
+  const written = await a.write.execute('w1', { path: target, content: 'one\n' })
+  assert.equal(readFileSync(target, 'utf8'), 'one\n')
+  assert.match(JSON.stringify(written.content), /已写入 .*wt.*a\.ts/)
+  await a.read.execute('r1', { path: '../wt/src/a.ts' })
+  await a.edit.execute('e1', { path: target, edits: [{ oldText: 'one', newText: 'two' }] })
+  assert.equal(readFileSync(target, 'utf8'), 'two\n')
+  const other = join(base, 'other')
+  mkdirSync(join(other, '.git'), { recursive: true })
+  writeFileSync(join(other, 'note.txt'), 'private')
+  await assert.rejects(a.read.execute('r2', { path: join(other, 'note.txt') }), /outside_workspace/)
+  await assert.rejects(
+    a.write.execute('w2', { path: join(other, 'note.txt'), content: 'x' }),
+    /outside_workspace/,
+  )
+  symlinkSync(base, join(wt, 'out'))
+  writeFileSync(join(base, 'outside.txt'), 'test')
+  await assert.rejects(
+    a.read.execute('r3', { path: join(wt, 'out', 'outside.txt') }),
+    /outside_workspace/,
+  )
+  await assert.rejects(
+    a.write.execute('w3', { path: join(wt, '.env'), content: 'KEY=1' }),
+    /protected_path/,
+  )
+  await assert.rejects(
+    a.write.execute('w4', { path: join(wt, 'AGENTS.md'), content: 'x' }),
+    /protected_path/,
+  )
+  await assert.rejects(
+    a.write.execute('w4b', { path: join(wt, '.git', 'x'), content: 'x' }),
+    /protected_path/,
+  )
+  writeFileSync(join(base, 'plain.txt'), 'plain')
+  await assert.rejects(a.read.execute('r4', { path: join(base, 'plain.txt', 'x') }), /outside_workspace/)
+  assert.throws(() => tools.browse(wt), /outside_workspace/)
+  assert.throws(() => tools.browse('../wt'), /outside_workspace/)
+  const effects: { kind: string; path?: string; content?: string }[] = []
+  const audited = workspaceTools(root, {
+    allowShell: true,
+    allowEffect(effect) {
+      effects.push(effect)
+      return true
+    },
+  }).forBranch('b')
+  await audited.write.execute('w5', { path: join(wt, 'audit.txt'), content: 'audit' })
+  assert.deepEqual(effects, [
+    {
+      kind: 'write',
+      path: realpathSync(wt) + '/audit.txt',
+      content: 'audit',
+      branch: 'b',
+    },
+  ])
+  const readOnly = workspaceTools(root, { allowShell: true, readOnly: true }).forBranch('c')
+  await readOnly.read.execute('r4', { path: target })
+  await assert.rejects(readOnly.write.execute('w6', { path: target, content: 'x' }), /read_only/)
+})
+
+test('worktree 通过 .git 文件与共同仓库目录识别，不要求工具启动时仓库已存在', async (t) => {
+  const { base, root } = sandbox(t)
+  mkdirSync(join(root, '.git', 'worktrees', 'manual-wt'), { recursive: true })
+  const wt = join(base, 'manual-wt')
+  mkdirSync(wt)
+  writeFileSync(join(wt, '.git'), 'gitdir: ' + join(root, '.git', 'worktrees', 'manual-wt') + '\n')
+  writeFileSync(join(root, '.git', 'worktrees', 'manual-wt', 'commondir'), '../..\n')
+  const branch = workspaceTools(root, { allowShell: false }).forBranch('a')
+  await branch.write.execute('w1', { path: join(wt, 'docs', 'note.md'), content: 'note\n' })
+  assert.equal(readFileSync(join(wt, 'docs', 'note.md'), 'utf8'), 'note\n')
+  await branch.read.execute('r1', { path: join(wt, 'docs', 'note.md') })
+  await branch.edit.execute('e1', {
+    path: join(wt, 'docs', 'note.md'),
+    edits: [{ oldText: 'note', newText: 'changed' }],
+  })
+  assert.equal(readFileSync(join(wt, 'docs', 'note.md'), 'utf8'), 'changed\n')
+})
+
+test('write 可按 append 在已读文件末尾分批追加，沿用版本核对、只读和效果审计', async (t) => {
+  const { root, tools } = sandbox(t)
+  const branch = tools.forBranch('a')
+  const schema = tools.toolSchemas.find((tool) => tool.name === 'write')?.parameters as
+    | { properties?: Record<string, { type?: string }> }
+    | undefined
+  assert.equal(schema?.properties?.append?.type, 'boolean')
+  await branch.write.execute('w1', { path: '目录/大文件.txt', content: '第一段\n' })
+  const result = await branch.write.execute('w2', {
+    path: '目录/大文件.txt',
+    content: '第二段\n',
+    append: true,
+  })
+  assert.equal(readFileSync(join(root, '目录/大文件.txt'), 'utf8'), '第一段\n第二段\n')
+  assert.match(JSON.stringify(result.content), /已写入/)
+  await assert.rejects(
+    branch.write.execute('w3', { path: '缺席.txt', content: 'x', append: true }),
+    /read_before_edit/,
+  )
+  for (const append of ['true', 1, {}, 'yes', null])
+    await assert.rejects(
+      branch.write.execute('w3b', { path: '目录/大文件.txt', content: 'x', append }),
+      /invalid_request/,
+    )
+  assert.equal(readFileSync(join(root, '目录/大文件.txt'), 'utf8'), '第一段\n第二段\n')
+  writeFileSync(join(root, '既有.txt'), '旧')
+  await assert.rejects(
+    branch.write.execute('w4', { path: '既有.txt', content: '新', append: true }),
+    /file_changed/,
+  )
+  await branch.read.execute('r1', { path: '既有.txt' })
+  await branch.write.execute('w5', { path: '既有.txt', content: '新', append: true })
+  assert.equal(readFileSync(join(root, '既有.txt'), 'utf8'), '旧新')
+  writeFileSync(join(root, '既有.txt'), '外部')
+  await assert.rejects(
+    branch.write.execute('w6', { path: '既有.txt', content: '再', append: true }),
+    /file_changed/,
+  )
+  const readOnly = workspaceTools(root, { allowShell: false, readOnly: true }).forBranch('ro')
+  await assert.rejects(
+    readOnly.write.execute('w7', { path: '目录/大文件.txt', content: 'x', append: true }),
+    /read_only/,
+  )
+  const effects: { kind: string; path?: string; content?: string }[] = []
+  const audited = workspaceTools(root, {
+    allowShell: false,
+    allowEffect(effect) {
+      effects.push(effect)
+      return true
+    },
+  }).forBranch('b')
+  await audited.write.execute('w8', { path: '审计.txt', content: '甲' })
+  await audited.write.execute('w9', { path: '审计.txt', content: '乙', append: true })
+  assert.deepEqual(
+    effects.map((effect) => effect.kind === 'bash' || [effect.kind, effect.path, effect.content]),
+    [
+      ['write', '审计.txt', '甲'],
+      ['write', '审计.txt', '甲乙'],
+    ],
+  )
+})
+
+test('经 Pi 请求模型可用 append 分批写入，文件和工具记录与追加一致', async (t) => {
+  const { root } = sandbox(t)
+  const bindings = workspaceTools(root, { allowShell: false })
+  const { createTreesCore } = await import('../../src/core/index.ts')
+  const { createPi } = await import('../../src/pi/index.ts')
+  const { capture, frames, fixture } = await import('../support/completions.ts')
+  const f = capture((_, i) =>
+    i === 0
+      ? frames('先写开头。', [{ name: 'write', args: { path: '大文件.txt', content: '上半\n' } }])
+      : i === 1
+        ? frames('', [{ name: 'write', args: { path: '大文件.txt', content: '下半\n', append: true } }])
+        : frames('写完了。'),
+  )
+  const tree = await createTreesCore({
+    model: 'm',
+    ...createPi({
+      connection: () => fixture,
+      fetch: f.fetch,
+      toolSchemas: bindings.toolSchemas,
+      tools: (io) => Object.values(bindings.forBranch(io.branch)),
+    }),
+  })
+  t.after(() => tree.close())
+  await tree.send({ to: tree.initialBranchId, text: '写大文件' })
+  await tree.idle()
+  assert.equal(readFileSync(join(root, '大文件.txt'), 'utf8'), '上半\n下半\n')
+  const history = await tree.history({ current: tree.initialBranchId })
+  assert.equal(history[1].calls?.[0].state, 'done')
+  assert.equal(history[2].calls?.[0].state, 'done')
+  assert.equal(history[3].text, '写完了。')
+  assert.match(JSON.stringify(f.packets[0].tools), /"append":\{"type":"boolean"/)
+})
+
+test('经 Pi 请求时模型可以直接写入同仓库的 worktree 路径', async (t) => {
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore' })
+  } catch {
+    t.skip('git is unavailable')
+    return
+  }
+  const { base, root } = sandbox(t)
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  git('init', '-q')
+  git('config', 'user.name', 'Trees Test')
+  git('config', 'user.email', 'trees@example.invalid')
+  writeFileSync(join(root, 'a.txt'), 'a\n')
+  git('add', 'a.txt')
+  git('commit', '-q', '-m', 'init')
+  const wt = join(base, 'wt')
+  git('worktree', 'add', '-q', '-b', 'work', wt)
+  const bindings = workspaceTools(root, { allowShell: false })
+  const { createTreesCore } = await import('../../src/core/index.ts')
+  const { createPi } = await import('../../src/pi/index.ts')
+  const { capture, frames, fixture } = await import('../support/completions.ts')
+  const target = join(wt, 'src', 'from-model.ts')
+  const f = capture((_, i) =>
+    i
+      ? frames('写完')
+      : frames('开始', [{ name: 'write', args: { path: target, content: 'export {}\n' } }]),
+  )
+  const tree = await createTreesCore({
+    model: 'm',
+    ...createPi({
+      connection: () => fixture,
+      fetch: f.fetch,
+      toolSchemas: bindings.toolSchemas,
+      tools: (io) => Object.values(bindings.forBranch(io.branch)),
+    }),
+  })
+  t.after(() => tree.close())
+  await tree.send({ to: tree.initialBranchId, text: '在 worktree 写文件' })
+  await tree.idle()
+  assert.equal(readFileSync(target, 'utf8'), 'export {}\n')
+  const history = await tree.history({ current: tree.initialBranchId })
+  assert.equal(history[1].calls?.[0].state, 'done')
+  assert.equal(history[2].text, '写完')
 })

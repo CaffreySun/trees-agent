@@ -2,7 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { type Frame, receive, type Snapshot } from '../protocol/index.ts'
 import { describe, events, expired, Fault, request, sessionPath } from './client.ts'
 import { projectLabels } from './state/projects.ts'
-import type { Appearance, GlobalSettings, Listing, LocalFolder, Position, Space } from './types.ts'
+import type {
+  Appearance,
+  GlobalSettings,
+  Language,
+  Listing,
+  LocalFolder,
+  Position,
+  Space,
+} from './types.ts'
 
 export function useLoad<T>(
   key: string | undefined,
@@ -63,6 +71,7 @@ export interface Directory {
   firstRun: boolean
   global?: GlobalSettings
   appearance: Appearance
+  language: Language
   managed: boolean
   canChooseDirectory: boolean
   single: boolean
@@ -72,7 +81,7 @@ export interface Directory {
 }
 async function directory(signal: AbortSignal): Promise<Directory> {
   const { spaces, ...desktop } = await request<
-    Omit<Directory, 'folders' | 'appearance'> & { spaces: Space[] }
+    Omit<Directory, 'folders' | 'appearance' | 'language'> & { spaces: Space[] }
   >('', '/desktop', undefined, signal)
   const appearance: Appearance = spaces.length
     ? await request<Appearance>(spaces[0], '/appearance', undefined, signal)
@@ -80,6 +89,9 @@ async function directory(signal: AbortSignal): Promise<Directory> {
         revision: 0,
         value: { theme: 'auto', text: { font: 'system', px: 15 }, code: { font: 'monospace', px: 14 } },
       })
+  const language: Language = spaces.length
+    ? await request<Language>(spaces[0], '/language', undefined, signal)
+    : (desktop.global?.language ?? { revision: 0, value: 'auto' })
   async function list(id: string, archived = false) {
     const rows: Listing['items'] = []
     let cursor = ''
@@ -105,7 +117,7 @@ async function directory(signal: AbortSignal): Promise<Directory> {
       archive: await list(space.id, true),
     })),
   )
-  return { folders, appearance, ...desktop }
+  return { folders, appearance, language, ...desktop }
 }
 
 type ConnectionState = 'pending' | 'ready' | 'offline' | 'expired' | 'missing'

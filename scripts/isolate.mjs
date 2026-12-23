@@ -10,6 +10,7 @@ const allowed = [
   'src/web/state/',
   'src/protocol/',
   'src/policy/',
+  'src/i18n/',
 ].map((p) => new URL(p, root).href)
 const builtin = new Set(['node:crypto', 'node:events'])
 registerHooks({

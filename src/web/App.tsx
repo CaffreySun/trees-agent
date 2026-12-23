@@ -1,5 +1,6 @@
 import { Folder, MessageSquarePlus, PanelLeft, Settings2, X } from 'lucide-react'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { type LanguagePreference, resolveLocale, translate } from '../i18n/index.ts'
 import type { Accepted, CommandBody } from '../protocol/index.ts'
 import { CompressionSync } from './Compression.tsx'
 import { ControlDialog, Direct, EditDialog } from './Controls.tsx'
@@ -7,7 +8,9 @@ import { command, describe, Fault, pair, request, sessionPath, uncertain } from 
 import { Inspector } from './Dialogs.tsx'
 import { Conversation } from './History.tsx'
 import { Home } from './Home.tsx'
+import { LocaleProvider, useT } from './i18n.tsx'
 import { type Directory, useDirectory, useSnapshot } from './live.ts'
+import { browserLanguages } from './locale.ts'
 import { Navigation, Topbar } from './Navigation.tsx'
 import { Access, CreateSession, QuickStart } from './Opening.tsx'
 import { ApprovalNotice } from './Projects.tsx'
@@ -15,7 +18,7 @@ import { Relations } from './Relations.tsx'
 import { Settings } from './Settings.tsx'
 import { type CompressionNotice, compressionText } from './state/compression.ts'
 import { hasAttachments, initial, input } from './state/input.ts'
-import type { Appearance, Position } from './types.ts'
+import type { Appearance, Language, Position } from './types.ts'
 import {
   Dialogs,
   GlobalSettingsContext,
@@ -42,21 +45,25 @@ function Gate({
   connect: (ticket?: string) => void
 }) {
   const [value, set] = useState('')
+  const tr = useT()
   return (
     <main className="gate">
       <section>
         <Mark />
         {reconnecting ? (
           <p className="muted" role="status">
-            正在重新连接本机服务…
+            {tr('app.gate.connecting')}
           </p>
         ) : error ? (
           <>
-            <h1>连接本地工作台</h1>
+            <h1>{tr('app.gate.title')}</h1>
             <p className="muted">{error}</p>
             <p>
-              在本机终端运行 <code>trees --new-window</code> 打开工作台。也可用{' '}
-              <code>trees --no-open</code> 获取一次性链接。独立前台服务请在原终端按回车。
+              {tr('app.gate.helpBefore')}
+              <code>trees --new-window</code>
+              {tr('app.gate.helpMiddle')}
+              <code>trees --no-open</code>
+              {tr('app.gate.helpAfter')}
             </p>
             <form
               className="row"
@@ -69,13 +76,13 @@ function Gate({
               <input
                 type="password"
                 autoComplete="off"
-                aria-label="打开链接"
-                placeholder="一次性打开链接"
+                aria-label={tr('app.gate.linkLabel')}
+                placeholder={tr('app.gate.linkPlaceholder')}
                 value={value}
                 onChange={(e) => set(e.target.value)}
               />
               <button type="submit" className="primary" disabled={!value.trim()}>
-                连接
+                {tr('app.gate.submit')}
               </button>
             </form>
           </>
@@ -165,6 +172,7 @@ export function App() {
   const [local, dispatch] = useReducer(input, initial)
   const [preview, setPreview] = useState<Appearance['value']>()
   const [saved, setSaved] = useState<{ auth: number; appearance: Appearance }>()
+  const [savedLanguage, setSavedLanguage] = useState<{ auth: number; language: Language }>()
   const [preferred] = useState(restore)
   const [selected, move] = useState<Position>(),
     [recent, remember] = useState<Record<string, string[]>>({})
@@ -207,16 +215,30 @@ export function App() {
       go(target, next?.active[0]?.id)
     }
   })
-  // A saved theme can arrive before the directory refresh, even after the user closes Settings.
-  const dir =
-    feed.value && saved?.auth === auth && saved.appearance.revision > feed.value.appearance.revision
-      ? { ...feed.value, firstRun: false, appearance: saved.appearance }
-      : feed.value
+  // A saved theme or language can arrive before the directory refresh, even after Settings closes.
+  const dir = (() => {
+    if (!feed.value) return feed.value
+    const next = { ...feed.value }
+    if (saved?.auth === auth && saved.appearance.revision > feed.value.appearance.revision) {
+      next.firstRun = false
+      next.appearance = saved.appearance
+    }
+    if (savedLanguage?.auth === auth && savedLanguage.language.revision > feed.value.language.revision)
+      next.language = savedLanguage.language
+    return next
+  })()
   function applied(appearance: Appearance) {
     setSaved((old) =>
       old && (old.auth > auth || (old.auth === auth && old.appearance.revision >= appearance.revision))
         ? old
         : { auth, appearance },
+    )
+  }
+  function appliedLanguage(language: Language) {
+    setSavedLanguage((old) =>
+      old && (old.auth > auth || (old.auth === auth && old.language.revision >= language.revision))
+        ? old
+        : { auth, language },
     )
   }
   const pos = selected ?? openingPosition(dir, preferred)
@@ -287,6 +309,10 @@ export function App() {
   useEffect(() => {
     if (appearance) theme(appearance)
   }, [appearance])
+  const preference: LanguagePreference = dir?.language.value ?? 'auto'
+  const locale = resolveLocale(preference, browserLanguages())
+  const tr = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+    translate(locale, key, params)
   useEffect(() => {
     if (!space || !snap || !branch) {
       document.title = 'Trees'
@@ -312,39 +338,44 @@ export function App() {
   const online = feed.status === 'ready' && !needsPair
   if (!auth || needsPair || !dir)
     return (
-      <Gate
-        connect={connect}
-        reconnecting={!problem && !needsPair && feed.status === 'offline'}
-        error={problem || (needsPair ? describe('access_denied') : (feed.error ?? ''))}
-      />
+      <LocaleProvider locale={locale}>
+        <Gate
+          connect={connect}
+          reconnecting={!problem && !needsPair && feed.status === 'offline'}
+          error={problem || (needsPair ? describe('access_denied') : (feed.error ?? ''))}
+        />
+      </LocaleProvider>
     )
   if (!space)
     return (
-      <GlobalSettingsContext.Provider
-        value={
-          dir.global
-            ? {
-                directory: dir,
-                space: dir.global,
-                refresh: feed.refresh,
-                online,
-                preview: setPreview,
-                applied,
-              }
-            : null
-        }
-      >
-        <Dialogs key={dir.global?.grant}>
-          <Home
-            directory={dir}
-            online={online}
-            go={go}
-            refresh={feed.refresh}
-            left={left}
-            setLeft={setLeft}
-          />
-        </Dialogs>
-      </GlobalSettingsContext.Provider>
+      <LocaleProvider locale={locale}>
+        <GlobalSettingsContext.Provider
+          value={
+            dir.global
+              ? {
+                  directory: dir,
+                  space: dir.global,
+                  refresh: feed.refresh,
+                  online,
+                  preview: setPreview,
+                  applied,
+                  appliedLanguage,
+                }
+              : null
+          }
+        >
+          <Dialogs key={dir.global?.grant}>
+            <Home
+              directory={dir}
+              online={online}
+              go={go}
+              refresh={feed.refresh}
+              left={left}
+              setLeft={setLeft}
+            />
+          </Dialogs>
+        </GlobalSettingsContext.Provider>
+      </LocaleProvider>
     )
   const site = {
     directory: dir,
@@ -361,64 +392,68 @@ export function App() {
     notify: say,
     preview: setPreview,
     applied,
+    appliedLanguage,
     local,
     dispatch,
     recent,
   }
   return (
-    <SiteContext.Provider value={site}>
-      <div className={'workbench' + (left ? ' show-nav' : '')}>
-        <Dialogs key={space.id + '/' + session + '/' + (space.grant ?? '')}>
-          {left && <Navigation />}
-          {dir.workbench?.unavailable && (
-            <div className="offline" role="alert">
-              无法读取或保存工作台位置，请检查数据目录中的 workbench.json。
+    <LocaleProvider locale={locale}>
+      <SiteContext.Provider value={site}>
+        <div className={'workbench' + (left ? ' show-nav' : '')}>
+          <Dialogs key={space.id + '/' + session + '/' + (space.grant ?? '')}>
+            {left && <Navigation />}
+            {dir.workbench?.unavailable && (
+              <div className="offline" role="alert">
+                {tr('app.workbench.locationUnavailable')}
+              </div>
+            )}
+            {!online && (
+              <div className="offline" role="alert">
+                {feed.error ?? tr('app.sync')}
+              </div>
+            )}
+            {snap && branch ? (
+              <Tree
+                key={snap.epoch}
+                ready={current.status === 'ready'}
+                refresh={current.refresh}
+                error={current.error}
+              />
+            ) : session && !current.error ? (
+              <main className="welcome">
+                <Load />
+              </main>
+            ) : (
+              <Welcome error={current.error} />
+            )}
+          </Dialogs>
+          {toast && (
+            <div className="toast" role="status">
+              {toast}
+              <Icon label={tr('common.closeNotice')} onClick={() => say('')}>
+                <X />
+              </Icon>
             </div>
           )}
-          {!online && (
-            <div className="offline" role="alert">
-              {feed.error ?? '正在同步目录…'}
-            </div>
-          )}
-          {snap && branch ? (
-            <Tree
-              key={snap.epoch}
-              ready={current.status === 'ready'}
-              refresh={current.refresh}
-              error={current.error}
-            />
-          ) : session && !current.error ? (
-            <main className="welcome">
-              <Load />
-            </main>
-          ) : (
-            <Welcome error={current.error} />
-          )}
-        </Dialogs>
-        {toast && (
-          <div className="toast" role="status">
-            {toast}
-            <Icon label="关闭提示" onClick={() => say('')}>
-              <X />
-            </Icon>
-          </div>
-        )}
-      </div>
-    </SiteContext.Provider>
+        </div>
+      </SiteContext.Provider>
+    </LocaleProvider>
   )
 }
 function Welcome({ error }: { error?: string }) {
   const { space, online, left, setLeft } = useSite()
   const { open } = useDialogs()
+  const tr = useT()
   const configured = space.connections.some((m) => m.available)
   return (
     <main className="welcome">
-      <Icon label="切换导航" className="welcome-nav" onClick={() => setLeft(!left)}>
+      <Icon label={tr('app.welcome.nav')} className="welcome-nav" onClick={() => setLeft(!left)}>
         <PanelLeft />
       </Icon>
       <section>
         <img src="/icon.svg" width="44" height="44" alt="" />
-        <h1>{configured ? '从一个会话开始' : '连接你的模型'}</h1>
+        <h1>{configured ? tr('app.welcome.start') : tr('app.welcome.connectModel')}</h1>
         <div className="welcome-project row">
           <span className="row muted cut" title={space.root}>
             <Folder />
@@ -438,10 +473,10 @@ function Welcome({ error }: { error?: string }) {
           <>
             <p>
               {space.missingDefault
-                ? '当前项目的默认模型已失效，请重新选择。'
+                ? tr('app.welcome.missingDefault')
                 : space.connections.length
-                  ? '为已保存的模型补充密钥，或选择其他可用模型。'
-                  : '选一个服务商，填入密钥就可以开始。也可以连接在本机运行的模型。'}
+                  ? tr('app.welcome.needKey')
+                  : tr('app.welcome.firstModel')}
             </p>
             <div className="row wrap welcome-actions">
               <button
@@ -451,7 +486,7 @@ function Welcome({ error }: { error?: string }) {
                 onClick={() => open(<Settings initial="models" />)}
               >
                 <Settings2 />
-                配置模型
+                {tr('app.welcome.configure')}
               </button>
               {!space.missingDefault && (
                 <button
@@ -461,7 +496,7 @@ function Welcome({ error }: { error?: string }) {
                   onClick={() => open(<CreateSession space={space} />)}
                 >
                   <MessageSquarePlus />
-                  新建空会话
+                  {tr('app.welcome.blankSession')}
                 </button>
               )}
             </div>
@@ -474,6 +509,7 @@ function Welcome({ error }: { error?: string }) {
 
 function Tree({ ready, error, refresh }: { ready: boolean; error?: string; refresh: () => void }) {
   const { space, online, snapshot: s, branch: b, go, notify } = useSite()
+  const tr = useT()
   const layer = useStack()
   const { open } = layer
   const [mode, setMode] = useState<'chat' | 'context'>('chat')
@@ -540,7 +576,7 @@ function Tree({ ready, error, refresh }: { ready: boolean; error?: string; refre
           )}
           {s.storagePending && (
             <div className="notice" role="alert">
-              保存结果待核对，已暂停新操作。
+              {tr('app.tree.storagePending')}
               <button
                 type="button"
                 className="secondary"
@@ -548,20 +584,20 @@ function Tree({ ready, error, refresh }: { ready: boolean; error?: string; refre
                   request(space, base + '/reconcile', {}).then(refresh, (e) => notify(describe(e)))
                 }
               >
-                核对保存结果
+                {tr('app.tree.reconcile')}
               </button>
             </div>
           )}
           {s.allowance && s.allowance.used >= s.allowance.limit && (
             <div className="notice">
-              已使用本会话的 {s.allowance.limit} 次模型调用。
+              {tr('app.tree.allowance', { limit: s.allowance.limit })}
               <button
                 type="button"
                 className="secondary"
                 disabled={!writable}
                 onClick={() => open(<ControlDialog kind="grant" target={b} />)}
               >
-                追加额度
+                {tr('app.tree.grantMore')}
               </button>
             </div>
           )}

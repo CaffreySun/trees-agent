@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { requireThat, TreesError } from '../core/ledger.ts'
+import { locales } from '../i18n/types.ts'
 import { reasoningProtocols } from '../policy/connections.ts'
 import type { App, Session } from '../sdk/index.ts'
 import type { ServiceSettings } from '../sdk/settings.ts'
@@ -42,6 +43,23 @@ export function settingsRequest(
   p: string,
   body: unknown,
 ) {
+  if (p === '/v1/language') {
+    if (method === 'GET') return settings.language()
+    if (method === 'PUT')
+      return settings.setLanguage(
+        parse(
+          z.strictObject({
+            revision: z.number().nonnegative().int(),
+            value: z.union([
+              z.literal('auto'),
+              z.literal('reset'),
+              ...locales.map((code) => z.literal(code)),
+            ]),
+          }),
+          body,
+        ),
+      )
+  }
   if (p === '/v1/appearance') {
     if (method === 'GET') return settings.appearance()
     if (method === 'PUT')

@@ -12,6 +12,7 @@ import {
   openGlobalConfiguration,
 } from './configuration.ts'
 import type { AppOptions } from './index.ts'
+import { languagePreference } from './language.ts'
 import { containsCredential, secret } from './model-settings.ts'
 
 export function settingsFor<T extends object>(
@@ -34,6 +35,7 @@ export function settingsFor<T extends object>(
 ) {
   return {
     ...preferences(catalog, notify, verify),
+    ...languagePreference(catalog, notify, verify),
     presets: providerCatalog,
     async localModels(service: string) {
       verify()

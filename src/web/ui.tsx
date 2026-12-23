@@ -14,7 +14,9 @@ import {
 import type { Action, Delivery, Input } from '../core/index.ts'
 import type { Accepted, CommandBody, ControlBody, Snapshot } from '../protocol/index.ts'
 import { describe, Fault } from './client.ts'
+import { useT } from './i18n.tsx'
 import type { Directory } from './live.ts'
+import { t } from './locale.ts'
 import type { CompressionNotice } from './state/compression.ts'
 import type { initial, input } from './state/input.ts'
 import type {
@@ -23,6 +25,7 @@ import type {
   Connection,
   EditTarget,
   GlobalSettings,
+  Language,
   PickRange,
   Segment,
   Space,
@@ -43,12 +46,16 @@ export interface Site {
   notify: (message: string | CompressionNotice) => void
   preview: (value?: Appearance['value']) => void
   applied: (appearance: Appearance) => void
+  appliedLanguage: (language: Language) => void
   local: typeof initial
   dispatch: Dispatch<Parameters<typeof input>[1]>
   recent: Record<string, string[]>
 }
 export const SiteContext = createContext<Site | null>(null)
-type GlobalSite = Pick<Site, 'directory' | 'online' | 'refresh' | 'preview' | 'applied'> & {
+type GlobalSite = Pick<
+  Site,
+  'directory' | 'online' | 'refresh' | 'preview' | 'applied' | 'appliedLanguage'
+> & {
   space: GlobalSettings
 }
 export const GlobalSettingsContext = createContext<GlobalSite | null>(null)
@@ -111,14 +118,14 @@ export function guarded(b: Branch, cmd: Intent): CommandBody {
 }
 export function lookup(s: Snapshot, key?: string) {
   const b = s.branches.find((x) => x.id === key)
-  if (!b) return '未知分支'
-  return (
-    b.name + (s.branches.some((x) => x.id !== b.id && x.name === b.name) ? ' · ' + b.id.slice(0, 6) : '')
-  )
+  if (!b) return t('common.branch.unknown')
+  return s.branches.some((x) => x.id !== b.id && x.name === b.name)
+    ? t('common.format.join', { left: b.name, right: b.id.slice(0, 6) })
+    : b.name
 }
-export const short = (s?: string | null) => s?.slice(0, 8) ?? '会话起点'
+export const short = (s?: string | null) => s?.slice(0, 8) ?? t('common.branch.origin')
 export function recordCount(rows: Segment[]) {
-  return rows.reduce((count, row) => count + row.count, 0) + ' 条记录'
+  return t('common.records.count', { count: rows.reduce((count, row) => count + row.count, 0) })
 }
 export function contextLabels(s: Snapshot, rows: Segment[]) {
   const totals = new Map<string, number>()
@@ -126,12 +133,12 @@ export function contextLabels(s: Snapshot, rows: Segment[]) {
     const tag =
       row.kind === 'summary'
         ? row.automatic
-          ? '自动压缩摘要'
-          : '压缩摘要'
+          ? t('common.context.autoSummary')
+          : t('common.context.summary')
         : row.kind === 'response'
-          ? 'Agent 回复'
+          ? t('common.context.reply')
           : row.from
-            ? '来自「' + lookup(s, row.from) + '」'
+            ? t('common.context.from', { branch: lookup(s, row.from) })
             : ''
     const text = row.preview.replace(/\s+/gu, ' ')
     const title = tag ? tag + ' · ' + text : text
@@ -156,32 +163,38 @@ export function modelName(space: Space, m: Connection, showAlias = false) {
     (x) => x.id !== m.id && x.provider === m.provider && x.model === m.model,
   )
   if (shared) {
-    if (m.preset) return '预设 · ' + m.model
-    return '自定义 · ' + m.id + (m.id === m.model ? '' : ' / ' + m.model)
+    if (m.preset) return t('common.model.preset', { model: m.model })
+    return m.id === m.model
+      ? t('common.model.custom', { id: m.id })
+      : t('common.model.customNamed', { id: m.id, model: m.model })
   }
-  return m.model + (showAlias && !m.preset && m.id !== m.model ? ' · ' + m.id : '')
+  return showAlias && !m.preset && m.id !== m.model
+    ? t('common.format.join', { left: m.model, right: m.id })
+    : m.model
 }
 export function modelTitle(space: Space, id?: string) {
-  if (!id || id === 'unconfigured') return '选择模型'
+  if (!id || id === 'unconfigured') return t('common.model.choose')
   const m = space.connections.find((x) => x.id === id)
-  if (!m) return id + ' · 未配置'
-  return m.provider + ' / ' + modelName(space, m, true) + (m.available ? '' : ' · 缺少密钥')
+  if (!m) return t('common.model.unconfigured', { id })
+  const title = m.provider + ' / ' + modelName(space, m, true)
+  return m.available ? title : t('common.model.missingKey', { title })
 }
 export function receiptText(m: Pick<Delivery, 'state' | 'receivedAs'>) {
   return m.state === 'queued'
-    ? '已投递，等待写入'
+    ? t('common.receipt.queued')
     : m.state === 'cancelled'
-      ? '已取消'
+      ? t('common.receipt.cancelled')
       : m.receivedAs === 'reference'
-        ? '已写入 · 原文引用'
-        : '已写入'
+        ? t('common.receipt.reference')
+        : t('common.receipt.written')
 }
 export function Status({ branch: b }: { branch: Branch }) {
+  const tr = useT()
   const names: Record<string, string> = {
-    running: '执行中',
-    waiting: '等待共享响应',
-    stopped: '已停止',
-    idle: '空闲',
+    running: tr('common.status.running'),
+    waiting: tr('common.status.waiting'),
+    stopped: tr('common.status.stopped'),
+    idle: tr('common.status.idle'),
   }
   return (
     <span className={'status ' + b.state}>
@@ -226,22 +239,29 @@ export function Icon({
     </button>
   )
 }
-export function CopyText({ text, label = '复制正文' }: { text: string; label?: string }) {
-  const [state, set] = useState('')
+export function CopyText({ text, label }: { text: string; label?: string }) {
+  const tr = useT()
+  const [state, set] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const shown =
+    state === 'copied'
+      ? tr('common.copied')
+      : state === 'failed'
+        ? tr('common.copyFailed')
+        : (label ?? tr('common.copy'))
   return (
     <Icon
-      label={state || label}
+      label={shown}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text)
-          set('已复制')
+          set('copied')
         } catch {
-          set('无法复制')
+          set('failed')
         }
-        window.setTimeout(() => set(''), 1500)
+        window.setTimeout(() => set('idle'), 1500)
       }}
     >
-      {state === '已复制' ? <Check /> : <Copy />}
+      {state === 'copied' ? <Check /> : <Copy />}
     </Icon>
   )
 }
@@ -338,7 +358,7 @@ export function Modal({
   medium = false,
   danger = false,
   foot,
-  back = '取消',
+  back,
 }: {
   title: string
   children: ReactNode
@@ -353,6 +373,7 @@ export function Modal({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const { close } = useDialogs()
+  const tr = useT()
   const label = useId()
   const [busy, set] = useState(false),
     [error, fail] = useState('')
@@ -397,7 +418,7 @@ export function Modal({
       >
         <header>
           <h2 id={label}>{title}</h2>
-          <Icon label="关闭" disabled={busy} onClick={cancel}>
+          <Icon label={tr('common.close')} disabled={busy} onClick={cancel}>
             <X />
           </Icon>
         </header>
@@ -412,7 +433,7 @@ export function Modal({
             {foot}
             <span className="grow" />
             <button type="button" className="secondary" disabled={busy} onClick={cancel}>
-              {back}
+              {back ?? tr('common.cancel')}
             </button>
             {submit && (
               <button
@@ -423,7 +444,7 @@ export function Modal({
                 {busy ? (
                   <>
                     <LoaderCircle className="spin" />
-                    处理中
+                    {tr('common.processing')}
                   </>
                 ) : (
                   submit
@@ -499,9 +520,10 @@ export function Menu({
   )
 }
 export function Load({ error }: { error?: string }) {
+  const tr = useT()
   return (
     <p className={error ? 'negative' : 'muted'} role="status">
-      {error ?? '正在读取…'}
+      {error ?? tr('common.reading')}
     </p>
   )
 }

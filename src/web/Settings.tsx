@@ -1,9 +1,12 @@
-import { BookOpen, Palette, Settings2 } from 'lucide-react'
+import { BookOpen, Languages, Palette, Settings2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { type LanguagePreference, localeNames, locales, resolveLocale } from '../i18n/index.ts'
 import { browserLogin, describe, disconnect, request } from './client.ts'
+import { useT } from './i18n.tsx'
+import { browserLanguages } from './locale.ts'
 import { Models } from './Models.tsx'
 import { ProjectAccess } from './Projects.tsx'
-import type { Appearance } from './types.ts'
+import type { Appearance, Language } from './types.ts'
 import { Modal, useDialogs, useSettings } from './ui.tsx'
 
 type Style = Appearance['value']
@@ -194,7 +197,67 @@ function AppearanceTab() {
     </fieldset>
   )
 }
-const sections = { appearance: '外观', models: '模型', project: '项目与技能' }
+const sections = { appearance: '外观', language: '语言', models: '模型', project: '项目与技能' }
+function LanguageTab() {
+  const { directory, space, online, appliedLanguage } = useSettings()
+  const tr = useT()
+  const [pending, setPending] = useState<LanguagePreference>()
+  const [error, fail] = useState('')
+  const current = directory.language
+  const value = pending ?? current.value
+  async function change(next: LanguagePreference) {
+    if (pending || next === current.value) return
+    setPending(next)
+    fail('')
+    try {
+      const saved = await request<Language>(
+        space,
+        '/language',
+        { value: next, revision: current.revision },
+        undefined,
+        'PUT',
+      )
+      appliedLanguage(saved)
+    } catch (e) {
+      fail(describe(e))
+    } finally {
+      setPending(undefined)
+    }
+  }
+  const auto = localeNames[resolveLocale('auto', browserLanguages())]
+  const options: { value: LanguagePreference; label: string }[] = [
+    { value: 'auto', label: tr('common.language.auto') },
+    ...locales.map((code) => ({ value: code as LanguagePreference, label: localeNames[code] })),
+  ]
+  return (
+    <fieldset className="setting appearance">
+      <h3>{tr('common.language.title')}</h3>
+      <p className="muted">{tr('common.language.hint')}</p>
+      <div className="switches">
+        {options.map((item) => (
+          <button
+            key={item.value}
+            type="button"
+            aria-pressed={value === item.value}
+            disabled={!online || !!pending}
+            onClick={() => change(item.value)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {value === 'auto' && <p className="muted">{tr('common.language.autoHint', { language: auto })}</p>}
+      <div className="row">
+        <small>{pending ? tr('common.language.save') : tr('common.language.saved')}</small>
+      </div>
+      {error && (
+        <p role="alert" className="negative">
+          {error}
+        </p>
+      )}
+    </fieldset>
+  )
+}
 function Disconnect() {
   if (browserLogin())
     return (
@@ -214,20 +277,32 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
   const { space, online } = useSettings()
   const { open } = useDialogs()
   const project = 'id' in space
-  const tabs = (['appearance', 'models', 'project'] as const).filter((k) => project || k !== 'project')
+  const tabs = (['appearance', 'language', 'models', 'project'] as const).filter(
+    (k) => project || k !== 'project',
+  )
   const [tab, select] = useState(initial)
   return (
     <Modal title="设置" medium={tab === 'models'}>
       <div className="switches">
         {tabs.map((k) => (
           <button key={k} type="button" aria-pressed={tab === k} onClick={() => select(k)}>
-            {k === 'appearance' ? <Palette /> : k === 'models' ? <Settings2 /> : <BookOpen />}
+            {k === 'appearance' ? (
+              <Palette />
+            ) : k === 'language' ? (
+              <Languages />
+            ) : k === 'models' ? (
+              <Settings2 />
+            ) : (
+              <BookOpen />
+            )}
             {sections[k]}
           </button>
         ))}
       </div>
       {tab === 'appearance' ? (
         <AppearanceTab />
+      ) : tab === 'language' ? (
+        <LanguageTab />
       ) : tab === 'models' ? (
         <Models />
       ) : (
@@ -277,7 +352,7 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
           </>
         )
       )}
-      {(tab === 'project' || (!project && tab === 'appearance')) && (
+      {(tab === 'project' || (!project && (tab === 'appearance' || tab === 'language'))) && (
         <div className="row wrap">
           <small className="muted grow">
             {browserLogin() ? '此浏览器记住登录 30 天，重启后自动连接' : '窗口凭据自配对起 12 小时有效'}

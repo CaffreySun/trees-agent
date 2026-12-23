@@ -317,7 +317,12 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
     }
     const global =
       home && !closed && !entries.size
-        ? { ...home.view(), grant: globalGrant, appearance: await home.settings.appearance() }
+        ? {
+            ...home.view(),
+            grant: globalGrant,
+            appearance: await home.settings.appearance(),
+            language: await home.settings.language(),
+          }
         : undefined
     return {
       spaces,

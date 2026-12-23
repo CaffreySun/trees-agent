@@ -6,6 +6,7 @@ import type { ServiceSettings } from '../sdk/settings.ts'
 export type GlobalSettings = ReturnType<ServiceSettings['view']> & {
   grant: string
   appearance: Appearance
+  language: Language
 }
 export type Space = Awaited<ReturnType<App['workspace']>> & {
   canOpen: boolean
@@ -18,6 +19,7 @@ export type Provider = ReturnType<App['settings']['presets']>[number]
 export type Connection = Space['connections'][number]
 export type Folder = Awaited<ReturnType<App['browse']>>
 export type Appearance = Awaited<ReturnType<App['settings']['appearance']>>
+export type Language = Awaited<ReturnType<App['settings']['language']>>
 export type Impact = Awaited<ReturnType<Session['impact']>>
 export type ReferenceProgress = Awaited<ReturnType<Session['referenceProgress']>>
 export type TurnInput = Awaited<ReturnType<Session['turn']>>

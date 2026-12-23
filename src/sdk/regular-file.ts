@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   closeSync,
   constants,
@@ -6,11 +7,14 @@ import {
   fchownSync,
   fstatSync,
   fsyncSync,
+  ftruncateSync,
   lstatSync,
+  mkdtempSync,
   openSync,
   readSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   type Stats,
   unlinkSync,
   writeFileSync,
@@ -61,7 +65,26 @@ function removeOwned(path: string, file: Stats) {
   const named = lstatSync(path, { throwIfNoEntry: false })
   if (named && named.dev === file.dev && named.ino === file.ino) unlinkSync(path)
 }
-function createFile(path: string, content: string, original?: Stats) {
+// Node's copyFile does not preserve ACLs and extended attributes. Pass only
+// the verified source descriptor and a fixed name in a private staging folder.
+const replacement = 'replacement'
+function copyAttributes(source: number, fd: number, path: string) {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return
+  const args =
+    process.platform === 'darwin'
+      ? ['-p', '/dev/fd/3', replacement]
+      : ['--attributes-only', '--preserve=mode,ownership,xattr', '-T', '/proc/self/fd/3', replacement]
+  const result = spawnSync('/bin/cp', args, {
+    cwd: dirname(path),
+    env: {},
+    stdio: ['ignore', 'ignore', 'pipe', source],
+  })
+  requireThat(result.status === 0 && !result.stderr.length, 'file_attributes')
+  verify(fd, path, maxFileBytes)
+  // macOS cp also copied the bytes. Only truncate the staged file.
+  if (process.platform === 'darwin') ftruncateSync(fd, 0)
+}
+function createFile(path: string, content: string, original?: { fd: number; stat: Stats }) {
   const fd = openSync(
     path,
     flags | constants.O_RDWR | constants.O_CREAT | constants.O_EXCL,
@@ -71,12 +94,19 @@ function createFile(path: string, content: string, original?: Stats) {
   try {
     try {
       created = verify(fd, path, maxFileBytes)
+      if (original) copyAttributes(original.fd, fd, path)
       writeFileSync(fd, content, 'utf8')
       requireThat(bytes(fd, path, maxFileBytes).equals(Buffer.from(content)), 'file_changed')
       if (original && process.platform !== 'win32') {
-        if (original.uid !== created.uid || original.gid !== created.gid)
-          fchownSync(fd, original.uid, original.gid)
-        fchmodSync(fd, original.mode & 0o777)
+        const { uid, gid, mode } = original.stat
+        const current = fstatSync(fd)
+        if (uid !== current.uid || gid !== current.gid) fchownSync(fd, uid, gid)
+        fchmodSync(fd, mode & 0o777)
+        const saved = fstatSync(fd)
+        requireThat(
+          saved.uid === uid && saved.gid === gid && (saved.mode & 0o7777) === (mode & 0o777),
+          'file_attributes',
+        )
       }
       fsyncSync(fd)
       return verify(fd, path, maxFileBytes)
@@ -93,15 +123,16 @@ export function writeRegular(path: string, content: string, before: string | nul
     createFile(path, content)
     return
   }
-  // Stage a complete replacement in the same directory. The original must
+  // Stage a complete replacement on the same filesystem. The original must
   // still be writable and match the branch's read immediately before rename.
-  const temp = join(dirname(path), '.trees-' + randomUUID() + '.tmp')
-  const fd = openSync(path, flags | constants.O_RDWR)
+  const folder = mkdtempSync(join(dirname(path), '.trees-'))
+  const temp = join(folder, replacement)
   let staged: Stats | undefined
   try {
+    const fd = openSync(path, flags | constants.O_RDWR)
     try {
       const original = verify(fd, path, maxFileBytes)
-      staged = createFile(temp, content, original)
+      staged = createFile(temp, content, { fd, stat: original })
       requireThat(
         digest(bytes(fd, path, maxFileBytes)) === before && fstatSync(fd).ctimeMs === original.ctimeMs,
         'file_changed',
@@ -121,5 +152,11 @@ export function writeRegular(path: string, content: string, before: string | nul
   } catch (error) {
     if (staged) removeOwned(temp, staged)
     throw error
+  } finally {
+    try {
+      rmdirSync(folder)
+    } catch {
+      // Never remove foreign contents or report a completed rename as failed.
+    }
   }
 }

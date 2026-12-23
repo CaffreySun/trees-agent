@@ -222,6 +222,9 @@ function adjacentReply(line: Line, other?: Line) {
 }
 type Offset = { before?: string; after?: string; around?: string }
 const limit = 80
+function pageCenter(page: Page) {
+  return (page.lines[limit / 2] ?? page.lines[0])?.id
+}
 const positions = new Map<
   string,
   { cursor: Offset; anchor?: string; center?: string; top: number; bottom: boolean }
@@ -243,15 +246,25 @@ function Chat() {
       const query = { kind: 'history', selection: { current: b.id }, limit, ...cursor }
       // Center the page on the same record while reading above the bottom.
       const center = () => (fixed || keepBottom.current ? undefined : positions.get(b.id)?.center)
-      const fetchPage = async (around?: string) => {
-        if (!around) return read<Page>(query, signal)
+      const aroundRecord = async (around: string) => {
         try {
           return await read<Page>({ ...query, around }, signal)
         } catch (e) {
-          // A replacement can remove the middle record.
           if (!(e instanceof Fault && e.message === 'stale_point')) throw e
-          return read<Page>(query, signal)
         }
+      }
+      const fetchPage = async (around?: string) => {
+        if (!around) return read<Page>(query, signal)
+        const page = await aroundRecord(around)
+        if (page) return page
+        // Another tab can replace the middle record but leave the line the
+        // reader actually sees intact. Try that line before the newest page.
+        const anchor = positions.get(b.id)?.anchor
+        if (anchor && anchor !== around) {
+          const visible = await aroundRecord(anchor)
+          if (visible) return visible
+        }
+        return read<Page>(query, signal)
       }
       const requested = center()
       const result = await fetchPage(requested)
@@ -276,9 +289,11 @@ function Chat() {
     else {
       if (old?.anchor) {
         const anchor = host.querySelector<HTMLElement>('[data-record="' + CSS.escape(old.anchor) + '"]')
-        if (anchor)
+        if (anchor) {
           host.scrollTop +=
             anchor.getBoundingClientRect().top - host.getBoundingClientRect().top - old.top
+          old.center = pageCenter(page)
+        }
       }
       if (!fixed && page.end < page.total) mark(true)
       else if (end && last.current && end.id !== last.current.id)
@@ -310,7 +325,7 @@ function Chat() {
     if (keepBottom.current && !fixed) mark(false)
     positions.set(b.id, {
       cursor,
-      center: (page.lines[limit / 2] ?? page.lines[0])?.id,
+      center: pageCenter(page),
       anchor: first?.dataset.record,
       top: first ? first.getBoundingClientRect().top - top : 0,
       bottom: keepBottom.current,

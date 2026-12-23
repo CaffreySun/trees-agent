@@ -82,6 +82,55 @@ test('满页上方阅读时新问答不挤走首条可见记录，跳到最新�
   }
 })
 
+test('阅读第一问时页中部被压缩，原文仍在就保留阅读位置', async (t) => {
+  const { app, window } = await bench(t, (packet) => frames(packet.tools ? '简单回复' : '中部摘要'))
+  const session = await app.sessions.create({ name: '中部记录失效' })
+  const branch = session.initialBranchId
+  async function append(n: number) {
+    await session.send({ to: branch, text: '问题' + n })
+    await session.idle()
+  }
+  for (let i = 1; i <= 40; i++) await append(i)
+  const page = await window()
+  const chat = page.locator('.chat-scroll')
+  const paging = chat.locator('.paging small').first()
+  const first = chat.getByText('问题1', { exact: true })
+  await chat.getByText('问题40', { exact: true }).waitFor()
+  await chat.evaluate(async (host) => {
+    host.scrollTop = 0
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+  })
+  for (let i = 41; i <= 44; i++) await append(i)
+  await paging.filter({ hasText: '1 – 80 / 88' }).waitFor()
+  const top = (await first.boundingBox())?.y
+  assert.ok(top)
+  const middle = (await session.history({ current: branch }))[40]
+  assert.equal(middle.text, '问题21')
+  await session.control({
+    branch,
+    kind: 'replace',
+    guard: await session.guard(branch, 'replace'),
+    mode: 'summary',
+    range: {
+      view: middle.source,
+      firstSegment: middle.segment,
+      lastSegment: middle.segment,
+      confirmed: true,
+    },
+  })
+  await session.idle()
+  await paging.filter({ hasText: '/ 87' }).waitFor()
+  assert.equal(await first.count(), 1)
+  const updated = await first.boundingBox()
+  assert.ok(updated && Math.abs(updated.y - top) < 1)
+  await chat.getByText('中部摘要', { exact: true }).waitFor()
+  await append(45)
+  await paging.filter({ hasText: '1 – 80 / 89' }).waitFor()
+  assert.equal(await first.count(), 1)
+  await button(page, '查看新消息').click()
+  await chat.getByText('问题45', { exact: true }).waitFor()
+})
+
 test('开始阅读时未满半页，积压的消息一次跨页后仍能看到第一条', async (t) => {
   const { app, window } = await bench(t)
   const s = await app.sessions.create({ name: '从短对话开始' })

@@ -129,6 +129,8 @@ Choose **添加项目** (Add project) and check the resolved directory. On macOS
 | Write | Confirm **允许写入** in the workbench or use `trees . --write`. File tools can write within the project. Commands stay off. |
 | Write and approve commands | `trees . --allow-shell` requires approval for each command. Review the path and command. Unanswered requests expire after five minutes. |
 
+Specify a project path when using `--read-only`, `--write`, `--allow-shell` or `--single-workspace`. Use `.` for the current directory. Without a path, these options produce an error and leave projects unchanged.
+
 ### Permission changes, file access, stored data and paired windows
 
 - Click the project's permission badge to change access, review commands or close the project. Pause work or wait for it to finish before raising access. Reducing access interrupts execution. Closing the project interrupts its tasks and keeps its sessions. Check history and queued messages before resuming. Previous edits remain on disk.

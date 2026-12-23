@@ -35,13 +35,13 @@ function argumentsForCli() {
 }
 function help() {
   console.log('trees [项目目录] [--read-only | --write | --allow-shell] [--new-window | --no-open]')
-  console.log('原命令 trees-agent 仍可使用，两个命令的参数和后台相同。')
+  console.log('trees 和 trees-agent 的参数和后台相同。')
   console.log('trees 启动或复用本机工作台，在网页添加项目、创建会话。不会自动打开当前目录。')
   console.log('网页会记住已信任的项目。打开后允许读写和直接执行本机命令。命令可访问项目外文件和网络。')
   console.log(
     'trees . 打开当前目录，trees <目录> 打开指定项目。终端新开项目默认只读，已打开的沿用当前权限。',
   )
-  console.log('单独使用项目权限参数或 --single-workspace 时，默认项目仍为当前目录。')
+  console.log('项目权限参数和 --single-workspace 都需要指定目录，例如 trees . --write。')
   console.log('仅打开可信项目。只读也会保存会话，允许读取项目指令、技能并将内容发送给模型。')
   console.log('  --workspace <目录>   指定要打开的项目，也可以直接传入路径')
   console.log('  --read-only          锁定本项目只读，网页无法解除锁定')
@@ -206,6 +206,18 @@ async function main() {
     !values['new-window'] || (!values['no-open'] && !values['single-workspace']),
     'invalid_command',
   )
+  const access = values['read-only']
+    ? 'locked'
+    : values.write
+      ? 'write'
+      : values['allow-shell']
+        ? 'shell'
+        : undefined
+  const directory = directories[0]
+  requireThat(
+    directory !== '' && (directory !== undefined || (!access && !values['single-workspace'])),
+    'workspace_required',
+  )
   const port = values.port === '0' ? 0 : numeric(values.port)
   if (port && port > 65535) throw new TreesError('invalid_port')
   const connections = profiles()
@@ -226,20 +238,13 @@ async function main() {
     profiles: profileSignature(credentials),
     reuse: !values['new-window'] && !values['no-open'],
   }
-  const access = values['read-only']
-    ? 'locked'
-    : values.write
-      ? 'write'
-      : values['allow-shell']
-        ? 'shell'
-        : undefined
-  if (!directories.length && !access && !values['single-workspace']) {
+  if (directory === undefined) {
     return show(await run({ kind: 'workbench', ...options }, data, credentials), values['no-open'])
   }
   const open: Launch = {
     kind: 'open',
     ...options,
-    target: projectPath(resolve(directories[0] ?? '.')),
+    target: projectPath(resolve(directory)),
     access,
   }
   if (!values['single-workspace']) return show(await run(open, data, credentials), values['no-open'])
@@ -278,6 +283,7 @@ function report(error: unknown) {
     EACCES: '请检查项目和数据目录的访问权限，或使用 --port 0 选择端口。',
     EPERM: '请检查当前环境是否允许访问项目和数据目录，并监听本机端口。',
     ENOENT: '找不到目录，请核对项目路径和数据目录。',
+    workspace_required: '缺少项目目录。请写明路径，用 . 表示当前目录。',
     invalid_workspace: '请指定一个已存在的项目目录。',
     invalid_permissions: '只能选择 --read-only、--write、--allow-shell 中的一项。',
     invalid_command: '请检查命令组合。--status 和 --stop 仅可另加 --data-dir。',

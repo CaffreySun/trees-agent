@@ -413,7 +413,7 @@ test('正式命令行复用配对网页，项目指令、工具与草稿相互�
   const page = await context.newPage()
   page.setDefaultTimeout(7000)
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto(url(await command(first, ['--write'], model)))
+  await page.goto(url(await command(first, ['.', '--write'], model)))
   const start = page.getByLabel('新会话任务')
   await start.fill('处理 A 的示例')
   await click(page, '开始任务')
@@ -437,7 +437,7 @@ test('正式命令行复用配对网页，项目指令、工具与草稿相互�
   assert.match(JSON.stringify(packets[2]), /BETA_RULE/)
   assert.doesNotMatch(JSON.stringify(packets[2]), /ALPHA_RULE|保留在 A 的内容|处理 A 的示例/)
   assert.ok(!existsSync(join(second, 'proof.txt')))
-  assert.match(await command(second, ['--allow-shell']), /现有工作台/)
+  assert.match(await command(second, ['.', '--allow-shell']), /现有工作台/)
   await button(page, '已启用本机命令').waitFor()
   // Install after both the service and this project's command tools are running.
   for (const [directory, name] of [

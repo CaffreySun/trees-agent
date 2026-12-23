@@ -143,7 +143,7 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     'scripts/postinstall.mjs',
   ])
   const bin = join(prefix, 'bin', 'trees')
-  const original = join(prefix, 'bin', 'trees-agent')
+  const fullBin = join(prefix, 'bin', 'trees-agent')
   await t.test('全局安装遇到已有的其他 trees 命令时保留原文件', () => {
     const otherPrefix = join(home, 'other cli')
     const other = join(otherPrefix, 'bin', 'trees')
@@ -165,11 +165,26 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     manifest.license,
   )
   const run = (...args: string[]) => execFileSync(bin, args, { cwd: home, env, encoding: 'utf8' })
-  const legacy = (...args: string[]) =>
-    execFileSync(original, args, { cwd: home, env, encoding: 'utf8' })
+  const fullCommand = (...args: string[]) =>
+    execFileSync(fullBin, args, { cwd: home, env, encoding: 'utf8' })
   assert.equal(run('--version').trim(), manifest.version)
-  assert.equal(legacy('--version').trim(), manifest.version)
+  assert.equal(fullCommand('--version').trim(), manifest.version)
   assert.match(run('--help'), /^trees .*--read-only/)
+  await t.test('项目权限和独立前台模式必须指定目录，空路径也不能打开当前目录', () => {
+    for (const args of [
+      ['--read-only'],
+      ['--write'],
+      ['--allow-shell'],
+      ['--single-workspace'],
+      ['--workspace=', '--write'],
+      ['', '--read-only'],
+    ]) {
+      const result = spawnSync(bin, args, { cwd: home, env, encoding: 'utf8', timeout: 3000 })
+      assert.equal(result.status, 1, args.join(' '))
+      assert.match(result.stderr, /缺少项目目录/)
+      assert.equal(result.stdout, '')
+    }
+  })
   assert.match(run('--status'), /未运行/)
   for (const args of [['.'], ['.', '--workspace', 'other'], ['.', '--read-only', '--allow-shell']]) {
     const invalid = spawnSync(bin, args, { cwd: home, env, timeout: 3000 })
@@ -353,10 +368,10 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     assert.match(run('--status'), /0 个项目/)
     assert.ok(!existsSync(join(home, '.trees', 'recent.json')))
     assert.ok(!existsSync(join(home, '.trees', 'sessions')))
-    const again = execFileSync(original, ['--no-open'], { cwd: project, env, encoding: 'utf8' })
+    const again = execFileSync(fullBin, ['--no-open'], { cwd: project, env, encoding: 'utf8' })
     assert.match(again, /^http:\/\/127\.0\.0\.1:\d+\/#pair=/m)
-    assert.equal(legacy('--status'), run('--status'))
-    assert.match(legacy('--status'), /0 个项目/)
+    assert.equal(fullCommand('--status'), run('--status'))
+    assert.match(fullCommand('--status'), /0 个项目/)
     const blocked = spawnSync(bin, ['.'], { cwd: home, env, encoding: 'utf8', timeout: 5000 })
     assert.equal(blocked.status, 1)
     assert.match(blocked.stderr, /data_in_workspace/)
@@ -530,17 +545,29 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     return new URL(link)
   }
   try {
-    const [a, b] = await Promise.all([launch(project, '--write'), launch(second, '--read-only')])
+    const [a, b] = await Promise.all([
+      launch(project, '.', '--write'),
+      launch(second, '.', '--read-only'),
+    ])
     assert.equal(a.origin, b.origin)
     assert.notEqual(a.searchParams.get('space'), b.searchParams.get('space'))
     const status = run('--status')
-    assert.equal(legacy('--status'), status)
+    assert.equal(fullCommand('--status'), status)
     const controlDir = join(home, '.trees', 'run')
     assert.equal(lstatSync(controlDir).mode & 0o077, 0)
     assert.equal(lstatSync(join(controlDir, 'control.sock')).mode & 0o077, 0)
     assert.match(status, /试用 项目.*可读写/)
     assert.match(status, /另一个项目.*锁定/)
     assert.doesNotMatch(status, /pair=|bearer|apiKey/i)
+    const missing = spawnSync(fullBin, ['--write'], {
+      cwd: second,
+      env,
+      encoding: 'utf8',
+      timeout: 3000,
+    })
+    assert.equal(missing.status, 1)
+    assert.match(missing.stderr, /缺少项目目录/)
+    assert.equal(run('--status'), status)
     const mismatch = spawnSync(bin, ['--calls', '999'], {
       cwd: second,
       env,
@@ -564,7 +591,7 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     assert.equal((await launch(second, '.', '--new-window')).origin, a.origin)
     const privateData = join(home, 'another account')
     try {
-      const isolated = await launch(project, '--data-dir', privateData, '--read-only')
+      const isolated = await launch(project, '.', '--data-dir', privateData, '--read-only')
       assert.notEqual(isolated.origin, a.origin)
       const separate = run('--data-dir', privateData, '--status')
       assert.match(separate, /试用 项目.*锁定/)
@@ -574,7 +601,7 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
       run('--data-dir', privateData, '--stop')
     }
     assert.equal((await launch(project)).origin, a.origin)
-    assert.equal((await launch(project, '--allow-shell')).origin, a.origin)
+    assert.equal((await launch(project, '.', '--allow-shell')).origin, a.origin)
     assert.match(run('--status'), /试用 项目.*逐条确认/)
     assert.match(run('--status'), /另一个项目.*锁定/)
     assert.match(run('--stop'), /已停止/)
@@ -615,7 +642,7 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     assert.equal(readFileSync(socket, 'utf8'), 'keep')
   }
   npm(home, 'uninstall', '--global', '--prefix', prefix, manifest.name)
-  for (const executable of [bin, original])
+  for (const executable of [bin, fullBin])
     assert.equal(lstatSync(executable, { throwIfNoEntry: false }), undefined)
   assert.ok(existsSync(join(home, '.trees')))
 })

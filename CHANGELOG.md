@@ -2,7 +2,15 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.8 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.8`
+
+- docs: record the merged verification for worktree and split writes
+- fix(agent): keep the truncation note for every model and validate append
+- fix(agent): write to same-repository worktrees and extend files in parts
+
+### Changes for users · 用户可见的变化
 
 - File tools can read and write git worktrees of the same repository, so agents can keep working in a worktree they created. Other repositories, links leaving both directories and protected paths are still refused. 文件工具可以读写同一仓库的 Git worktree，Agent 可以在自己创建的 worktree 里继续修改文件。其他仓库、离开两处目录的链接和受保护路径仍被拒绝。
 - `write` accepts `append` to extend a file in parts. A response cut off by the output limit is marked; continuing explains the cut-off, notes any calls that did not run and suggests writing large files in parts. 「写入」工具可以用 `append` 分段追加文件。因输出上限被截断的响应会留下标记，继续时说明这次截断和未执行的调用，并建议把大文件分次写入。

@@ -304,7 +304,7 @@ export function Queue() {
       {pending.map((key) => (
         <Pending key={key} operationId={key} />
       ))}
-      {!!b.queue.length && <small>已投递，等待写入 · {b.queue.length} 条</small>}
+      {!!b.queue.length && <small>消息队列 · {b.queue.length} 条</small>}
       {!!b.queue.length && !items && <Load error={error} />}
       {items?.map((m, i) => (
         <div className="queue-row" key={m.messageId}>

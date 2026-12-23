@@ -170,7 +170,7 @@ npm install -g trees-agent@preview
 trees --version
 ```
 
-固定安装本版可用 `npm install -g trees-agent@0.4.13-preview.8`。如需自行打包，在仓库根目录运行 `npm ci` 和 `npm pack`，然后执行 `npm install -g ./trees-agent-0.4.13-preview.8.tgz`。
+固定安装本版可用 `npm install -g trees-agent@0.4.13-preview.9`。如需自行打包，在仓库根目录运行 `npm ci` 和 `npm pack`，然后执行 `npm install -g ./trees-agent-0.4.13-preview.9.tgz`。
 
 - **后台未运行**时只安装。需要使用时运行 `trees`。
 - **默认后台正在运行**时，终端会询问是否停止并自动重启。**按一次 `y` 确认，无需回车**。看到「已确认」后等待重启完成。按 `n`、回车或 Ctrl+C，或 60 秒内没有选择，都会取消本次安装，原后台继续运行。取消时 npm 会报告脚本退出失败。想隐藏 npm 的转圈动画，可在安装命令中加 `--no-progress`。

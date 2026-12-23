@@ -2,7 +2,13 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.9 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.9`
+
+- fix(web): load conversation history and results on scroll instead of paging
+
+### Changes for users · 用户可见的变化
 
 - Conversation history, source viewing and saved tool results load automatically as you scroll, without manual pagination controls. New messages and streaming output stay at the bottom instead of being cut off by a page, and **View new messages** appears only when new content arrives while you read above the bottom. 对话历史、查看原文和已保存的工具结果改为随滚动自动加载，不再显示手动分页控件。新消息和正在生成的输出始终保留在消息流末尾，不会被分页截断；「查看新消息」只在离开底部阅读且出现新内容时显示。
 

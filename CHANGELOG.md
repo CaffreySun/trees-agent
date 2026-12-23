@@ -2,6 +2,11 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- The workbench, `trees` commands and install and upgrade prompts now support English and Simplified Chinese. By default the interface follows your system language: Simplified Chinese for Chinese, English otherwise. Choose **Follow system**, **简体中文** or **English** under Settings → Language. The choice is saved once for every project and also applies to terminal commands and install prompts. 工作台、`trees` 命令以及安装和升级提示支持英文与简体中文。默认跟随系统语言：中文系统显示简体中文，其余显示英文。可在「设置 → 语言」选择跟随系统、简体中文或 English，一次选择对所有项目和终端提示生效。
+- Default names created by Trees, omission notes and default attachment names are written in the interface language at the time they are created. Saved messages, names and earlier content are not translated when you switch, and agent replies still follow the language of your request. 程序生成并保存的默认分支名、省略提示和默认附件名按创建时的界面语言写入；切换语言不会改动已保存的消息、名称和历史内容，Agent 回复仍跟随你提出请求时所用的语言。
+
 ## 0.4.13-preview.6 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.6`

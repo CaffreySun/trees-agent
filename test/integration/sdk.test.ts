@@ -178,8 +178,8 @@ test('技能正文随发送保存，排队期间更新、重开、分叉与删�
   await session.idle()
   assert.match(sent(1), /只检查金额/)
   assert.doesNotMatch(sent(1), /只检查日期/)
-  // The original window can still have the old menu entry at send time.
-  await session.send({ to: branch, text: '今天的任务', skills: [key] })
+  // Selections from before and after a file edit still name one skill.
+  await session.send({ to: branch, text: '今天的任务', skills: [key, latest] })
   await session.idle()
   assert.deepEqual((await session.history({ current: branch }))[2].skills, [latest])
   const users = provider.packets[2].messages.filter((m) => m.role === 'user')

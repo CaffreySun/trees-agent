@@ -1,5 +1,5 @@
 import type { Attachment, AttachmentKind, Input, Thinking } from '../../core/index.ts'
-import { skillLocation } from '../../policy/skills.ts'
+import { skillLocation } from '../../core/skills.ts'
 import type { CommandBody } from '../../protocol/index.ts'
 
 export interface LocalFile {

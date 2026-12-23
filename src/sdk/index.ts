@@ -18,7 +18,7 @@ import { attachmentStore, maxAttachments } from './attachments.ts'
 import { type Checked, describe, type Listing, openCatalog } from './catalog.ts'
 import {
   type Configuration,
-  checkSavedSkills,
+  checkSkillVersions,
   connectionScope,
   openConfiguration,
 } from './configuration.ts'
@@ -130,7 +130,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       )
       const state = store.load(key)
       requireThat(state || (creating && item.phase === 'creating'), 'missing_session_data')
-      if (state) checkSavedSkills(state)
+      if (state) checkSkillVersions(state)
       const model = state ? 'restored' : (creating?.model ?? 'unconfigured')
       const tree = await createTreesCore({
         sessionId: key,

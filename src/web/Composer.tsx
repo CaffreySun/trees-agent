@@ -19,7 +19,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { skillLocation } from '../policy/skills.ts'
+import { skillLocation } from '../core/skills.ts'
 import { AttachmentItems, useAttachmentInput } from './Attachments.tsx'
 import { useSubmitCompression } from './Compression.tsx'
 import { ContextUsage } from './ContextUsage.tsx'

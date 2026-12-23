@@ -2,6 +2,31 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createTreesCore } from '../../src/core/index.ts'
 
+test('技能正文取不到或只取到一部分时，不入队、不建分支，普通消息仍可发送', async (t) => {
+  for (const selectSkills of [
+    undefined,
+    () => ({}),
+    () => ({ review: '核对' }),
+    () => ({ review: '核对', other: '无关内容' }),
+  ]) {
+    const tree = await createTreesCore({ model: 'demo', selectSkills })
+    t.after(() => tree.close())
+    const branch = tree.initialBranchId
+    const before = await tree.snapshot()
+    const task = { text: '核对金额和日期', skills: ['review', 'date'] }
+    await assert.rejects(tree.send({ ...task, to: branch, operationId: 'send' }), {
+      code: 'missing_skill',
+    })
+    await assert.rejects(tree.fork({ from: { start: branch }, task, operationId: 'fork' }), {
+      code: 'missing_skill',
+    })
+    assert.deepEqual(await tree.snapshot(), before)
+    assert.equal(await tree.operation('send'), undefined)
+    assert.equal(await tree.operation('fork'), undefined)
+    assert.ok((await tree.send({ to: branch, text: '普通消息', skills: [] })).messageId)
+  }
+})
+
 test('投递先排队，重复提交不会再投递，复用标识改变内容会报冲突', async () => {
   const tree = await createTreesCore({ model: 'fixture' })
   const to = tree.initialBranchId

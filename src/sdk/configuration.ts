@@ -13,11 +13,11 @@ import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import type { Delivery, Saved } from '../core/index.ts'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
+import { skillLocation } from '../core/skills.ts'
 import { checkedRetry, type Profile, selectDefault } from '../policy/connections.ts'
 import { permitsPath } from '../policy/files.ts'
 import { customBaseUrl } from '../policy/local-models.ts'
 import { defaultRetry, type RetrySettings } from '../policy/retry.ts'
-import { skillLocation } from '../policy/skills.ts'
 import {
   type CustomConnectionsRequest,
   loadModels,
@@ -49,29 +49,19 @@ type Source = Skill['source']
 function skillId(location: string, body: string) {
   return location + '@' + fingerprint(body).slice(0, 16)
 }
-// Verify the snapshot on disk without looking up today's skill file. Versioned
-// IDs are an SDK convention, while Core also accepts hosts with opaque IDs.
-export function checkSavedSkills(state: Saved) {
+// Core checks the selected IDs against the stored bodies. Only the SDK knows
+// how to verify a file version, without reading the current file.
+export function checkSkillVersions(state: Saved) {
   for (const { table, key, value } of state.entries) {
     if (table !== 'deliveries' || !value) continue
-    const { skills, skillBodies } = value as Delivery
-    if (skills === undefined && skillBodies === undefined) continue
-    requireThat(Array.isArray(skills), 'corrupt_skill', key)
-    if (!skills.length && skillBodies === undefined) continue
-    requireThat(
-      skillBodies &&
-        typeof skillBodies === 'object' &&
-        !Array.isArray(skillBodies) &&
-        Object.keys(skillBodies).length === skills.length,
-      'corrupt_skill',
-      key,
-    )
-    const seen = new Set<string>()
-    for (const id of skills) {
-      requireThat(typeof id === 'string' && typeof skillBodies[id] === 'string', 'corrupt_skill', key)
-      const location = skillLocation(id)
-      requireThat(!seen.has(location) && id === skillId(location, skillBodies[id]), 'corrupt_skill', key)
-      seen.add(location)
+    const { skillBodies } = value as Delivery
+    if (!skillBodies) continue
+    for (const [id, body] of Object.entries(skillBodies)) {
+      requireThat(
+        typeof body === 'string' && id === skillId(skillLocation(id), body),
+        'corrupt_skill',
+        key,
+      )
     }
   }
 }

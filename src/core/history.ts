@@ -1,4 +1,5 @@
 import { checkAttachments, type Draft, id, requireThat, type View } from './ledger.ts'
+import { validSkillSnapshot } from './skills.ts'
 import type {
   Branch,
   Delivery,
@@ -30,10 +31,14 @@ export function enqueue(
   const messageId = id()
   const delivery: Delivery = { messageId, actor: 'user', to, text, state: 'queued', ...source }
   if (delivery.reference) delivery.reference = restrict(d, delivery.reference)
-  if (skills?.length && selectSkills) {
-    delivery.skillBodies = selectSkills(skills)
-    delivery.skills = Object.keys(delivery.skillBodies)
-  } else if (skills) delivery.skills = structuredClone(skills)
+  if (skills?.length) {
+    const bodies = selectSkills?.(skills)
+    requireThat(bodies, 'missing_skill')
+    const ids = Object.keys(bodies)
+    requireThat(validSkillSnapshot(ids, bodies, skills), 'missing_skill')
+    delivery.skills = ids
+    delivery.skillBodies = { ...bodies }
+  }
   if (mentions) delivery.mentions = structuredClone(mentions)
   if (attachments?.length) delivery.attachments = structuredClone(attachments)
   d.put('deliveries', messageId, delivery)

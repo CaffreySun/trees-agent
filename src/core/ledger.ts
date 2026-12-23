@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { validSkillSnapshot } from './skills.ts'
 import type {
   Change,
   Commit,
@@ -440,6 +441,7 @@ function validate(s: Draft) {
     requireThat(!(r.attachment && r.attachments?.length), 'corrupt_reference')
   }
   for (const m of s.all('deliveries')) {
+    requireThat(validSkillSnapshot(m.skills, m.skillBodies), 'corrupt_skill', m.messageId)
     requireThat(
       s.find('branches', m.to) && pending.has(m.messageId) === (m.state === 'queued'),
       'corrupt_delivery',

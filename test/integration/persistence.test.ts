@@ -8,6 +8,40 @@ import { createPi } from '../../src/pi/index.ts'
 import { openSessionStore } from '../../src/sqlite/index.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
 
+test('会话只用发送时的技能正文重开，缺失、错配或多余的正文均拒绝恢复', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'trees-skill-snapshot-'))
+  const storage = openSessionStore(dir)
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const options = { storage, model: 'demo', sessionId: 'skills' }
+  const selected = { review: '核对金额' }
+  const first = await createTreesCore({ ...options, initialState: null, selectSkills: () => selected })
+  const to = first.initialBranchId
+  const sent = await first.send({ to, text: '复核', skills: ['review'] })
+  selected.review = '核对日期'
+  await first.close()
+  const initialState = storage.load(options.sessionId)
+  assert.ok(initialState)
+  const saved = initialState.entries.find((row) => row.table === 'deliveries')
+  assert.ok(saved && 'skillBodies' in saved.value)
+  assert.deepEqual(saved.value.skillBodies, { review: '核对金额' })
+  const reopened = await createTreesCore({ ...options, initialState })
+  assert.deepEqual((await reopened.delivery(sent.messageId)).skills, ['review'])
+  await reopened.close()
+  const invalid: Array<Record<string, string> | undefined> = [
+    undefined,
+    {},
+    { other: '内容' },
+    { review: '内容', extra: '多余' },
+  ]
+  for (const bodies of invalid) {
+    saved.value.skillBodies = bodies
+    await assert.rejects(createTreesCore({ ...options, initialState }), { code: 'corrupt_skill' })
+  }
+})
+
 test('重开会话后按原工具名和参数接续，不重做分叉或投递', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'trees-calls-'))
   const storage = openSessionStore(dir)

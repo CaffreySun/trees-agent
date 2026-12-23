@@ -2,7 +2,86 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.6 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.6`
+
+- docs: note the shorter message queue heading in the preview changelog
+- fix(web): simplify the queue heading to 消息队列
+- docs: describe current storage, startup and model selection rules
+- test(package): verify upgrade refusal and recovery of the active session and branch
+- refactor(web): stop touching the retired tab credential on pairing
+- fix(core): require a complete skill snapshot on delivery and restore
+- fix(protocol): require a confirmed range for remote summary and omission requests
+- refactor(server): require explicit remembered trust or a verified project decision
+- fix(cli): require an explicit project for access flags and foreground mode
+- fix(server): save the full workbench before upgrade instead of passing a fallback list
+- refactor(server): use one guarded upgrade protocol and preserve browser logins
+- refactor(core): enforce the same session entry boundary on write and restore
+- refactor(storage): create the current session schema directly and drop migrations
+- refactor(core): preserve configured call limits without inferring their origin
+- refactor: use recorded tool names without historical aliases
+- fix(web): show attachment details only on retryable message rows
+- fix(skills): keep internal directory names out of unavailable draft labels
+- test(release): keep pending changes with the first version that ships them
+- test: distinguish event starts and capacity from check-in and attendance
+- fix(skills): validate saved skill contents before session recovery
+- fix(core): reject dangling execution and delivery receipts before recovery
+- fix(web): restore the visible record when compression removes the page center
+- fix(web): track the selected search result by record across refreshes
+- fix(web): select the most recent session after deletion is reflected in the catalog
+- fix(web): keep path separators and email suffixes literal in drafts
+- fix(web): show filenames under failed messages before retry
+- fix(web): keep search available and focus the drawer on open
+- fix(web): keep suggestion selection in sync with keyboard focus
+- fix(files): preserve permissions and attributes on staged replacements
+- fix(skills): skip oversized files without blocking unrelated work
+- fix(skills): match draft selections by source and directory
+- docs: remove resolved items from the issue list and clarify search results
+- docs: explain updated task, attachment and session behavior in both guides
+- docs: specify session activity, input handling and recovery behavior
+- fix(core): keep captured skill files out of the turn inspector
+- fix(web): retain the first record when a short chat grows past one page
+- fix(release): include pending changelog entries in the preview that ships them
+- fix(web): label the continue action 继续
+- docs(core): align queue overflow recovery with the confirmed delivery rules
+- test(model): check invitation times and capacities as complete values
+- fix(web): expose the active composer suggestion to assistive technology
+- fix(web): prevent keyboard actions behind open sidebars
+- fix(web): preserve the reading position when a chat page fills up
+- fix(web): place the continue action beside its notice and label it 续集
+- fix(web): refresh context segments when a response ends
+- fix(web): refresh open searches as session records change
+- fix(sdk): order sessions by conversation and catalog activity
+- fix(web): retry a rejected attachment without disturbing the next draft
+- fix(pi): retain shell exit codes across paged tool results
+- fix(web): label a missing message receipt action as retry
+- fix(core): show filenames for attachment-only search previews
+- fix(core): identify matching response and tool fields in search results
+- fix(core): reject dangling execution and delivery links on restore
+- fix(web): open inline suggestions only at text boundaries
+- fix(core): reuse finished summaries when a stop cannot be saved
+- refactor(sdk): keep selected skill bodies in their own messages
+- fix(core): keep uncommitted summary inputs out of session storage
+- fix(sdk): acknowledge an external deletion only on a fresh read
+- fix(sdk): stage and verify replacements before overwriting files
+- fix(sdk): reject lossy UTF-8 edits before modifying a file
+- fix(web): anchor mention edits to the cursor position
+- fix(pi): include explicit mentions in summary and context requests
+- fix(sdk): capture selected skill contents when accepting a message
+- fix(web): distinguish consecutive drafts with empty message text
+- fix(web): keep attachment order across uploads, removals and retries
+- fix(web): preserve attachment drafts when the service version changes
+- fix(web): upload new session attachments to the selected project
+- fix(web): reuse unresolved branch actions on dialog retry
+- fix(core): bind stop and session previews to outstanding manual jobs
+- fix(web): preserve the confirmed compression range across delivery and retry
+- docs: add reproducible steps and expected outcomes to Trees issues
+- docs: keep the Trees issue list focused on current problems
+- docs: reassess Trees findings with controls and group related causes
+- docs: record 40 Trees review findings and verification steps
+
+### Changes for users · 用户可见的变化
 
 - The queue above the message box now shows “消息队列” and the number of waiting messages. 输入框上方的队列标题简化为「消息队列 · N 条」。
 - Project permission flags and `--single-workspace` require a path. Use `trees . --write` for the current directory. 项目权限选项和 `--single-workspace` 需要明确指定目录。允许写入当前目录时用 `trees . --write`。

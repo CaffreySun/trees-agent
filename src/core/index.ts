@@ -1,7 +1,10 @@
+import { translate } from '../i18n/index.ts'
+import type { Locale } from '../i18n/types.ts'
 import { allowance, exhausted, metered } from './allowance.ts'
 import { requestRecords, retained } from './capacity.ts'
 import { applyControl, guard, present } from './control.ts'
 import { enqueue, fork, history } from './history.ts'
+import { language } from './language.ts'
 import { fingerprint, id, Ledger, receipt, requireThat } from './ledger.ts'
 import { referenceProgress, savedResult } from './pages.ts'
 import { impact, pause } from './pause.ts'
@@ -31,7 +34,7 @@ export async function createTreesCore(options: Options) {
       d.put('sources', source, { tip: null, branch: initialBranchId, omitted: [] })
       d.put('branches', initialBranchId, {
         id: initialBranchId,
-        name: '起始分支',
+        name: translate(language(options), 'server.branch.initial'),
         model: options.model,
         modelTarget: options.modelTarget?.(options.model),
         thinking: options.thinking,
@@ -138,19 +141,23 @@ export async function createTreesCore(options: Options) {
     async guard(branch: string, kind: Control['kind'], target?: string) {
       return guard(db.state, branch, kind, options, target)
     },
-    async control(request: Control): Promise<import('./types.ts').Receipt> {
+    async control(request: Control, locale?: Locale): Promise<import('./types.ts').Receipt> {
       const { operationId, ...body } = structuredClone(request)
       const stopping =
         body.kind === 'stop' && (!operationId || !db.state.find('operations', operationId))
       if (stopping)
         requireThat(guard(db.state, body.branch, 'stop', options) === body.guard, 'stale_action')
-      const receipt = db.command(operationId, body, (d, op) => applyControl(d, body, op, options))
+      const receipt = db.command(operationId, body, (d, op) =>
+        applyControl(d, body, op, options, locale),
+      )
       if (stopping) runner.interrupt(body.branch)
       return receipt
     },
-    async fork(request: Fork) {
+    async fork(request: Fork, locale?: Locale) {
       const { operationId, ...body } = structuredClone(request)
-      return db.command(operationId, { kind: 'fork', ...body }, (d) => fork(d, body, options))
+      return db.command(operationId, { kind: 'fork', ...body }, (d) =>
+        fork(d, body, options, undefined, locale),
+      )
     },
     async savedResult(record: string, result: string, offset = 0, length = 8192) {
       return savedResult(db.state, record, result, offset, length)

@@ -195,8 +195,15 @@ function matchRecord(s: View, r: Line, needle: string): Hit | undefined {
     check(c.name, { field: 'toolName', callId: c.id })
     check(JSON.stringify(c.args), { field: 'toolArgs', callId: c.id })
     const result = { field: 'toolResult', callId: c.id } as const
-    if (!check(c.text, result) && c.page && c.exitCode !== undefined)
-      check('退出码 ' + c.exitCode, result)
+    // Match the exit code label in either language so search doesn’t depend
+    // on the interface language that produced the record.
+    if (
+      !check(c.text, result) &&
+      c.page &&
+      c.exitCode !== undefined &&
+      !check('退出码 ' + c.exitCode, result)
+    )
+      check('exit code ' + c.exitCode, result)
   }
   if (!matches.length) return
   preview ??= (

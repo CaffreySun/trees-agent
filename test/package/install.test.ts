@@ -20,6 +20,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
@@ -95,7 +96,9 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
   const home = mkdtempSync(join(tmpdir(), 'trees-package-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const prefix = join(home, 'npm prefix')
-  const env = { HOME: home, PATH: process.env.PATH }
+  // The CLI follows the terminal language; pin it so these assertions don’t
+  // depend on the machine running the tests.
+  const env = { HOME: home, PATH: process.env.PATH, LANG: 'zh_CN.UTF-8' }
   const npm = (cwd: string, ...args: string[]) =>
     execFileSync(
       'npm',
@@ -251,7 +254,7 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
           terminal.stdin.write('\n')
         }, 5000)
       }
-      if (/已确认|已取消|npm-finished/.test(output)) clearTimeout(rescue)
+      if (/已确认|已取消|Confirmed|Cancelled|npm-finished/.test(output)) clearTimeout(rescue)
       if (output.includes('npm-finished') && !checked) {
         checked = true
         // macOS script can inject Ctrl+D ahead of a final write sent with EOF.
@@ -337,6 +340,48 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
       assert.match(result.output, /后台已更换/)
       assert.equal(run('--status'), replacement)
     } finally {
+      run('--stop')
+    }
+  })
+  await t.test('保存英文偏好时，安装确认和重启提示也使用英文', async () => {
+    // The background service and this install process share the saved
+    // preference, even though the terminal here stays Chinese.
+    const setLanguage = (value: string) => {
+      const db = new DatabaseSync(join(home, '.trees', 'catalog.db'))
+      try {
+        db.prepare(
+          "INSERT INTO settings VALUES('language',?,0) ON CONFLICT(key) DO UPDATE SET value=excluded.value, revision=excluded.revision",
+        ).run(JSON.stringify(value))
+      } finally {
+        db.close()
+      }
+    }
+    run('--no-open')
+    try {
+      setLanguage('en')
+      const result = await interactive(() => 'y')
+      assert.equal(result.code, 0, result.output)
+      assert.match(
+        result.output,
+        /Trees \d+\.\d+\.\d+(?:-preview\.\d+)? is running \(PID \d+, 0 projects\)/,
+      )
+      assert.match(result.output, /Stop the background service, install /)
+      assert.match(result.output, /Press Y to confirm now, no Enter needed\./)
+      assert.match(result.output, /\[y\/N\]/)
+      assert.match(result.output, /Confirmed\. Checking and stopping the running background service/)
+      assert.match(result.output, /The old background service stopped\. Starting Trees /)
+      assert.match(
+        result.output,
+        /Trees \d+\.\d+\.\d+(?:-preview\.\d+)? restarted automatically\. Open workbenches reconnect on their own\./,
+      )
+      assert.match(run('--status'), /0 projects/)
+    } finally {
+      const db = new DatabaseSync(join(home, '.trees', 'catalog.db'))
+      try {
+        db.prepare("UPDATE settings SET value='\"auto\"' WHERE key='language'").run()
+      } finally {
+        db.close()
+      }
       run('--stop')
     }
   })

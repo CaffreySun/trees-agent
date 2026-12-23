@@ -67,14 +67,21 @@ function identity(r?: Line) {
   if (r?.kind === 'response')
     return { record: r.id, branch: r.branch, interrupted: r.interrupted || undefined }
 }
+// The model always reads omission notices in English, whatever the interface
+// language that saved the record. New records store the count; older ones only
+// carry the Chinese sentence, so recognise that form as a fallback.
+function omitCount(r: Line) {
+  if (r.omittedRecords !== undefined) return r.omittedRecords
+  return Number(/^已主动省略 (\d+) 条记录，可查看原文$/.exec(r.text)?.[1])
+}
 // Translate only Trees notices. Preserve user text and the original history.
 function recordText(r: Line) {
   if (r.attachment) return 'Message body available by reference.'
-  if (r.kind === 'omit')
-    return r.text.replace(
-      /^已主动省略 (\d+) 条记录，可查看原文$/,
-      'Records omitted: $1. Originals available.',
-    )
+  if (r.kind === 'omit') {
+    const count = omitCount(r)
+    if (Number.isSafeInteger(count) && count > 0)
+      return 'Records omitted: ' + count + '. Originals available.'
+  }
   return r.text
 }
 function resume(r?: Line): Message {

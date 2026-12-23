@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import { fingerprint, id as newId, requireThat, TreesError } from '../core/ledger.ts'
+import type { LanguagePreference, Locale } from '../i18n/types.ts'
 import { type Access, permission } from '../policy/project-access.ts'
 import type { App } from '../sdk/index.ts'
 import { inside } from '../sdk/workspace-tools.ts'
@@ -350,6 +351,15 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
     get,
     desktop,
     list: async () => (await desktop()).spaces,
+    // The saved interface language, read through the open settings database.
+    async language(): Promise<LanguagePreference> {
+      try {
+        const settings = home && !closed ? home.settings : entries.values().next().value?.app.settings
+        return settings ? (await settings.language()).value : 'auto'
+      } catch {
+        return 'auto'
+      }
+    },
     locate(name: string | undefined, grant: unknown, input: unknown) {
       requireThat(store, 'invalid_workspace')
       const { session, branch } = parse(locationSchema, input)
@@ -407,12 +417,12 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
     terminal(path: ProjectPath, mode?: Access) {
       return exclusive(() => activate(path, 'terminal', mode))
     },
-    async uploadAttachment(name: string | undefined, grant: unknown, input: unknown) {
+    async uploadAttachment(name: string | undefined, grant: unknown, input: unknown, locale?: Locale) {
       const item = checked(name, grant)
       if (item.project) checkProject(item.project.path)
       item.writes++
       try {
-        return item.app.attachments.create(input)
+        return item.app.attachments.create(input, locale)
       } finally {
         item.writes--
       }
@@ -458,7 +468,14 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
         return { ok: true }
       })
     },
-    async request(name: string | undefined, grant: unknown, method: string, url: URL, input: unknown) {
+    async request(
+      name: string | undefined,
+      grant: unknown,
+      method: string,
+      url: URL,
+      input: unknown,
+      locale?: Locale,
+    ) {
       if (url.pathname.startsWith('/v1/global/')) {
         requireThat(home && !closed && !name && !entries.size && grant === globalGrant, 'stale_grant')
         return settingsRequest(home.settings, method, url.pathname.replace('/v1/global/', '/v1/'), input)
@@ -480,7 +497,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
           item.project.approvals.decide(id, allow)
           return { ok: true }
         }
-        return await item.api.handle(method, url, input)
+        return await item.api.handle(method, url, input, locale)
       } finally {
         if (write) item.writes--
       }

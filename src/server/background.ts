@@ -18,6 +18,7 @@ import {
 } from './control.ts'
 import { macFolderPicker } from './folder-picker.ts'
 import { serve } from './http.ts'
+import { type ActiveLanguage, terminalLanguage } from './language.ts'
 import { managedProjects, recentProjects, workbenchState } from './projects.ts'
 
 export type Credentials = { connections: Profile[]; keys: [string, string][] }
@@ -25,7 +26,12 @@ type Bootstrap = { data: string; open: Launch; credentials: Credentials }
 export const installation = () => fingerprint(fileURLToPath(import.meta.url))
 export function profileSignature({ connections, keys }: Credentials) {
   if (connections.length || keys.length)
-    return fingerprint([connections, [...keys].sort(([a], [b]) => a.localeCompare(b))])
+    // `provider` is a display name that follows the interface language. Leave it
+    // out so the same model setup isn’t reported as changed from another terminal.
+    return fingerprint([
+      connections.map(({ provider: _, ...profile }) => profile),
+      [...keys].sort(([a], [b]) => a.localeCompare(b)),
+    ])
 }
 
 // Only workspace commands get user tools. Keep missing directories in the
@@ -53,12 +59,16 @@ export async function startService(
   verify: () => void,
 ) {
   const keys = new Map(credentials.keys)
+  // Text the program generates while working follows the latest browser
+  // request; before the first request, the terminal decides.
+  const language: ActiveLanguage = { current: terminalLanguage(data) }
   const start = createWorkspaceOpener({
     dataDir: data,
     trusted: true,
     commandSearchPath: single ? undefined : sharedSearchPath(homedir()),
     parallelism: open.parallelism,
     maxCalls: open.maxCalls,
+    locale: () => language.current,
     credentials: async (ref) => keys.get(ref),
     connections: credentials.connections,
   })
@@ -77,6 +87,7 @@ export async function startService(
       webRoot: fileURLToPath(new URL('../public/', import.meta.url)),
       projects,
       chooseDirectory: process.platform === 'darwin' ? macFolderPicker : undefined,
+      language,
     })
     return { server, initial: projects.initial }
   } catch (error) {
@@ -208,14 +219,14 @@ export function worker() {
 }
 function spawnService(config: Bootstrap) {
   return new Promise<Result>((resolve, reject) => {
-    const { HOME, LANG, USER, LC_ALL, TZ } = process.env
+    const { HOME, LANG, USER, LC_ALL, LC_MESSAGES, TZ } = process.env
     // Never select another project's tool or scratch directory just because
     // its terminal happened to start the shared service first.
     const child = fork(fileURLToPath(import.meta.url), ['--internal-service'], {
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       detached: true,
       execArgv: [],
-      env: { HOME, LANG, USER, LC_ALL, TZ, PATH: sharedSearchPath() },
+      env: { HOME, LANG, USER, LC_ALL, LC_MESSAGES, TZ, PATH: sharedSearchPath() },
     })
     const timeout = setTimeout(() => {
       child.kill('SIGTERM')

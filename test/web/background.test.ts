@@ -16,7 +16,7 @@ async function desktopTest(t: TestContext) {
       process.execPath,
       [resolve('dist/bin/trees-agent.js'), ...args],
       {
-        env: { HOME: home, PATH: process.env.PATH },
+        env: { HOME: home, PATH: process.env.PATH, LANG: 'zh_CN.UTF-8' },
         cwd,
         timeout: 15000,
       },
@@ -384,7 +384,7 @@ test('正式命令行复用配对网页，项目指令、工具与草稿相互�
       process.execPath,
       [resolve('dist/bin/trees-agent.js'), ...args],
       {
-        env: { HOME: home, PATH: process.env.PATH, ...extra },
+        env: { HOME: home, PATH: process.env.PATH, LANG: 'zh_CN.UTF-8', ...extra },
         cwd,
         timeout: 15000,
       },

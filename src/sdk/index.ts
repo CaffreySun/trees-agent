@@ -9,7 +9,9 @@ import {
   type Thinking,
   type Tree,
 } from '../core/index.ts'
+import { defaultLocale } from '../core/language.ts'
 import { id, requireThat } from '../core/ledger.ts'
+import type { Locale } from '../i18n/types.ts'
 import { createPi, type PiOptions } from '../pi/index.ts'
 import { resolveModel } from '../pi/providers.ts'
 import type { ApproveCommand } from '../policy/project-access.ts'
@@ -39,6 +41,8 @@ export interface AppOptions extends Configuration {
   responseLimits?: PiOptions['responseLimits']
   maxCalls?: number
   pageChars?: number
+  /** Live interface language for generated text; defaults to Chinese for direct SDK use. */
+  locale?: () => Locale
 }
 type InitialModel = { model: string; thinking?: Thinking }
 type Live = { tree: Tree; store: SessionStore; epoch: string }
@@ -58,6 +62,18 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const config = await openConfiguration(options, profiles)
   const { workspaceId, data } = config
   const trusted = options.trusted === true
+  const hostLocale = options.locale ?? (() => defaultLocale)
+  // A request may name the language for a new session’s initial branch name;
+  // text generated later keeps following the live interface language.
+  function localeFor(locale: Locale | undefined) {
+    if (locale === undefined) return hostLocale
+    let initial: Locale | undefined = locale
+    return () => {
+      const value = initial ?? hostLocale()
+      initial = undefined
+      return value
+    }
+  }
   const stopChecks = new AbortController()
   const files = workspaceTools(options.workspace, {
     lifetime: stopChecks.signal,
@@ -100,6 +116,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const adapter = createPi({
     parallelism: options.parallelism,
     responseLimits: options.responseLimits,
+    locale: hostLocale,
     retry: config.retry,
     connection: (model) => config.connection(model),
     attachment: (id) => uploads.prompt(id),
@@ -117,7 +134,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       return (options.fetch ?? fetch)(url, init)
     },
   })
-  async function load(key: string, creating?: InitialModel): Promise<Live> {
+  async function load(key: string, creating?: InitialModel, locale?: Locale): Promise<Live> {
     catalog.get(key)
     const path = pathFor(key)
     requireThat(creating || existsSync(join(path, 'state.db')), 'missing_session_data')
@@ -142,6 +159,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         thinking: creating?.thinking,
         maxCalls: options.maxCalls,
         pageChars: options.pageChars,
+        locale: localeFor(locale),
         ...adapter,
       })
       if (item.phase === 'creating') {
@@ -159,11 +177,11 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       throw error
     }
   }
-  function acquire(key: string, creating?: InitialModel) {
+  function acquire(key: string, creating?: InitialModel, locale?: Locale) {
     requireThat(!closed, 'closed')
     let active = sessions.get(key)
     if (!active) {
-      active = load(key, creating)
+      active = load(key, creating, locale)
       sessions.set(key, active)
       active.catch(() => {
         if (sessions.get(key) === active) sessions.delete(key)
@@ -171,9 +189,9 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     }
     return active
   }
-  async function open(key: string, creating?: InitialModel) {
+  async function open(key: string, creating?: InitialModel, locale?: Locale) {
     requireThat(['live', 'archived', 'creating'].includes(catalog.get(key).phase), 'not_ready')
-    const live = await acquire(key, creating)
+    const live = await acquire(key, creating, locale)
     const { tree, epoch } = live
     requireThat(['live', 'archived'].includes(catalog.get(key).phase), 'not_ready')
     const subscriptions = new Set<() => void>()
@@ -239,7 +257,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         check(true)
         return tree.send(request, modelGuard)
       },
-      async control(cmd: Control) {
+      async control(cmd: Control, locale?: Locale) {
         check(true)
         if (cmd.kind === 'model' || cmd.kind === 'forkSegment') {
           if (!cmd.operationId || !(await tree.operation(cmd.operationId))) {
@@ -250,16 +268,16 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
           }
         }
         check(true)
-        return tree.control(cmd)
+        return tree.control(cmd, locale)
       },
-      async fork(req: Fork) {
+      async fork(req: Fork, locale?: Locale) {
         check(true)
         if (!req.operationId || !(await tree.operation(req.operationId))) {
           if (req.task && typeof req.task !== 'string') await input(req.task)
           if (req.model) config.connection(req.model)
         }
         check(true)
-        return tree.fork(req)
+        return tree.fork(req, locale)
       },
       async release() {
         released = true
@@ -377,9 +395,9 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       fetcher: options.fetch,
     }),
     attachments: {
-      create(input: unknown) {
+      create(input: unknown, locale?: Locale) {
         verify()
-        return uploads.create(input as { name?: unknown; mime?: unknown; data?: unknown })
+        return uploads.create(input as { name?: unknown; mime?: unknown; data?: unknown }, locale)
       },
       content(id: string) {
         verify()
@@ -388,17 +406,20 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     },
     sessions: {
       ...life.methods,
-      async create({
-        name,
-        operationId,
-        model,
-        thinking,
-      }: {
-        name: string
-        operationId?: string
-        model?: string
-        thinking?: Thinking
-      }) {
+      async create(
+        {
+          name,
+          operationId,
+          model,
+          thinking,
+        }: {
+          name: string
+          operationId?: string
+          model?: string
+          thinking?: Thinking
+        },
+        locale?: Locale,
+      ) {
         verify()
         const choice = model === undefined ? undefined : { model, thinking }
         requireThat(choice || thinking === undefined, 'model_required')
@@ -412,7 +433,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         requireThat(item.phase !== 'deleted', 'missing_session')
         requireThat(item.phase !== 'failed', 'creation_failed')
         try {
-          return await open(item.id, repeated ? undefined : initial)
+          return await open(item.id, repeated ? undefined : initial, repeated ? undefined : locale)
         } catch (error) {
           if (repeated || closed || catalog.get(item.id, true).phase !== 'creating') throw error
           // A lost confirmation can follow a successful initial commit. Reopen without

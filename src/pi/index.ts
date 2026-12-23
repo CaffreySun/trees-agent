@@ -2,6 +2,8 @@ import { type AgentTool, runAgentLoopContinue } from '@earendil-works/pi-agent-c
 import { type Message, normalizeContext } from '@earendil-works/pi-ai'
 import type { Thinking } from '../core/index.ts'
 import { type Material, type Projection, TreesError, type Turn, treeTools } from '../core/index.ts'
+import { translate } from '../i18n/index.ts'
+import type { Locale } from '../i18n/types.ts'
 import type { Connection } from '../policy/connections.ts'
 import { loopback } from '../policy/local-models.ts'
 import type { RetrySettings } from '../policy/retry.ts'
@@ -23,6 +25,8 @@ export interface PiOptions {
   tools?(io: Turn): AgentTool[]
   fetch?: typeof fetch
   attachment?: AttachmentReader
+  /** Interface language for progress text saved on a running response. */
+  locale?: () => Locale
 }
 function connect(options: PiOptions, id: string, thinking?: Thinking, estimate = false) {
   const c = options.connection(id)
@@ -296,7 +300,11 @@ export function createPi(options: PiOptions) {
               ) {
                 published()
                 textBeforeTools ??= written
-                await io.respond('', [], '准备工具参数')
+                await io.respond(
+                  '',
+                  [],
+                  translate(options.locale?.() ?? 'zh-CN', 'server.activity.preparingTools'),
+                )
               }
               if (event.type === 'tool_execution_update' && started.has(event.toolCallId)) {
                 const text = event.partialResult?.content?.[0]?.text

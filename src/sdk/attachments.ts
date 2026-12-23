@@ -3,6 +3,8 @@ import { lstatSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from 'n
 import { join } from 'node:path'
 import type { Attachment, AttachmentKind } from '../core/index.ts'
 import { id as newId, requireThat, TreesError } from '../core/ledger.ts'
+import { translate } from '../i18n/index.ts'
+import type { Locale } from '../i18n/types.ts'
 import { readRegular } from './regular-file.ts'
 
 export const maxAttachmentBytes = 16 * 1024 * 1024
@@ -32,7 +34,7 @@ export interface PromptAttachment {
 function text(value: unknown, fallback: string) {
   return typeof value === 'string' ? value : fallback
 }
-export function cleanName(value: unknown) {
+export function cleanName(value: unknown, locale: Locale = 'zh-CN') {
   const raw = text(value, '')
   const base = raw.split(/[\\/]/).pop() ?? ''
   const cleaned = Array.from(base)
@@ -43,7 +45,7 @@ export function cleanName(value: unknown) {
     .join('')
     .trim()
     .slice(0, 240)
-  return cleaned || '附件'
+  return cleaned || translate(locale, 'server.attachment.default')
 }
 function cleanMime(value: unknown) {
   const raw = text(value, '').trim().toLowerCase()
@@ -173,12 +175,12 @@ export function attachmentStore(data: string, workspace: string, checkData: () =
       data,
     }
   }
-  function create(input: { name?: unknown; mime?: unknown; data?: unknown }) {
+  function create(input: { name?: unknown; mime?: unknown; data?: unknown }, locale: Locale = 'zh-CN') {
     ensure()
     requireThat(input && Buffer.isBuffer(input.data), 'invalid_attachment')
     const data = input.data
     requireThat(data.length <= maxAttachmentBytes, 'attachment_too_large')
-    const name = cleanName(input.name)
+    const name = cleanName(input.name, locale)
     const declared = cleanMime(input.mime)
     const classified = classify(name, declared, data)
     const id = newId()

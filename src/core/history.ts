@@ -1,3 +1,6 @@
+import { translate } from '../i18n/index.ts'
+import type { Locale } from '../i18n/types.ts'
+import { language } from './language.ts'
 import { checkAttachments, type Draft, id, requireThat, type View } from './ledger.ts'
 import { validSkillSnapshot } from './skills.ts'
 import type {
@@ -140,6 +143,7 @@ export function fork(
   request: Fork,
   options: Options,
   sender?: Branch,
+  locale?: Locale,
 ): { branchId: string; messageId?: string; to?: string } {
   const { from, task } = request
   const pos: Position =
@@ -161,7 +165,11 @@ export function fork(
   const b: Branch = {
     id: branchId,
     origin,
-    name: request.name?.trim() || '分支 ' + (d.all('branches').length + 1),
+    name:
+      request.name?.trim() ||
+      translate(locale ?? language(options), 'server.branch.default', {
+        count: d.all('branches').length + 1,
+      }),
     model,
     modelTarget: inherit ? parent.modelTarget : options.modelTarget?.(model),
     thinking: inherit ? parent.thinking : undefined,
@@ -210,8 +218,9 @@ export function replace(
   branch: string,
   range: import('./types.ts').Interval,
   mode: 'summary' | 'omit',
-  summary?: string,
-  automatic = false,
+  summary: string | undefined,
+  automatic: boolean,
+  locale: Locale,
 ) {
   const b = d.edit('branches', branch),
     before = b.source
@@ -222,10 +231,12 @@ export function replace(
   const reference = restrict(d, { first: range.first, last: range.last, source: before })
   requireThat(mode === 'omit' || summary?.trim(), 'empty_summary')
   b.tip = d.get('nodes', range.first).prev
+  const count = end - start + 1
   const record = add(d, b, {
     kind: mode,
-    text: mode === 'omit' ? '已主动省略 ' + (end - start + 1) + ' 条记录，可查看原文' : (summary ?? ''),
+    text: mode === 'omit' ? translate(locale, 'server.omit.notice', { count }) : (summary ?? ''),
     reference,
+    ...(mode === 'omit' ? { omittedRecords: count } : {}),
     ...(automatic ? { automatic: true } : {}),
   })
   if (end + 1 < path.length) {

@@ -163,7 +163,7 @@ If the default shared service is running, the installer asks to stop and restart
 
 **Workbench recovery.** After a restart or upgrade the shared service reopens projects in their previous order. Each existing tab keeps its own place. A new window without a specific destination returns to the last project, session and branch you used. Closed, missing or replaced directories stay closed. Interrupted tasks and queues wait for your input.
 
-Trees verifies each directory and its saved trust before restoring trusted access. Read-only locks persist on open projects. Temporary write access, command approval mode and one-time trust expire, leaving those projects read-only. Standalone foreground services keep their own access rules.
+Trees verifies each directory and its saved trust before restoring trusted access. Read-only locks persist on open projects. Temporary write access and command approval mode expire, leaving those projects read-only. Standalone foreground services keep their own access rules.
 
 Before an automatic restart the service saves the open projects, their order and the last selected session and branch. If it cannot save them, the upgrade is cancelled and the service keeps running.
 

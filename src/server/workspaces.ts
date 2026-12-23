@@ -186,12 +186,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       await closing
     }
   }
-  async function activate(
-    path: ProjectPath,
-    source: 'web' | 'terminal',
-    requested?: Access,
-    saveTrust = false,
-  ) {
+  async function activate(path: ProjectPath, source: 'web' | 'terminal', requested?: Access) {
     requireThat(host, 'invalid_workspace')
     checkProject(path)
     const root = path.directory
@@ -241,6 +236,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       }
       // Rebuild the tool set. No in-flight turn can gain a new capability.
       const project = await host.create(path, mode)
+      const saveTrust = source === 'web' && requested === 'trusted'
       const added = await attach(
         project.app,
         project,
@@ -261,13 +257,12 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       const { directory, identity, trust, reuse } = parse(
         projectSchema.extend({
           confirmed,
-          trust: z.union([z.literal(true), z.literal('remember')]).optional(),
+          trust: z.literal('remember').optional(),
           reuse: z.string().length(64).optional(),
         }),
         input,
       )
       return exclusive(() => {
-        // Older clients only confirmed access for the lifetime of the open project.
         // A saved decision must still match when this request reaches the queue head.
         const current = [...entries.values()].find((item) => item.root === directory)
         const target = { directory, identity }
@@ -285,7 +280,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
             'stale_project_preview',
           )
         } else requireThat(trust, 'stale_project_preview')
-        return activate(target, 'web', 'trusted', trust === 'remember' || !!reuse)
+        return activate(target, 'web', 'trusted')
       })
     }
     const { directory } = parse(

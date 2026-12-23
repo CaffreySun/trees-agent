@@ -389,8 +389,11 @@ test('服务端拒绝遗漏、串用和过期的授权，关闭最后一个项�
   assert.equal((await call('workspaces', { directory: b, confirmed: true })).status, 422)
   const preview = await (await call('workspaces/inspect', { directory: b })).json()
   assert.equal((await call('workspaces', { ...preview, confirmed: true })).status, 409)
-  assert.equal((await call('workspaces', { ...preview, confirmed: true, trust: false })).status, 422)
-  const other = await (await call('workspaces', { ...preview, confirmed: true, trust: true })).json()
+  for (const trust of [false, true])
+    assert.equal((await call('workspaces', { ...preview, confirmed: true, trust })).status, 422)
+  const other = await (
+    await call('workspaces', { ...preview, confirmed: true, trust: 'remember' })
+  ).json()
   assert.equal(other.readOnly, false)
   assert.equal(other.allowShell, true)
   assert.equal((await call('sessions', create, { ...other, grant: a.grant })).status, 409)
@@ -408,7 +411,10 @@ test('服务端拒绝遗漏、串用和过期的授权，关闭最后一个项�
   assert.equal((await call('workspaces/close', { confirmed: true }, a)).status, 200)
   assert.equal((await call('workspaces/close', { confirmed: true }, changed)).status, 200)
   assert.deepEqual((await (await call('desktop')).json()).spaces, [])
-  assert.equal((await call('workspaces', { ...preview, confirmed: true, trust: true })).status, 200)
+  assert.equal(
+    (await call('workspaces', { ...preview, confirmed: true, trust: 'remember' })).status,
+    200,
+  )
   assert.equal((await call('sessions', create, changed)).status, 409)
 })
 test('添加期间另一窗口打开或变更权限，旧确认不能切换项目或提升权限', async (t) => {
@@ -416,7 +422,7 @@ test('添加期间另一窗口打开或变更权限，旧确认不能切换项�
   const call = await client()
   const preview = await (await call('workspaces/inspect', { directory: b })).json()
   const confirm = { ...preview, confirmed: true }
-  const trust = { ...confirm, trust: true }
+  const trust = { ...confirm, trust: 'remember' }
   const other = await server.terminal(projectPath(b), 'write')
   assert.equal((await call('workspaces', trust)).status, 409)
   assert.equal((await call('workspaces', trust, other)).status, 409)

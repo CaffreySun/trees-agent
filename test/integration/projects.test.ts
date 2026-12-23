@@ -212,13 +212,11 @@ test('最近记录移除和重开按提交顺序处理，撤销后先前的预�
   await assert.rejects(reopen(), /stale_project_preview/)
 })
 
-test('旧版路径和终端权限不授予长期信任，降权或更换目录后旧预览不可用', async (t) => {
-  const { a, b, data, spaces, restart } = await setup(t)
+test('最近路径和终端权限不授予长期信任，降权或更换目录后旧预览不可用', async (t) => {
+  const { a, b, spaces, restart } = await setup(t)
   const preview = () => spaces.inspect({ directory: b })
-  writeFileSync(join(data, 'recent.json'), JSON.stringify([b]))
-  assert.equal(preview().reuse, undefined)
-  const once = await spaces.add({ ...preview(), confirmed: true, trust: true })
-  await spaces.remove(once.id, once.grant, { confirmed: true })
+  const terminal = await spaces.terminal(projectPath(b), 'write')
+  await spaces.remove(terminal.id, terminal.grant, { confirmed: true })
   assert.equal(preview().reuse, undefined)
   for (const access of ['write', 'read']) {
     const added = await spaces.add({ ...preview(), confirmed: true, trust: 'remember' })
@@ -332,10 +330,12 @@ test('网页只在明确确认信任后添加项目，命令可直接执行，�
   const { a, b, spaces, recent } = await setup(t, provider)
   const preview = { ...projectPath(b), confirmed: true }
   await assert.rejects(spaces.add(preview))
-  await assert.rejects(spaces.add({ ...preview, trust: false }))
+  for (const trust of [false, true]) {
+    await assert.rejects(spaces.add({ ...preview, trust }), { code: 'invalid_request' })
+  }
   assert.equal((await spaces.list()).length, 1)
   assert.ok(!recent.list().includes(b))
-  const added = await spaces.add({ ...preview, trust: true })
+  const added = await spaces.add({ ...preview, trust: 'remember' })
   assert.equal(added.readOnly, false)
   assert.equal(added.allowShell, true)
   const session = await spaces.get(added.id).app.sessions.create({ name: '验证项目权限' })
@@ -459,7 +459,7 @@ test('终端锁定的项目只记录路径，关闭后不能从网页重开或�
   for (const path of [b, c]) {
     assert.throws(() => spaces.inspect({ directory: path }), /terminal_required/)
     await assert.rejects(
-      spaces.add({ ...projectPath(path), confirmed: true, trust: true }),
+      spaces.add({ ...projectPath(path), confirmed: true, trust: 'remember' }),
       /terminal_required/,
     )
   }
@@ -484,7 +484,10 @@ test('路径确认后被替换不能打开或沿用授权，一个项目异常�
   const preview = projectPath(b)
   renameSync(b, b + '-old')
   mkdirSync(b)
-  await assert.rejects(spaces.add({ ...preview, confirmed: true, trust: true }), /workspace_changed/)
+  await assert.rejects(
+    spaces.add({ ...preview, confirmed: true, trust: 'remember' }),
+    /workspace_changed/,
+  )
   const second = await spaces.terminal(projectPath(b))
   renameSync(a, a + '-old')
   mkdirSync(a)

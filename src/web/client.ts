@@ -44,7 +44,6 @@ export async function pair(code?: string) {
   const fragment = new URLSearchParams(location.hash.slice(1))
   const ticket = code?.trim().split('#pair=').at(-1) ?? fragment.get('pair')
   if (location.hash || location.search) history.replaceState(null, '', location.pathname)
-  sessionStorage.removeItem('trees.current-access')
   if (!ticket) {
     browser = storedProof()
     access = sessionStorage.getItem(key) ?? ''

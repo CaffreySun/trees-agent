@@ -163,7 +163,7 @@ If the default shared service is running, the installer asks to stop and restart
 
 Trees verifies each directory and its saved trust before restoring trusted access. Read-only locks persist on open projects. Temporary write access, command approval mode and one-time trust expire, leaving those projects read-only. Standalone foreground services keep their own access rules.
 
-On the first upgrade from a release without workbench recovery, the installer can read the open project list from a running service. Keep the original tab open to retain its position. If that service has already stopped, select projects once from **最近打开** (Recent projects).
+Before an automatic restart the service saves the open projects, their order and the last selected session and branch. If it cannot save them, the upgrade is cancelled and the service keeps running.
 
 ### Open more projects, manage the service or uninstall
 

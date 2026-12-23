@@ -184,9 +184,12 @@ test('工作台记录不能代替信任，损坏或不再私有时不从最近�
   assert.equal(unsafe.workbench?.unavailable, true)
   chmodSync(path, 0o600)
   writeFileSync(path, '{')
-  const invalid = await (await restart()).desktop()
+  const broken = await restart()
+  const invalid = await broken.desktop()
   assert.deepEqual(invalid.spaces, [])
   assert.equal(invalid.workbench?.unavailable, true)
+  await assert.rejects(broken.prepareUpgrade(), { code: 'invalid_workbench' })
+  assert.equal(readFileSync(path, 'utf8'), '{')
 })
 test('最近记录移除和重开按提交顺序处理，撤销后先前的预览失效', async (t) => {
   const { spaces, b } = await setup(t)

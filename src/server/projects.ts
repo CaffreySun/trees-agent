@@ -110,7 +110,7 @@ const workbenchSchema = z.strictObject({
   location: locationSchema.extend({ workspace: z.string().regex(/^[0-9a-f]{32}$/) }).optional(),
 })
 export type Workbench = z.infer<typeof workbenchSchema>
-export function workbenchState(data: string, check: () => void, previous?: Workbench) {
+export function workbenchState(data: string, check: () => void) {
   const path = join(data, 'workbench.json')
   const limit = 4 * 1024 * 1024
   function verify() {
@@ -125,7 +125,7 @@ export function workbenchState(data: string, check: () => void, previous?: Workb
   }
   return {
     read(): Workbench {
-      if (!verify()) return previous ?? { projects: [] }
+      if (!verify()) return { projects: [] }
       return workbenchSchema.parse(JSON.parse(readRegular(path, limit).toString('utf8')))
     },
     save(state: Workbench) {

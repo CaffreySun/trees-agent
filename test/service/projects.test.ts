@@ -1,12 +1,26 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { type TestContext, test } from 'node:test'
 import { createWorkspaceOpener } from '../../src/sdk/index.ts'
 import { serve } from '../../src/server/http.ts'
-import { managedProjects, projectPath, recentProjects } from '../../src/server/projects.ts'
+import {
+  managedProjects,
+  projectPath,
+  recentProjects,
+  workbenchState,
+} from '../../src/server/projects.ts'
 import { fixture, frames } from '../support/completions.ts'
 
 test('空工作台能先配置全局模型和外观，不能借此访问文件、会话或修改项目', async (t) => {
@@ -168,6 +182,7 @@ async function setup(
     }),
     projectPath(a),
     'locked',
+    { workbench: workbenchState(join(home, '.trees'), () => {}) },
   )
   assert.ok(host.initial)
   const server = await serve(host.initial.app, { projects: host, chooseDirectory })
@@ -197,6 +212,32 @@ async function setup(
   }
   return { home, a, b, server, client, approvals: host.initial.approvals }
 }
+test('升级前保存工作台失败会保留原后台，重试时写入最后的项目、顺序和浏览位置', async (t) => {
+  const { home, a, b, client, server } = await setup(t)
+  const call = await client()
+  const project = await server.terminal(projectPath(b), 'write')
+  const position = { session: '', branch: '' }
+  assert.equal((await call('workspaces/location', position, project)).status, 200)
+  const data = join(home, '.trees')
+  const file = join(data, 'workbench.json')
+  const before = readFileSync(file)
+  chmodSync(file, 0o644)
+  await assert.rejects(server.prepareUpgrade(), { code: 'workspace_busy' })
+  assert.deepEqual(readFileSync(file), before)
+  assert.equal((await server.desktop()).workbench?.unavailable, true)
+  const updated = await server.terminal(projectPath(b), 'locked')
+  assert.equal(updated.access, 'locked')
+  rmSync(file)
+  await server.prepareUpgrade()
+  assert.deepEqual(workbenchState(data, () => {}).read(), {
+    projects: [
+      { ...projectPath(a), access: 'locked' },
+      { ...projectPath(b), access: 'locked' },
+    ],
+    location: { workspace: project.id, ...position },
+  })
+})
+
 test('后台升级与项目变更互斥，确认空闲后不再接受终端或网页写入', async (t) => {
   const { b, client, server } = await setup(t)
   const call = await client()

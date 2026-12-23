@@ -406,9 +406,6 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
         confirmed: true,
       })
       assert.equal(web.access, 'trusted')
-      // Simulate a running pre-restore release, which exposes status but
-      // has no workbench file. The second installation uses the new format.
-      rmSync(join(home, '.trees', 'workbench.json'))
       const unused = new URL(run('--no-open').match(/^http:.*$/m)?.[0] ?? '')
       const result = await interactive(() => 'y')
       assert.equal(result.code, 0, result.output)
@@ -442,6 +439,9 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
         })
       assert.equal((await locate(web.grant)).status, 409)
       assert.equal((await locate(opened.grant)).status, 200)
+      // A restart must preserve the selected location even if the last
+      // on-disk snapshot disappears while the service is still running.
+      rmSync(join(home, '.trees', 'workbench.json'))
       const installedAgain = await interactive(() => 'y')
       assert.equal(installedAgain.code, 0, installedAgain.output)
       assert.deepEqual((await desktop()).workbench.location, {

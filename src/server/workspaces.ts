@@ -115,6 +115,12 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       workbenchUnavailable = true
     }
   }
+  function saveWorkbench() {
+    const previous = workbenchUnavailable
+    persist()
+    if (previous !== workbenchUnavailable) notify()
+    requireThat(!workbenchUnavailable, 'invalid_workbench')
+  }
 
   // Restore once, before publishing the directory. Attaching a restored project
   // must neither reorder recent history nor renew an expired trust decision.
@@ -355,16 +361,13 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
           location.branch !== branch ||
           workbenchUnavailable
         ) {
-          const previous = workbenchUnavailable
           location = { workspace, session, branch }
-          persist()
-          if (previous !== workbenchUnavailable) notify()
+          saveWorkbench()
         }
-        requireThat(!workbenchUnavailable, 'invalid_workbench')
         return { ok: true }
       })
     },
-    async checkIdle() {
+    async prepareUpgrade() {
       // Include projects that cannot currently be described in the desktop view.
       for (const item of entries.values()) {
         requireThat(
@@ -375,6 +378,11 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
           'workspace_busy',
         )
       }
+      // Project changes are frozen. Only this process owns the full list and
+      // selected location. Never replace an unreadable startup file with an
+      // empty workbench just because the installer requested a restart.
+      requireThat(!host?.unavailable || !workbenchUnavailable, 'invalid_workbench')
+      saveWorkbench()
     },
     inspect(input: unknown): ProjectPath & { reuse?: string } {
       requireThat(host && !host.single, 'invalid_workspace')

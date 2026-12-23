@@ -406,7 +406,7 @@ export async function serve<Primary extends App | undefined>(
       requireThat(!closed && !upgrading && !writes, 'workspace_busy')
       upgrading = true
       try {
-        await spaces.checkIdle()
+        await spaces.prepareUpgrade()
         requireThat(!closed, 'workspace_busy')
       } catch {
         upgrading = false

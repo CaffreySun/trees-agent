@@ -1,12 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { closeSync, existsSync, openSync, readlinkSync, writeSync } from 'node:fs'
-import { join } from 'node:path'
+import { closeSync, openSync, readlinkSync, writeSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ReadStream } from 'node:tty'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import { installation, run } from './background.ts'
 import { callControl, localDirectory, privateSocket } from './control.ts'
-import { projectPath, restoredAccess, type Workbench } from './projects.ts'
 
 function inspect(command: string, ...args: string[]) {
   return execFileSync(command, args, {
@@ -136,24 +134,6 @@ export async function upgrade(data: string, version: string) {
     }
     writeSync(fd, '\n已确认，正在核对并停止原后台…\n')
     dir.verify()
-    // Older services have no workbench file. Read their actual open list
-    // after confirmation, never all recent paths. Only the new lock owner
-    // may persist this fallback or revalidate a remembered trust decision.
-    let previous: Workbench | undefined
-    if (!existsSync(join(dir.data, 'workbench.json'))) {
-      const current = await callControl({ kind: 'status' }, socket)
-      requireThat(current?.kind === 'status' && current.pid === pid, 'service_changed')
-      previous = { projects: [] }
-      for (const { directory, access } of current.projects) {
-        try {
-          const path = projectPath(directory)
-          if (path.directory === directory)
-            previous.projects.push({ ...path, access: restoredAccess(access) })
-        } catch {
-          // A folder may disappear between the status response and restart.
-        }
-      }
-    }
     const result = await callControl({ kind: 'upgrade', pid, installation: installation() }, socket)
     if (result?.kind === 'error') throw new TreesError(result.code)
     requireThat(result?.kind === 'stopped', 'service_changed')
@@ -174,7 +154,6 @@ export async function upgrade(data: string, version: string) {
       },
       data,
       { connections: [], keys: [] },
-      previous,
     )
     requireThat(started?.kind === 'workbench', 'startup_failed')
     reportRestart(fd, 'Trees ' + version + ' 已自动重启。已登录的工作台会自动重连。')

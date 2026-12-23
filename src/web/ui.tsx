@@ -4,6 +4,7 @@ import {
   createContext,
   type Dispatch,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
   useId,
@@ -359,6 +360,8 @@ export function Modal({
   danger = false,
   foot,
   back,
+  contentRef,
+  onContentScroll,
 }: {
   title: string
   children: ReactNode
@@ -370,6 +373,8 @@ export function Modal({
   danger?: boolean
   foot?: ReactNode
   back?: string
+  contentRef?: RefObject<HTMLDivElement | null>
+  onContentScroll?: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const { close } = useDialogs()
@@ -422,7 +427,9 @@ export function Modal({
             <X />
           </Icon>
         </header>
-        <div className="modal-content">{children}</div>
+        <div className="modal-content" ref={contentRef} onScroll={onContentScroll}>
+          {children}
+        </div>
         {error && (
           <p className="notice negative" role="alert">
             {error}

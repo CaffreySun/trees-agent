@@ -1,7 +1,5 @@
 import {
   ArrowDown,
-  ChevronLeft,
-  ChevronRight,
   GitBranch,
   GitFork,
   History,
@@ -13,7 +11,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Line } from '../core/index.ts'
 import { Composer } from './Composer.tsx'
-import { Fault } from './client.ts'
+import { describe, Fault } from './client.ts'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { RecordView } from './Record.tsx'
@@ -21,42 +19,6 @@ import { levelText } from './thinking.ts'
 import type { Page, Segment } from './types.ts'
 import { contextLabels, Load, lookup, modelTitle, recordCount, useTree } from './ui.tsx'
 
-export function PageActions({
-  page,
-  load,
-}: {
-  page: Page
-  load: (p: { before?: string; after?: string }) => void
-}) {
-  const tr = useT()
-  if (!page.lines.length || (!page.start && page.total === page.end)) return null
-  return (
-    <div className="paging">
-      <button
-        type="button"
-        disabled={page.start === 0}
-        onClick={() => load({ before: page.lines[0].id })}
-      >
-        <ChevronLeft />
-        {tr('shell.history.older')}
-      </button>
-      <small>
-        {page.start + 1} – {page.end} / {page.total}
-      </small>
-      <button
-        type="button"
-        disabled={page.end === page.total}
-        onClick={() => load({ after: page.lines.at(-1)?.id })}
-      >
-        {tr('shell.history.newer')}
-        <ChevronRight />
-      </button>
-      <button type="button" disabled={page.end === page.total} onClick={() => load({})}>
-        {tr('shell.history.latest')}
-      </button>
-    </div>
-  )
-}
 function Context() {
   const { branch: b, snapshot: s, writable, read, edit, inspect } = useTree()
   const tr = useT()
@@ -225,88 +187,269 @@ function adjacentReply(line: Line, other?: Line) {
     line.segment === other.segment
   )
 }
-type Offset = { before?: string; after?: string; around?: string }
-const limit = 80
-function pageCenter(page: Page) {
-  return (page.lines[limit / 2] ?? page.lines[0])?.id
+type HistoryView = { source: string; lines: Line[]; start: number; total: number }
+type SavedPosition = { anchor?: string; top: number; bottom: boolean; view?: HistoryView }
+const savedPositions = new Map<string, SavedPosition>()
+const keepPosition = 8
+function savePosition(id: string, value: SavedPosition) {
+  savedPositions.delete(id)
+  savedPositions.set(id, value)
+  while (savedPositions.size > keepPosition) {
+    const oldest = savedPositions.keys().next().value
+    if (oldest === undefined) break
+    savedPositions.delete(oldest)
+  }
 }
-const positions = new Map<
-  string,
-  { cursor: Offset; anchor?: string; center?: string; top: number; bottom: boolean }
->()
+const limit = 80
+const topLoad = 120
+const bottomFollow = 35
+function fromPage(page: Page): HistoryView {
+  return { source: page.source, lines: page.lines, start: page.start, total: page.total }
+}
+function firstVisible(host: HTMLElement) {
+  const top = host.getBoundingClientRect().top
+  return Array.from(host.querySelectorAll<HTMLElement>('[data-record]')).find(
+    (x) => x.getBoundingClientRect().bottom > top,
+  )
+}
+function tailChanged(a: Line, b: Line) {
+  return (
+    a.text !== b.text ||
+    a.activity !== b.activity ||
+    a.inProgress !== b.inProgress ||
+    a.interrupted !== b.interrupted ||
+    a.truncated !== b.truncated ||
+    JSON.stringify(a.calls ?? null) !== JSON.stringify(b.calls ?? null)
+  )
+}
+function advanced(prev: HistoryView, next: HistoryView) {
+  const lastOld = prev.lines.at(-1)
+  if (!lastOld) return next.lines.length > 0
+  const lastNew = next.lines.at(-1)
+  if (!lastNew) return false
+  const index = next.lines.findIndex((x) => x.id === lastOld.id)
+  if (index >= 0) return index < next.lines.length - 1 ? true : tailChanged(lastOld, lastNew)
+  return false
+}
 function Chat() {
   const { snapshot: s, branch: b, space, read, inspect } = useTree()
   const tr = useT()
   const scroll = useRef<HTMLDivElement>(null)
-  const [{ cursor, visit }, load] = useState<{ cursor: Offset; visit: number }>(() => ({
-    cursor: positions.get(b.id)?.cursor ?? {},
-    visit: 0,
-  }))
-  const fixed = !!(cursor.before || cursor.after || cursor.around)
+  const initial = savedPositions.get(b.id)
+  const [view, setView] = useState<HistoryView | undefined>(() => initial?.view)
+  const viewRef = useRef(view)
   const [fresh, mark] = useState(false)
-  const keepBottom = useRef(positions.get(b.id)?.bottom ?? true)
-  const last = useRef<Line | undefined>(undefined)
-  const { value: page, error } = useLoad<Page>(
-    b.id + '/' + visit,
-    async (signal) => {
-      const query = { kind: 'history', selection: { current: b.id }, limit, ...cursor }
-      // Center the page on the same record while reading above the bottom.
-      const center = () => (fixed || keepBottom.current ? undefined : positions.get(b.id)?.center)
-      const aroundRecord = async (around: string) => {
-        try {
-          return await read<Page>({ ...query, around }, signal)
-        } catch (e) {
-          if (!(e instanceof Fault && e.message === 'stale_point')) throw e
-        }
-      }
-      const fetchPage = async (around?: string) => {
-        if (!around) return read<Page>(query, signal)
-        const page = await aroundRecord(around)
-        if (page) return page
-        // Another tab can replace the middle record but leave the line the
-        // reader actually sees intact. Try that line before the newest page.
-        const anchor = positions.get(b.id)?.anchor
-        if (anchor && anchor !== around) {
-          const visible = await aroundRecord(anchor)
-          if (visible) return visible
-        }
-        return read<Page>(query, signal)
-      }
-      const requested = center()
-      const result = await fetchPage(requested)
-      // The reader may have scrolled after the request left the browser.
-      const current = center()
-      return current === requested ? result : fetchPage(current)
-    },
-    s.version,
+  const [error, fail] = useState<string | undefined>(undefined)
+  const keepBottom = useRef(initial?.bottom ?? true)
+  const anchor = useRef<{ id: string; top: number } | undefined>(
+    initial && !initial.bottom && initial.anchor ? { id: initial.anchor, top: initial.top } : undefined,
   )
-  const show = (p: Offset) => {
-    positions.delete(b.id)
-    load({ cursor: p, visit: visit + 1 })
-    keepBottom.current = !p.after
-    mark(false)
+  const alive = useRef(true)
+  const abort = useRef<AbortController | null>(null)
+  if (!abort.current) abort.current = new AbortController()
+  const chain = useRef<Promise<void>>(Promise.resolve())
+  const syncing = useRef(false)
+  const older = useRef(false)
+  const syncRef = useRef<() => void>(() => {})
+  const checkOlderRef = useRef<() => void>(() => {})
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+      abort.current?.abort()
+    }
+  }, [])
+  function enqueue(task: () => Promise<void>) {
+    chain.current = chain.current.then(async () => {
+      if (!alive.current) return
+      try {
+        await task()
+      } catch (e) {
+        if (alive.current) fail(describe(e))
+      }
+    })
   }
+  function history(extra: object) {
+    return read<Page>(
+      { kind: 'history', selection: { current: b.id }, limit, ...extra },
+      abort.current?.signal,
+    )
+  }
+  async function rebuild(firstId: string, freshPage: Page): Promise<HistoryView | undefined> {
+    try {
+      const around = await history({ around: firstId })
+      if (!alive.current) return
+      const index = around.lines.findIndex((x) => x.id === firstId)
+      if (index < 0) return
+      let lines = around.lines.slice(index)
+      const start = around.start + index
+      let total = around.total
+      const seen = new Set(lines.map((x) => x.id))
+      while (start + lines.length < total) {
+        const last = lines.at(-1)
+        if (!last) break
+        const next = await history({ after: last.id })
+        if (!alive.current) return
+        if (next.start !== start + lines.length) return
+        const added = next.lines.filter((x) => !seen.has(x.id))
+        for (const line of added) seen.add(line.id)
+        total = next.total
+        if (!added.length) break
+        lines = lines.concat(added)
+      }
+      return { source: freshPage.source, lines, start, total: start + lines.length }
+    } catch (e) {
+      if (e instanceof Fault && e.message === 'stale_point') return
+      throw e
+    }
+  }
+  async function mergeTail(current: HistoryView | undefined, freshPage: Page): Promise<HistoryView> {
+    const next = fromPage(freshPage)
+    if (!current?.lines.length) return next
+    if (freshPage.start <= current.start) return next
+    const offset = freshPage.start - current.start
+    const aligned = offset < current.lines.length && current.lines[offset]?.id === freshPage.lines[0]?.id
+    if (aligned) {
+      // A one-for-one replacement keeps every index. Rebuild when the branch
+      // history version changed without growing.
+      if (freshPage.source !== current.source && freshPage.total === current.total) {
+        const rebuilt = await rebuild(current.lines[0].id, freshPage)
+        if (rebuilt) return rebuilt
+      }
+      return {
+        source: freshPage.source,
+        lines: [...current.lines.slice(0, offset), ...freshPage.lines],
+        start: current.start,
+        total: freshPage.total,
+      }
+    }
+    const rebuilt = await rebuild(current.lines[0].id, freshPage)
+    if (rebuilt) return rebuilt
+    const visible = anchor.current?.id
+    if (visible && visible !== current.lines[0].id) {
+      const fromVisible = await rebuild(visible, freshPage)
+      if (fromVisible) return fromVisible
+    }
+    return next
+  }
+  function commit(next: HistoryView, detect: boolean) {
+    const old = viewRef.current
+    const changed = detect && !!old && advanced(old, next)
+    viewRef.current = next
+    setView(next)
+    fail(undefined)
+    if (changed && !keepBottom.current) mark(true)
+  }
+  function requestSync() {
+    if (syncing.current) return
+    syncing.current = true
+    enqueue(async () => {
+      syncing.current = false
+      const freshPage = await history({})
+      if (!alive.current) return
+      const next = await mergeTail(viewRef.current, freshPage)
+      if (!alive.current) return
+      commit(next, true)
+    })
+  }
+  syncRef.current = requestSync
+  function requestOlder() {
+    if (older.current) return
+    const check = viewRef.current
+    if (!check || check.start === 0 || !check.lines.length) return
+    older.current = true
+    enqueue(async () => {
+      try {
+        const current = viewRef.current
+        if (!current || current.start === 0 || !current.lines.length) return
+        const first = current.lines[0].id
+        const page = await history({ before: first })
+        if (!alive.current) return
+        const now = viewRef.current
+        if (!now || now.lines[0]?.id !== first || now.start === 0) return
+        if (page.end !== now.start) {
+          requestSync()
+          return
+        }
+        const known = new Set(now.lines.map((x) => x.id))
+        const olderLines = page.lines.filter((x) => !known.has(x.id))
+        if (!olderLines.length) return
+        const lines = [...olderLines, ...now.lines]
+        commit(
+          { source: page.source, lines, start: page.start, total: page.start + lines.length },
+          false,
+        )
+      } catch (e) {
+        if (e instanceof Fault && e.message === 'stale_point') {
+          requestSync()
+          return
+        }
+        throw e
+      } finally {
+        older.current = false
+      }
+    })
+  }
+  function checkOlder() {
+    const host = scroll.current
+    const current = viewRef.current
+    if (!host || !current || current.start === 0 || !current.lines.length || older.current) return
+    if (host.scrollTop <= topLoad) requestOlder()
+  }
+  checkOlderRef.current = checkOlder
+  function remember(inspecting = false) {
+    const host = scroll.current
+    const current = viewRef.current
+    if (!host) return
+    const bottom = !inspecting && host.scrollHeight - host.clientHeight - host.scrollTop < bottomFollow
+    keepBottom.current = bottom
+    if (bottom) mark(false)
+    const visible = firstVisible(host)
+    const id = visible?.dataset.record
+    anchor.current =
+      visible && id
+        ? { id, top: visible.getBoundingClientRect().top - host.getBoundingClientRect().top }
+        : undefined
+    if (current)
+      savePosition(b.id, {
+        anchor: anchor.current?.id,
+        top: anchor.current?.top ?? 0,
+        bottom,
+        view: current,
+      })
+    if (!inspecting) checkOlder()
+  }
+  useEffect(() => {
+    if (s.version >= 0) syncRef.current()
+  }, [s.version])
   useLayoutEffect(() => {
     const host = scroll.current
-    if (!host || !page) return
-    const end = page.lines.at(-1)
-    const old = positions.get(b.id)
+    if (!host || !view) return
     if (keepBottom.current) host.scrollTop = host.scrollHeight
-    else {
-      if (old?.anchor) {
-        const anchor = host.querySelector<HTMLElement>('[data-record="' + CSS.escape(old.anchor) + '"]')
-        if (anchor) {
-          host.scrollTop +=
-            anchor.getBoundingClientRect().top - host.getBoundingClientRect().top - old.top
-          old.center = pageCenter(page)
-        }
+    else if (anchor.current) {
+      const node = host.querySelector<HTMLElement>(
+        '[data-record="' + CSS.escape(anchor.current.id) + '"]',
+      )
+      if (node) {
+        const delta =
+          node.getBoundingClientRect().top - host.getBoundingClientRect().top - anchor.current.top
+        if (Math.abs(delta) > 0.5) host.scrollTop += delta
       }
-      if (!fixed && page.end < page.total) mark(true)
-      else if (end && last.current && end.id !== last.current.id)
-        mark(host.scrollHeight - host.clientHeight - host.scrollTop >= 35)
     }
-    last.current = end
-  }, [page, b.id, fixed])
+    const visible = firstVisible(host)
+    const id = visible?.dataset.record
+    anchor.current =
+      visible && id
+        ? { id, top: visible.getBoundingClientRect().top - host.getBoundingClientRect().top }
+        : undefined
+    savePosition(b.id, {
+      anchor: anchor.current?.id,
+      top: anchor.current?.top ?? 0,
+      bottom: keepBottom.current,
+      view,
+    })
+    checkOlderRef.current()
+  }, [view, b.id])
   useEffect(() => {
     const host = scroll.current,
       content = host?.firstElementChild
@@ -317,27 +460,7 @@ function Chat() {
     observer.observe(content)
     return () => observer.disconnect()
   }, [])
-  function remember(inspecting = false) {
-    const host = scroll.current
-    if (!host || !page) return
-    keepBottom.current =
-      !inspecting &&
-      (fixed || page.end === page.total) &&
-      host.scrollHeight - host.clientHeight - host.scrollTop < 35
-    const top = host.getBoundingClientRect().top
-    const first = Array.from(host.querySelectorAll<HTMLElement>('[data-record]')).find(
-      (x) => x.getBoundingClientRect().bottom > top,
-    )
-    if (keepBottom.current && !fixed) mark(false)
-    positions.set(b.id, {
-      cursor,
-      center: pageCenter(page),
-      anchor: first?.dataset.record,
-      top: first ? first.getBoundingClientRect().top - top : 0,
-      bottom: keepBottom.current,
-    })
-  }
-  const busy = b.state === 'running' && page?.end === page?.total && !page?.lines.at(-1)?.inProgress
+  const busy = b.state === 'running' && !view?.lines.at(-1)?.inProgress
   return (
     <>
       <div className="chat-wrap">
@@ -371,12 +494,11 @@ function Chat() {
                   : tr('shell.history.origin.start', { branch: lookup(s, b.origin.branch) })}
               </button>
             )}
-            {!page ? (
+            {!view ? (
               <Load error={error} />
             ) : (
               <>
-                <PageActions page={page} load={show} />
-                {!page.total && (
+                {!view.total && (
                   <div className="first-message">
                     <GitBranch />
                     <h2>{lookup(s, b.id)}</h2>
@@ -387,9 +509,9 @@ function Chat() {
                     </p>
                   </div>
                 )}
-                {page.lines.map((line, n) => {
-                  const start = line.segment !== page.lines[n - 1]?.segment
-                  const next = page.lines[n + 1]
+                {view.lines.map((line, n) => {
+                  const start = line.segment !== view.lines[n - 1]?.segment
+                  const next = view.lines[n + 1]
                   const end = line.segment !== next?.segment
                   return (
                     <div key={line.id}>
@@ -398,7 +520,7 @@ function Chat() {
                         line={line}
                         actions={end}
                         connected={adjacentReply(line, next)}
-                        continued={adjacentReply(line, page.lines[n - 1])}
+                        continued={adjacentReply(line, view.lines[n - 1])}
                       />
                     </div>
                   )
@@ -427,20 +549,21 @@ function Chat() {
                   tr('shell.history.thinking', { level: levelText[b.executionThinking] })}
               </p>
             )}
-            {page && !!page.total && page.end < page.total && <PageActions page={page} load={show} />}
           </div>
         </div>
-        {(fresh || fixed) && (
+        {fresh && (
           <button
             className="to-bottom secondary"
             type="button"
             onClick={() => {
-              show({})
-              if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
+              const host = scroll.current
+              keepBottom.current = true
+              mark(false)
+              if (host) host.scrollTop = host.scrollHeight
             }}
           >
             <ArrowDown />
-            {fresh ? tr('shell.history.viewNew') : tr('shell.history.backToLatest')}
+            {tr('shell.history.viewNew')}
           </button>
         )}
       </div>

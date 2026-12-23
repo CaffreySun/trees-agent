@@ -4,7 +4,7 @@ import type { Message } from '../types.ts'
 // the context view and shared shell actions.
 const en = {
   'shell.action.fork': 'Fork',
-  'shell.action.compress': 'Compress',
+  'shell.action.compress': 'Compact',
   'shell.action.sendSummary': 'Send a summary',
   'shell.action.sendToBranch': 'Send to branch',
   'shell.action.newBranch': 'New branch',

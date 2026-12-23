@@ -51,6 +51,22 @@ test('the preview owns its user-facing changes, and the next release preserves t
   assert.equal(updateChangelog(published, '1.0.1-rc.1', next), title + next + '\n' + section + previous)
 })
 
+test('new RC changes stay with the RC when it is promoted to stable', () => {
+  const title = '# Changelog\n\n'
+  const preview =
+    '## 1.0.1-preview.1 · Preview · 预览版\n\n### Changes for users · 用户可见的变化\n\n- 压缩命令\n'
+  const pending = '## Unreleased · 未发布\n\n- 保留阅读位置\n\n'
+  const rc = releaseNotes('rc', '1.0.1-rc.1', ['fix: restore the reading position'])
+  const candidate = updateChangelog(title + pending + preview, '1.0.1-rc.1', rc)
+  const changes = '\n### Changes for users · 用户可见的变化\n\n- 保留阅读位置\n\n'
+  assert.equal(candidate, title + rc + changes + preview)
+  const stable = releaseNotes('stable', '1.0.1', [])
+  assert.equal(
+    updateChangelog(candidate, '1.0.1', stable),
+    title + stable + '\n' + rc + changes + preview,
+  )
+})
+
 test('privacy checks fail closed without configuration and do not echo matches', async () => {
   const { scanner } = await import('../../scripts/release/privacy.mjs')
   const { hash } = await import('node:crypto')

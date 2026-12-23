@@ -8,18 +8,18 @@ import { createPi } from '../../src/pi/index.ts'
 import { openSessionStore } from '../../src/sqlite/index.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
 
-test('旧会话重开后模型按现用工具名接续，保留原调用和正文且不重做分叉或投递', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'trees-legacy-calls-'))
+test('重开会话后按原工具名和参数接续，不重做分叉或投递', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'trees-calls-'))
   const storage = openSessionStore(dir)
   t.after(() => {
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const options = { storage, model: 'test', sessionId: 'legacy-tools' }
+  const options = { storage, model: 'test', sessionId: 'tools' }
   const calls = [
-    { id: 'list', name: 'list_branches', args: {} },
-    { id: 'fork', name: 'fork_tree', args: { from: { response: 'this' } } },
-    { id: 'send', name: 'send_branch', args: { to: 'other', message: { text: '保留 send_branch' } } },
+    { id: 'list', name: 'list_trees_branches', args: {} },
+    { id: 'fork', name: 'fork_trees_branch', args: { from: { response: 'this' } } },
+    { id: 'send', name: 'send_to_trees_branch', args: { to: 'other', message: { text: '请核对' } } },
   ]
   const old = await createTreesCore({
     ...options,
@@ -34,7 +34,7 @@ test('旧会话重开后模型按现用工具名接续，保留原调用和正�
     },
   })
   const to = old.initialBranchId
-  await old.send({ to, text: '旧版对话' })
+  await old.send({ to, text: '分叉后发送' })
   await old.idle()
   const before = await old.history({ current: to })
   await old.close()
@@ -50,10 +50,9 @@ test('旧会话重开后模型按现用工具名接续，保留原调用和正�
   assert.equal(f.packets.length, 1)
   const wire = f.packets[0].messages.find((m) => m.tool_calls)?.tool_calls
   assert.deepEqual(
-    wire?.map((c) => c.function.name),
-    ['list_trees_branches', 'fork_trees_branch', 'send_to_trees_branch'],
+    wire?.map((c) => ({ name: c.function.name, args: JSON.parse(c.function.arguments) })),
+    calls.map(({ name, args }) => ({ name, args })),
   )
-  assert.ok(wire?.[2].function.arguments.includes('保留 send_branch'))
   assert.deepEqual(
     f.packets[0].messages.filter((m) => m.role === 'tool').map((m) => m.tool_call_id),
     calls.map((c) => c.id),

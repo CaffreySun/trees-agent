@@ -7,7 +7,6 @@ import type {
   ToolCall,
 } from '@earendil-works/pi-ai'
 import type { Line, Turn } from '../core/index.ts'
-import { currentToolCall } from '../core/tool-names.ts'
 export type ChatModel =
   | Model<'openai-completions'>
   | Model<'openai-responses'>
@@ -136,7 +135,7 @@ function expand(
       },
     ]
   }
-  const calls = r.calls?.map(currentToolCall) ?? []
+  const calls = r.calls ?? []
   if (!calls.length && !r.text)
     return [
       {
@@ -286,9 +285,7 @@ export function transcript(
       '.',
     instructions,
     (io.records.some((r) => r.from) ||
-      calls.some((call) =>
-        ['send_to_trees_branch', 'fork_trees_branch'].includes(currentToolCall(call).name),
-      )) &&
+      calls.some((call) => ['send_to_trees_branch', 'fork_trees_branch'].includes(call.name))) &&
       'To return a requested result, call send_to_trees_branch once with "to" set to the task’s "from" ID. Local text alone never delivers it. An empty response pauses this branch and blocks queued messages. When waiting for a result, end your turn with a short local status. When a result arrives and no reply is needed, record receipt locally without sending an acknowledgement. Use the user’s language for both updates.',
     io.records.at(-1)?.calls?.some((call) => call.name === 'write' || call.name === 'edit') &&
       'Recheck the latest user request for the reply language. Follow it even if the file or earlier replies use a different language.',
@@ -319,7 +316,7 @@ export function materialMessages(material: import('../core/index.ts').Material):
     mentions: r.mentions,
     text: recordText(r),
     interrupted: r.interrupted,
-    calls: r.calls?.map(currentToolCall),
+    calls: r.calls,
     inProgress: r.inProgress,
     attachment: r.attachment,
     attachments: r.attachments,

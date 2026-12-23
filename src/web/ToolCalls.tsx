@@ -20,7 +20,6 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import type { Call, Line } from '../core/index.ts'
-import { currentToolCall } from '../core/tool-names.ts'
 import { CopyText, lookup, useTree } from './ui.tsx'
 
 // Keep the tool's identity stable through every state. The last value is
@@ -185,7 +184,7 @@ function output(c: Call) {
       if (state === 'written') return { body: '消息已写入目标分支' }
       if (state === 'cancelled') return { body: '投递已取消' }
     } catch {
-      // Older versions and incomplete results may contain plain text.
+      // Incomplete results may contain plain text.
     }
   }
   return { body: text }
@@ -317,7 +316,7 @@ export function ToolCalls({
   return (
     <div className="tools">
       {line.calls?.map((c) => (
-        <Tool key={c.id} c={currentToolCall(c)} record={line.id} expanded={expanded} />
+        <Tool key={c.id} c={c} record={line.id} expanded={expanded} />
       ))}
       <div className="tool-actions">{children}</div>
     </div>

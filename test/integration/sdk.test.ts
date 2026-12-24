@@ -358,14 +358,19 @@ test('普通对话先说明会话树和分工，提到分支不等于投递，�
   await s.idle()
   const [system, user] = f.packets[0].messages
   assert.equal(system.role, 'system')
-  assert.ok(system.content.includes('Current conversation branch ' + to))
+  const current = (await s.snapshot()).branches.find((b) => b.id === to)
+  assert.ok(current)
+  assert.ok(system.content.includes('Current conversation branch ' + current.name + ' (' + to + ')'))
   assert.match(system.content, /conversation tree tools as needed/)
   assert.match(system.content, /language.*each reply.*deliverable/i)
   assert.match(system.content, /language of the user's current request/)
   assert.match(system.content, /language.*delegat/i)
   assert.match(system.content, /verbatim/i)
   assert.match(system.content, /project AGENTS\.md\n约定测试/)
-  const builtIn = system.content.replace((await app.workspace()).root, '').replace('约定测试', '')
+  const builtIn = system.content
+    .replace((await app.workspace()).root, '')
+    .replace(current.name, '')
+    .replace('约定测试', '')
   assert.doesNotMatch(builtIn, /\p{Script=Han}/u)
   assert.doesNotMatch(
     system.content,
@@ -388,6 +393,52 @@ test('普通对话先说明会话树和分工，提到分支不等于投递，�
   assert.match(system.content, /mentions.*target/)
   assert.equal(JSON.parse(user.content).text, '帮我给读书会想个主题。')
   assert.deepEqual(JSON.parse(user.content).mentions, [{ kind: 'branch', id: branchId }])
+})
+
+test('系统提示带分支名和标识，改名后下一次请求更新，新分支首条输入说明继承历史', async (t) => {
+  const f = capture(() => frames('收到'))
+  const app = await openTrees({ ...env(t), readOnly: true, fetch: f.fetch })
+  t.after(() => app.close())
+  const s = await app.sessions.create({ name: '分支身份' })
+  const a = s.initialBranchId
+  await s.send({ to: a, text: '先讨论' })
+  await s.idle()
+  const initial = (await s.snapshot()).branches.find((b) => b.id === a)
+  assert.ok(initial)
+  assert.ok(
+    f.packets[0].messages[0].content.includes(
+      'Current conversation branch ' + initial.name + ' (' + a + ')',
+    ),
+  )
+  assert.ok(!f.packets[0].messages.some((m) => m.content.startsWith('[Trees new conversation branch]')))
+  const [, reply] = await s.history({ current: a })
+  const { branchId: b } = await s.fork({
+    from: { current: a, record: reply.id },
+    name: '复核',
+    task: '请复核',
+  })
+  await s.idle()
+  const first = f.packets[1]
+  assert.ok(first.messages[0].content.includes('Current conversation branch 复核 (' + b + ')'))
+  const notice = first.messages.findIndex((m) => m.content.startsWith('[Trees new conversation branch]'))
+  assert.ok(notice > 0)
+  assert.equal(
+    first.messages[notice].content,
+    '[Trees new conversation branch] Records above were inherited, not written by this conversation branch. This is its first input.',
+  )
+  assert.match(first.messages[notice + 1].content, new RegExp('"branch":"' + b + '"'))
+  assert.equal(JSON.parse(first.messages[notice + 1].content).text, '请复核')
+  await s.send({ to: b, text: '继续补充' })
+  await s.idle()
+  assert.ok(!f.packets[2].messages.some((m) => m.content.startsWith('[Trees new conversation branch]')))
+  await s.control({ branch: b, kind: 'rename', name: '复核二', guard: await s.guard(b, 'rename') })
+  await s.send({ to: b, text: '再补充' })
+  await s.idle()
+  assert.ok(f.packets[3].messages[0].content.includes('Current conversation branch 复核二 (' + b + ')'))
+  const { branchId: c } = await s.fork({ from: { start: a }, name: '空分支' })
+  await s.send({ to: c, text: '空分支开始' })
+  await s.idle()
+  assert.ok(!f.packets[4].messages.some((m) => m.content.startsWith('[Trees new conversation branch]')))
 })
 
 test('写入和编辑文件后单独核对回复语言，下一条普通消息不重复文件提示', async (t) => {
@@ -968,7 +1019,11 @@ test('模型请求区分命令未获准和工具未找到，项目工具需明�
   const guidance = f.packets[0].messages[0].content
   assert.match(guidance, /effect_denied/)
   assert.match(guidance, /command -v/)
-  const builtIn = guidance.replace((await app.workspace()).root, '').replace('约定测试', '')
+  const names = (await s.snapshot()).branches.map((b) => b.name)
+  const builtIn = names
+    .reduce((text, name) => text.split(name).join(''), guidance)
+    .replace((await app.workspace()).root, '')
+    .replace('约定测试', '')
   assert.doesNotMatch(builtIn, /\p{Script=Han}/u)
   assert.doesNotMatch(JSON.stringify(f.packets[0].tools), /\p{Script=Han}/u)
   assert.doesNotMatch(guidance, /user-bin/)

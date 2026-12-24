@@ -72,7 +72,7 @@ Pi 将一轮执行称为一个 Turn。推进分支任务时，每轮模型响应
 
 Core 按[分支当前末端](../design/core/上下文节点模型.md#怎样从一个节点还原上下文)还原路径，同时固定[本次省略的结果](../design/core/上下文节点模型.md#同一条路径上的工具结果)。适配器按序展开全部记录，在消息副本里只替换指定的工具结果正文。界面的段号和分叉标记不参与消息排序。
 
-适配器从当前路径构建独立的消息副本，通过 `convertToLlm` 显式转换压缩摘要等自定义消息，再由 Pi AI 适配模型接口。使用 Pi 1.9.0 的 `runAgentLoopContinue` 时，把当前分支写进请求开头的 `system` 消息。只设置上下文的 `systemPrompt` 字段无法让这条提示进入最终请求。分支提示和本轮工具声明只用于请求，不能把它们当作对话记录写回历史。见 [Pi Agent Core 的消息处理流程](https://github.com/earendil-works/pi/blob/v1.9.0/packages/agent/src/agent-loop.ts)。
+适配器从当前路径构建独立的消息副本，通过 `convertToLlm` 显式转换压缩摘要等自定义消息，再由 Pi AI 适配模型接口。使用 Pi 1.9.0 的 `runAgentLoopContinue` 时，把当前分支的名称和标识写进请求开头的 `system` 消息。只设置上下文的 `systemPrompt` 字段无法让这条提示进入最终请求。新分支第一次收到输入时，在属于本分支的第一条记录前插入一条仅存在于请求副本的说明，指出前面的记录来自继承。分支提示和本轮工具声明只用于请求，不能把它们当作对话记录写回历史。见 [Pi Agent Core 的消息处理流程](https://github.com/earendil-works/pi/blob/v1.9.0/packages/agent/src/agent-loop.ts)。
 
 **保留调用和结果配对。** 一次响应两次读取时，按稳定标识找到要省略的那一项，在对应 `toolResult.content` 中放入状态、范围和回查提示，保留 `toolCallId`。另一项结果和原响应正文照常发送。
 

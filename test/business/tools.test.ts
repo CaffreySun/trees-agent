@@ -722,3 +722,30 @@ test('同段内的两次工具响应可以主动省略，按原出处再问或�
   assert.equal((await tree.snapshot()).branches.length, 2)
   await tree.close()
 })
+
+test('查询分支用 current 标出调用方自己的分支，其他分支为 false', async (t) => {
+  const lists = new Map<string, { branch: string; current: boolean }[]>()
+  const tree = await createTreesCore({
+    model: 'm',
+    async execute(io) {
+      if (io.records.at(-1)?.text === '查分支') {
+        const result = await use(io, 'list', 'list_trees_branches', {})
+        lists.set(io.branch, JSON.parse(result.text))
+      } else await io.respond('好')
+    },
+  })
+  t.after(() => tree.close())
+  const a = tree.initialBranchId
+  await tree.send({ to: a, text: '起点' })
+  await tree.idle()
+  const [, reply] = await tree.history({ current: a })
+  const b = (await tree.fork({ from: { current: a, record: reply.id }, name: '复核' })).branchId
+  for (const branch of [a, b]) {
+    await tree.send({ to: branch, text: '查分支' })
+    await tree.idle()
+  }
+  const flags = (branch: string) =>
+    Object.fromEntries(lists.get(branch)?.map((x) => [x.branch, x.current]) ?? [])
+  assert.deepEqual(flags(a), { [a]: true, [b]: false })
+  assert.deepEqual(flags(b), { [a]: false, [b]: true })
+})

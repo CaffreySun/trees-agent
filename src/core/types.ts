@@ -253,6 +253,8 @@ export interface Turn {
   sessionId?: string
   capacity?: Capacity
   branch: string
+  /** Current display name of the branch, for the model-visible identity line. */
+  branchName?: string
   model: string
   thinking?: Thinking
   executionId: string
@@ -281,6 +283,7 @@ export interface Material {
   model: string
   thinking?: Thinking
   branch: string
+  branchName?: string
   selection: string[]
   records: Line[]
   focus?: string

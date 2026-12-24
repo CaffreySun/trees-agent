@@ -56,6 +56,7 @@ export function project(
   return measure(options, {
     purpose,
     branch: b.id,
+    branchName: b.name,
     model: b.model,
     thinking: b.thinking,
     records,

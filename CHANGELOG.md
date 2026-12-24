@@ -2,6 +2,10 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- The agent is told which conversation branch it is on: the system prompt includes the branch name and ID, the branch list marks the calling branch, and a new branch's first input notes that earlier records were inherited. 模型可以知道自己当前所在的会话分支：系统提示词带上分支名称和标识，分支列表标出调用分支自己，新分支的第一条输入说明前面的记录继承自来源分支。
+
 ## 0.4.13-preview.9 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.9`

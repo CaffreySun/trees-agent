@@ -79,7 +79,7 @@ const schema = (name: string, description: string, parameters: Schema) => ({
 export const treeTools = [
   schema(
     'list_trees_branches',
-    'Pass {} to list all conversation branches, including empty ones, or set branch to inspect only that ID. Results include state and fork origin. Idle does not imply completion.',
+    'Pass {} to list all conversation branches, including empty ones, or set branch to inspect only that ID. Results include state and fork origin; current is true only on the calling conversation branch. Idle does not imply completion.',
     obj({ branch: value }, []),
   ),
   schema(

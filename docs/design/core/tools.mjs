@@ -28,7 +28,7 @@ const summary = obj({mode:literal('summary'),focus:value},[]);
 const operation = one(summary,obj({mode:literal('omit')}));
 const schema=(name,description,parameters)=>({name,description,parameters});
 export const definitions=[
-  schema('list_trees_branches','查全部或指定的会话分支，含空分支与分叉来源。',obj({branch:value},[])),
+  schema('list_trees_branches','查全部或指定的会话分支，含空分支与分叉来源，current 为 true 的是调用分支。',obj({branch:value},[])),
   schema('read_tree','读记录、路径、位置、范围、共享分支或指定记录的结果片段。target.message 用于读取已接收的超限 Agent 消息原文引用，传 messageId。offset 从 0 起，按 Unicode 码点计。所有查询的续读只传原游标。',obj({target:read})),
   schema('search_tree','按关键词查会话、路径或区间。局部搜索可包含引用原文。',
     obj({term:value,scope:one(literal('session'),path,obj({range:area})),references:{type:'boolean'}},['term','scope'])),

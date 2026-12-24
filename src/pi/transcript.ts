@@ -242,7 +242,7 @@ function expand(
   ]
 }
 export function transcript(
-  io: Pick<Turn, 'branch' | 'records' | 'capacity'>,
+  io: Pick<Turn, 'branch' | 'branchName' | 'records' | 'capacity'>,
   model: ChatModel,
   instructions: string,
   previous?: (line: Line) => AssistantMessage['content'] | undefined,
@@ -251,9 +251,18 @@ export function transcript(
   const c = io.capacity ?? {}
   const left = c.input !== undefined && c.limit !== undefined ? c.limit - c.input : 'unknown'
   const calls = io.records.flatMap((r) => r.calls ?? [])
+  // A branch that only inherited history and has not contributed anything but
+  // its first input gets a one-off note so the model does not mistake the
+  // inherited replies for its own.
+  const firstOwn = io.records.findIndex((r) => r.branch === io.branch)
+  const firstInput =
+    firstOwn > 0 &&
+    io.records.slice(firstOwn).every((r) => r.branch === io.branch && r.kind === 'message')
+  const branch =
+    io.branchName && io.branchName !== io.branch ? io.branchName + ' (' + io.branch + ')' : io.branch
   const system = [
     'You are the agent in Trees. Current conversation branch ' +
-      io.branch +
+      branch +
       '. Respect the user’s chosen targets and scope. Use conversation tree tools as needed to achieve their goal.',
     "Use the language the user requests for each reply and deliverable. Otherwise follow the language of the user's current request, including for clarifications, progress updates and files you create. Instructions, source material and tool output may be in other languages. Pass language requirements on when delegating. Preserve quotations, names, code, IDs and anything forwarded verbatim.",
     'A conversation tree consists of branches and their shared history. You see the context of this branch. Each branch can continue independently. New messages and decisions do not automatically sync after a fork.',
@@ -309,10 +318,17 @@ export function transcript(
   ]
     .filter(Boolean)
     .join('\n')
-  const messages: Message[] = [
-    { role: 'system', timestamp: 0, content: system },
-    ...io.records.flatMap((r, i) => expand(r, model, io.records[i - 1], previous?.(r), readAttachment)),
-  ]
+  const messages: Message[] = [{ role: 'system', timestamp: 0, content: system }]
+  for (const [i, r] of io.records.entries()) {
+    if (firstInput && i === firstOwn)
+      messages.push({
+        role: 'user',
+        timestamp: r.created,
+        content:
+          '[Trees new conversation branch] Records above were inherited, not written by this conversation branch. This is its first input.',
+      })
+    messages.push(...expand(r, model, io.records[i - 1], previous?.(r), readAttachment))
+  }
   const last = io.records.at(-1)
   const tail = messages.at(-1)
   // A truncated response without historical reasoning ends in its skipped tool

@@ -394,3 +394,34 @@ test('压缩到本次响应时，旧页继续采用省略提示，原文问答�
   assert.match(materials[1].records[0].calls?.[0].text ?? '', /E104/)
   await tree.close()
 })
+
+test('容量投影与执行输入带当前分支名，改名后下一次请求使用新名称', async (t) => {
+  const measured: (string | undefined)[] = []
+  const executed: (string | undefined)[] = []
+  const tree = await createTreesCore({
+    model: 'm',
+    measure(p) {
+      if (p.purpose === 'task' && p.branchName && !measured.includes(p.branchName))
+        measured.push(p.branchName)
+      return {}
+    },
+    async execute(io) {
+      executed.push(io.branchName)
+      await io.respond('好')
+    },
+  })
+  t.after(() => tree.close())
+  const branch = tree.initialBranchId
+  await tree.send({ to: branch, text: '起点' })
+  await tree.idle()
+  await tree.control({
+    branch,
+    kind: 'rename',
+    name: '复核',
+    guard: await tree.guard(branch, 'rename'),
+  })
+  await tree.send({ to: branch, text: '下一步' })
+  await tree.idle()
+  assert.deepEqual(executed, ['起始分支', '复核'])
+  assert.deepEqual(measured, ['起始分支', '复核'])
+})

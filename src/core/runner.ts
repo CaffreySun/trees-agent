@@ -168,6 +168,7 @@ export function schedule(db: Ledger, options: Options) {
         execute({
           sessionId: db.sessionId,
           branch,
+          branchName: db.state.get('branches', branch).name,
           executionId: key,
           model: execution.model,
           thinking: execution.thinking,

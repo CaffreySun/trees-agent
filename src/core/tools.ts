@@ -29,11 +29,12 @@ function bound(s: View, key: string, callId: string) {
   requireThat(call?.state === 'running', 'not_running')
   return { e, call }
 }
-function branchSummary(s: View, id: string) {
+function branchSummary(s: View, id: string, self: string) {
   const b = s.get('branches', id)
   const owner = b.active ? s.get('executions', b.active).owner : undefined
   return {
     branch: id,
+    current: id === self,
     name: b.name,
     model: b.model,
     thinking: b.thinking,
@@ -67,7 +68,7 @@ async function prepare(
   switch (c.name) {
     case 'list_trees_branches': {
       const branches = args.branch ? [String(args.branch)] : s.all('branches').map((b) => b.id)
-      return () => branches.map((id) => branchSummary(s, id))
+      return () => branches.map((id) => branchSummary(s, id, e.owner))
     }
     case 'fork_trees_branch': {
       const from = args.from as Point | { start: string } | { response: 'this' }

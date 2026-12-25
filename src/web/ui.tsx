@@ -50,7 +50,7 @@ export interface Site {
   appliedLanguage: (language: Language) => void
   local: typeof initial
   dispatch: Dispatch<Parameters<typeof input>[1]>
-  recent: Record<string, string[]>
+  lastBranch: Record<string, string>
 }
 export const SiteContext = createContext<Site | null>(null)
 type GlobalSite = Pick<

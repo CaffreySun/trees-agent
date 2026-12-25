@@ -561,7 +561,7 @@ test('多面板共用一个执行实例，释放面板后会话继续，目录�
   await reopened.close()
 })
 
-test('最近更新计入创建、问答、改名、归档和恢复，打开和重复提交不影响顺序', async (t) => {
+test('排序只随创建、发送、分叉、压缩、改名、归档和恢复更新，Agent 活动与查看不改变顺序', async (t) => {
   const options = env(t)
   const now = Date.now()
   t.mock.method(Date, 'now', () => now)
@@ -582,25 +582,47 @@ test('最近更新计入创建、问答、改名、归档和恢复，打开和�
   const before = (await a.snapshot()).info
   const msg = { to: a.initialBranchId, text: '新内容', operationId: 'once' }
   await a.send(msg)
-  try {
-    await started.promise
-    assert.deepEqual(await names(), ['甲', '丙', '乙'])
-    const item = (await a.snapshot()).info
-    assert.ok(item.updated > before.updated)
-    assert.equal(item.revision, before.revision)
-    await app.sessions.rename({ ...(await b.snapshot()).info, name: '乙改名' })
-    assert.deepEqual(await names(), ['乙改名', '甲', '丙'])
-  } finally {
-    answer.resolve(frames('稍后才到的答复'))
-  }
+  assert.deepEqual(await names(), ['甲', '丙', '乙'])
+  const item = (await a.snapshot()).info
+  assert.ok(item.updated > before.updated)
+  assert.equal(item.revision, before.revision)
+  await started.promise
+  await app.sessions.rename({ ...(await b.snapshot()).info, name: '乙改名' })
+  assert.deepEqual(await names(), ['乙改名', '甲', '丙'])
+  answer.resolve(frames('稍后才到的答复'))
   await a.idle()
-  assert.deepEqual(await names(), ['甲', '乙改名', '丙'])
+  assert.deepEqual(await names(), ['乙改名', '甲', '丙'])
+  await c.fork({ from: { start: c.initialBranchId }, name: '丙分支' })
+  assert.deepEqual(await names(), ['丙', '乙改名', '甲'])
+  await c.control({
+    branch: c.initialBranchId,
+    kind: 'stop',
+    guard: await c.guard(c.initialBranchId, 'stop'),
+  })
+  assert.deepEqual(await names(), ['丙', '乙改名', '甲'])
+  const [line] = await a.history({ current: a.initialBranchId })
+  await a.control({
+    kind: 'replace',
+    branch: a.initialBranchId,
+    mode: 'omit',
+    range: { view: line.source, firstSegment: line.segment, lastSegment: line.segment },
+    guard: await a.guard(a.initialBranchId, 'replace'),
+  })
+  assert.deepEqual(await names(), ['甲', '丙', '乙改名'])
+  await b.control({
+    branch: b.initialBranchId,
+    kind: 'forkSegment',
+    at: 'root',
+    name: '乙分支',
+    guard: await b.guard(b.initialBranchId, 'forkSegment'),
+  })
+  assert.deepEqual(await names(), ['乙改名', '甲', '丙'])
   const archived = await app.sessions.archive(await app.sessions.preview(c.id, 'archive'))
-  assert.deepEqual(await names(), ['甲', '乙改名'])
+  assert.deepEqual(await names(), ['乙改名', '甲'])
   assert.ok(archived.updated > (await a.snapshot()).info.updated)
   await app.sessions.restore(archived)
   const list = await app.sessions.list()
-  assert.deepEqual(await names(), ['丙', '甲', '乙改名'])
+  assert.deepEqual(await names(), ['丙', '乙改名', '甲'])
   await app.close()
   app = await open()
   const read = await app.sessions.open(a.id)
@@ -609,6 +631,98 @@ test('最近更新计入创建、问答、改名、归档和恢复，打开和�
   await read.idle()
   assert.deepEqual(await app.sessions.list(), list)
   assert.equal(f.packets.length, 1)
+})
+
+test('Agent 工具创建分支、投递消息和回复不改变会话排序与已有分支顺序', async (t) => {
+  const options = env(t)
+  const waiting = Promise.withResolvers<Response>()
+  const started = Promise.withResolvers<void>()
+  let source = ''
+  let target = ''
+  const f = capture(async (_, index) => {
+    if (index === 0) {
+      started.resolve()
+      return waiting.promise
+    }
+    return frames('代理完成')
+  })
+  const app = await openTrees({ ...options, fetch: f.fetch })
+  t.after(() => app.close())
+  const names = async () => (await app.sessions.list()).items.map((x) => x.name)
+  const a = await app.sessions.create({ name: '甲' })
+  const b = await app.sessions.create({ name: '乙' })
+  source = a.initialBranchId
+  target = (await a.fork({ from: { start: source }, name: '收信' })).branchId
+  await a.control({ branch: target, kind: 'stop', guard: await a.guard(target, 'stop') })
+  const branches = (await a.snapshot()).branches.map((x) => x.id)
+  await a.send({ to: source, text: '交给代理' })
+  assert.deepEqual(await names(), ['甲', '乙'])
+  await started.promise
+  await app.sessions.rename({ ...(await b.snapshot()).info, name: '乙改名' })
+  assert.deepEqual(await names(), ['乙改名', '甲'])
+  waiting.resolve(
+    frames('', [
+      {
+        id: 'fork',
+        name: 'fork_trees_branch',
+        args: { from: { start: source }, name: '代理分支' },
+      },
+      {
+        id: 'send',
+        name: 'send_to_trees_branch',
+        args: { to: target, message: { text: '代理投递' } },
+      },
+    ]),
+  )
+  await a.idle()
+  assert.deepEqual(await names(), ['乙改名', '甲'])
+  const after = (await a.snapshot()).branches.map((x) => x.id)
+  assert.deepEqual(after.slice(0, branches.length), branches)
+  assert.equal(after.length, branches.length + 1)
+  const [delivery] = (await a.snapshot()).relations
+  assert.equal(delivery.actor, 'agent')
+  assert.equal(delivery.state, 'queued')
+  assert.equal(f.packets.length, 2)
+})
+
+test('自动压缩写入摘要不改变会话排序，用户发送消息仍按受理顺序更新', async (t) => {
+  const options = env(t)
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<Response>()
+  const f = capture(async (_, index) => {
+    if (index === 2) {
+      started.resolve()
+      return release.promise
+    }
+    return frames('短答复')
+  })
+  const app = await openTrees({
+    ...options,
+    connections: [{ ...fixture, id: 'local', contextWindow: 12000, maxTokens: 200 }],
+    fetch: f.fetch,
+  })
+  t.after(() => app.close())
+  const names = async () => (await app.sessions.list()).items.map((x) => x.name)
+  const a = await app.sessions.create({ name: '甲' })
+  const b = await app.sessions.create({ name: '乙' })
+  const branch = a.initialBranchId
+  await a.send({ to: branch, text: '长'.repeat(1200) })
+  await a.idle()
+  await b.send({ to: b.initialBranchId, text: '另一会话的消息' })
+  await b.idle()
+  assert.deepEqual(await names(), ['乙', '甲'])
+  await a.send({ to: branch, text: '长'.repeat(1200) })
+  assert.deepEqual(await names(), ['甲', '乙'])
+  await started.promise
+  await app.sessions.rename({ ...(await b.snapshot()).info, name: '乙改名' })
+  assert.deepEqual(await names(), ['乙改名', '甲'])
+  release.resolve(frames('早期结果'))
+  await a.idle()
+  assert.equal(
+    (await a.replacements(branch)).some((x) => x.automatic),
+    true,
+  )
+  assert.deepEqual(await names(), ['乙改名', '甲'])
 })
 
 test('归档预览须复核，中止后保留队列；恢复不重启，删除二次确认且只清理指定会话', async (t) => {

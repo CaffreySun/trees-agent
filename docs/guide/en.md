@@ -152,7 +152,7 @@ npm install -g trees-agent@preview
 trees --version
 ```
 
-To install this exact build, use `npm install -g trees-agent@0.4.13-preview.10`. To build your own, run `npm ci` and `npm pack` in the checkout, then `npm install -g ./trees-agent-0.4.13-preview.10.tgz`.
+To install this exact build, use `npm install -g trees-agent@0.4.13-preview.11`. To build your own, run `npm ci` and `npm pack` in the checkout, then `npm install -g ./trees-agent-0.4.13-preview.11.tgz`.
 
 If the default shared service is running, the installer asks to stop and restart it. Press **y** once to confirm. Pressing **n**, Enter or Ctrl+C, or waiting 60 seconds cancels the installation. The previous service keeps running. Without an interactive terminal the prompt cannot proceed. Retry interactively with `--foreground-scripts` if needed.
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bench, button, click, shot } from '../support/browser.ts'
 
-test('另一会话有新问答时列表更新，删除当前会话后重新打开回到有新内容的会话', async (t) => {
+test('另一会话发送新消息时列表更新，删除当前会话后重新打开回到有新消息的会话', async (t) => {
   const { window, app } = await bench(t)
   const a = await app.sessions.create({ name: '甲' })
   await app.sessions.create({ name: '乙' })
@@ -27,6 +27,29 @@ test('另一会话有新问答时列表更新，删除当前会话后重新打�
   await click(page, '确认永久删除')
   await page.getByText('会话已删除', { exact: true }).waitFor()
   await page.locator('.session-row.here').filter({ hasText: '乙' }).waitFor()
+})
+
+test('侧栏分支按创建顺序稳定排列，查看和切换分支不改变顺序，新分支只新增条目', async (t) => {
+  const { window, app } = await bench(t)
+  const session = await app.sessions.create({ name: '多分支' })
+  const a = session.initialBranchId
+  await session.fork({ from: { start: a }, name: '分支乙' })
+  await session.fork({ from: { start: a }, name: '分支丙' })
+  const page = await window()
+  const rows = page.locator('.nav .branch-row')
+  await rows.first().waitFor()
+  const order = () => rows.allTextContents()
+  assert.deepEqual(await order(), ['分支丙', '分支乙', '起始分支'])
+  await click(page, '分支乙')
+  await page.getByRole('heading', { name: '分支乙', exact: true }).waitFor()
+  assert.deepEqual(await order(), ['分支丙', '分支乙', '起始分支'])
+  await click(page, '分支丙')
+  await page.getByRole('heading', { name: '分支丙', exact: true }).waitFor()
+  assert.deepEqual(await order(), ['分支丙', '分支乙', '起始分支'])
+  await session.fork({ from: { start: a }, name: '分支丁' })
+  await rows.filter({ hasText: '分支丁' }).waitFor()
+  assert.deepEqual(await order(), ['分支丁', '分支丙', '分支乙', '起始分支'])
+  assert.equal((await page.locator('.branch-row.selected .cut').innerText()).trim(), '分支丙')
 })
 
 test('删除请求在途时另一会话收到新问答，按删除完成后的目录选择最近会话', async (t) => {

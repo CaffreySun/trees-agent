@@ -175,7 +175,7 @@ export function App() {
   const [savedLanguage, setSavedLanguage] = useState<{ auth: number; language: Language }>()
   const [preferred] = useState(restore)
   const [selected, move] = useState<Position>(),
-    [recent, remember] = useState<Record<string, string[]>>({})
+    [lastBranch, remember] = useState<Record<string, string>>({})
   const [deleted, afterDelete] = useState<string>()
   const [left, setLeft] = useState(() => window.innerWidth >= 900)
   const [notice, say] = useState<string | CompressionNotice>('')
@@ -295,7 +295,7 @@ export function App() {
   }, [session, revision, space?.version])
   const snap = current.value
   const branch =
-    snap?.branches.find((x) => x.id === (pos.branch || recent[session]?.[0])) ?? snap?.branches[0]
+    snap?.branches.find((x) => x.id === (pos.branch || lastBranch[session])) ?? snap?.branches[0]
   useWorkbenchLocation(
     !!dir?.workbench && feed.status === 'ready' && (!pos.workspace || pos.workspace === space?.id),
     space?.id,
@@ -328,15 +328,7 @@ export function App() {
     move((prev) => (prev?.session === undefined ? saved : prev))
     sessionStorage.setItem('trees.location', JSON.stringify(saved))
     remember((prev) =>
-      prev[snap.sessionId]?.[0] === branch.id
-        ? prev
-        : {
-            ...prev,
-            [snap.sessionId]: [
-              branch.id,
-              ...(prev[snap.sessionId] ?? []).filter((x) => x !== branch.id),
-            ].slice(0, 10),
-          },
+      prev[snap.sessionId] === branch.id ? prev : { ...prev, [snap.sessionId]: branch.id },
     )
   }, [space, snap, branch])
   const needsPair = feed.status === 'expired' || current.status === 'expired'
@@ -400,7 +392,7 @@ export function App() {
     appliedLanguage,
     local,
     dispatch,
-    recent,
+    lastBranch,
   }
   return (
     <LocaleProvider locale={locale}>

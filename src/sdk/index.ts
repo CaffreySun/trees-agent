@@ -46,6 +46,18 @@ export interface AppOptions extends Configuration {
 }
 type InitialModel = { model: string; thinking?: Thinking }
 type Live = { tree: Tree; store: SessionStore; epoch: string }
+// Only explicit user operations reorder a session in the sidebar. Agent activity,
+// automatic work, status changes and viewing keep the existing order.
+const reorders = new Set<Control['kind']>([
+  'replace',
+  'sendSummary',
+  'sendDirect',
+  'forkSegment',
+  'rename',
+  'model',
+  'processPrefix',
+  'acceptReference',
+])
 export function openTrees(options: AppOptions) {
   return openApplication(options, connectionScope())
 }
@@ -98,6 +110,9 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
           listener()
         } catch {}
       })
+  }
+  function touch(key: string) {
+    if (catalog.touch(key)) notify()
   }
   function pathFor(key: string) {
     config.checkData()
@@ -166,11 +181,6 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         catalog.transition(key, 'live')
         notify()
       }
-      // Subscribe only after restoration. Opening a session and looking up a
-      // receipt must not change its position. Refresh the list only on reorder.
-      tree.subscribe(({ events }) => {
-        if (events.some((e) => e.table === 'records') && catalog.activity(key)) notify()
-      })
       return { tree, store, epoch: id() }
     } catch (error) {
       store.close()
@@ -253,14 +263,18 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       },
       async send(request: Message, modelGuard?: string) {
         check(true)
-        if (!request.operationId || !(await tree.operation(request.operationId))) await input(request)
+        const previous = request.operationId ? await tree.operation(request.operationId) : undefined
+        if (!previous) await input(request)
         check(true)
-        return tree.send(request, modelGuard)
+        const receipt = await tree.send(request, modelGuard)
+        if (!previous) touch(key)
+        return receipt
       },
       async control(cmd: Control, locale?: Locale) {
         check(true)
+        const previous = cmd.operationId ? await tree.operation(cmd.operationId) : undefined
         if (cmd.kind === 'model' || cmd.kind === 'forkSegment') {
-          if (!cmd.operationId || !(await tree.operation(cmd.operationId))) {
+          if (!previous) {
             if (cmd.model !== undefined)
               resolveModel(config.connection(cmd.model), cmd.kind === 'model' ? cmd.thinking : undefined)
             if (cmd.kind === 'forkSegment' && cmd.task && typeof cmd.task !== 'string')
@@ -268,16 +282,21 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
           }
         }
         check(true)
-        return tree.control(cmd, locale)
+        const receipt = await tree.control(cmd, locale)
+        if (!previous && reorders.has(cmd.kind)) touch(key)
+        return receipt
       },
       async fork(req: Fork, locale?: Locale) {
         check(true)
-        if (!req.operationId || !(await tree.operation(req.operationId))) {
+        const previous = req.operationId ? await tree.operation(req.operationId) : undefined
+        if (!previous) {
           if (req.task && typeof req.task !== 'string') await input(req.task)
           if (req.model) config.connection(req.model)
         }
         check(true)
-        return tree.fork(req, locale)
+        const receipt = await tree.fork(req, locale)
+        if (!previous) touch(key)
+        return receipt
       },
       async release() {
         released = true

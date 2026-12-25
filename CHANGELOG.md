@@ -2,6 +2,10 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Sidebar sessions move only when you act: creating a session, sending a new message, creating a branch, manual compression, renaming, archiving or restoring. Agent replies, tool calls, status changes, automatic compression and opening a session or branch no longer change the order. Sidebar branches stay in creation order with the newest first, and switching branches no longer reorders them. 左侧栏会话按你最近一次主动操作排序：创建会话、发送新消息、创建分支、手动压缩、改名、归档或取消归档。Agent 回复、工具调用、状态变化、自动压缩以及打开会话或分支都不再改变顺序。侧栏分支按创建时间从新到旧排列，切换分支不再改变顺序。
+
 ## 0.4.13-preview.10 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.10`

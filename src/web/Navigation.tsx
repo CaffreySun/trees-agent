@@ -232,18 +232,7 @@ export function Sidebar({
   )
 }
 export function Navigation() {
-  const {
-    space,
-    directory,
-    session,
-    snapshot: s,
-    branch,
-    go,
-    recent,
-    online,
-    setLeft,
-    notify,
-  } = useSite()
+  const { space, directory, session, snapshot: s, branch, go, online, setLeft, notify } = useSite()
   const { open } = useDialogs()
   const tr = useT()
   const [query, setQuery] = useState('')
@@ -313,13 +302,9 @@ export function Navigation() {
           const active = f.space.id === space.id
           const visible = !closed.includes(f.space.id) || !!q
           const items = (archive ? f.archive : f.active).filter((x) => x.name.toLowerCase().includes(q))
-          const branches =
-            s && active
-              ? [...s.branches].sort((a, b) => {
-                  const order = recent[session] ?? []
-                  return (order.indexOf(a.id) + 1 || 999) - (order.indexOf(b.id) + 1 || 999)
-                })
-              : []
+          // Branches stay in creation order (newest first). Viewing or switching
+          // branches must not move rows in the sidebar.
+          const branches = s && active ? [...s.branches].reverse() : []
           return (
             <section key={f.space.id}>
               <div className={'project row' + (active ? ' here' : '')}>
@@ -391,7 +376,7 @@ export function Navigation() {
                                 {b.state !== 'idle' && <Status branch={b} />}
                               </button>
                             ))}
-                            {branches.length > 10 && <small>{tr('shell.nav.recentLimit')}</small>}
+                            {branches.length > 10 && <small>{tr('shell.nav.branchLimit')}</small>}
                           </div>
                         )}
                       </div>

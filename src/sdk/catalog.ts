@@ -113,21 +113,28 @@ export function openCatalog(data: string, workspace: string) {
       .get(workspace)
     return Math.max(Date.now(), Number(previous?.stamp ?? 0) + 1)
   }
-  function activity(key: string) {
+  // Session order follows user-initiated actions only. Agent writes, state changes
+  // and automatic work never move a session, so callers mark explicit user
+  // operations here. Returns whether this session left its previous position.
+  function touch(key: string) {
     return atomic(() => {
       const latest = db
         .prepare(
-          "SELECT id,updated FROM sessions WHERE workspace=? AND phase='live' ORDER BY updated DESC,id ASC LIMIT 1",
+          "SELECT id FROM sessions WHERE workspace=? AND phase='live' ORDER BY updated DESC,id ASC LIMIT 1",
         )
         .get(workspace)
       if (!latest) return false
+      const row = db
+        .prepare('SELECT phase FROM sessions WHERE workspace=? AND id=?')
+        .get(workspace, key) as { phase: Phase } | undefined
+      if (row?.phase !== 'live') return false
       const moved = latest.id !== key
-      const updated = Math.max(Date.now(), Number(latest.updated) + Number(moved))
-      if (!moved && updated === latest.updated) return false
-      const change = db
-        .prepare("UPDATE sessions SET updated=? WHERE workspace=? AND id=? AND phase='live'")
-        .run(updated, workspace, key)
-      return moved && change.changes > 0
+      db.prepare("UPDATE sessions SET updated=? WHERE workspace=? AND id=? AND phase='live'").run(
+        nextUpdate(),
+        workspace,
+        key,
+      )
+      return moved
     })
   }
   function transition(key: string, phase: Phase) {
@@ -161,7 +168,7 @@ export function openCatalog(data: string, workspace: string) {
         key,
         workspace,
         name.trim(),
-        Date.now(),
+        nextUpdate(),
       )
       return get(key)
     })
@@ -204,7 +211,7 @@ export function openCatalog(data: string, workspace: string) {
     create,
     list,
     rename,
-    activity,
+    touch,
     check,
     transition,
     perform,

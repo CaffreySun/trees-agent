@@ -1,5 +1,6 @@
 import type { Attachment } from '../core/index.ts'
 import type { Accepted, CommandBody, Snapshot } from '../protocol/index.ts'
+import type { GlobalMcpRoutes } from '../protocol/mcp.ts'
 import { describeCode, t } from './locale.ts'
 import type { GlobalSettings } from './types.ts'
 
@@ -202,9 +203,21 @@ const globalPaths = [
   '/mcp/preview',
   '/mcp/export',
 ] as const
+type GlobalPath = (typeof globalPaths)[number]
+// Keep the path and body paired even when the caller specifies the reply type.
+type GlobalRequestArgs = {
+  [P in GlobalPath]: P extends keyof GlobalMcpRoutes
+    ? [path: P, body: GlobalMcpRoutes[P]['body'], signal?: AbortSignal, method?: 'POST']
+    : [path: P, body?: unknown, signal?: AbortSignal, method?: string]
+}[GlobalPath]
+
+export function globalRequest<T>(
+  global: Pick<GlobalSettings, 'scope' | 'grant'>,
+  ...args: GlobalRequestArgs | [path: '/mcp', body?: undefined, signal?: AbortSignal, method?: 'GET']
+): Promise<T>
 export async function globalRequest<T>(
   global: Pick<GlobalSettings, 'scope' | 'grant'>,
-  path: (typeof globalPaths)[number],
+  path: GlobalPath,
   body?: unknown,
   signal?: AbortSignal,
   method?: string,

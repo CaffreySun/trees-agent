@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bench, button, click } from '../support/browser.ts'
+import { bench, branchHeading, button, click } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 
 async function settle(session: { idle: () => Promise<void> }) {
@@ -312,7 +312,7 @@ test('空分支不进入压缩命令，切换分支保留待发送标签且不�
   assert.equal(provider.packets.length, base)
 
   await click(page, '空分支')
-  await page.getByRole('heading', { name: '空分支', level: 1, exact: true }).waitFor()
+  await branchHeading(page, '空分支').waitFor()
   assert.equal(await input.inputValue(), '')
   assert.equal(await tag.count(), 0)
   assert.equal(await page.getByRole('dialog').count(), 0)
@@ -336,7 +336,7 @@ test('空分支不进入压缩命令，切换分支保留待发送标签且不�
   await page.keyboard.press('Escape')
 
   await click(page, '起始分支')
-  await page.getByRole('heading', { name: '起始分支', exact: true }).waitFor()
+  await branchHeading(page, '起始分支').waitFor()
   assert.equal(await input.inputValue(), '草稿 ')
   await tag.waitFor()
   assert.match(await tag.innerText(), /自定义压缩[\s\S]*发送后弹窗选择范围和方式/)
@@ -616,10 +616,10 @@ test('迟到回执保留分支新草稿与新选命令，普通发送失败不�
   await send.click()
   await fetched.promise
   await click(page, '对照分支')
-  await page.getByRole('heading', { name: '对照分支', exact: true }).waitFor()
+  await branchHeading(page, '对照分支').waitFor()
   await input.fill('乙分支草稿')
   await click(page, '起始分支')
-  await page.getByRole('heading', { name: '起始分支', exact: true }).waitFor()
+  await branchHeading(page, '起始分支').waitFor()
   await input.fill('甲分支重返后新写的内容')
   gate.resolve()
   await tag.waitFor({ state: 'hidden' })
@@ -1044,10 +1044,10 @@ test('前次操作待核对时另选命令读取失败、切页和切换分支�
   assert.equal(provider.packets.length, base)
 
   await click(page, '对照分支')
-  await page.getByRole('heading', { name: '对照分支', exact: true }).waitFor()
+  await branchHeading(page, '对照分支').waitFor()
   assert.equal(await button(page, '查询压缩结果').count(), 0)
   await click(page, '起始分支')
-  await page.getByRole('heading', { name: '起始分支', exact: true }).waitFor()
+  await branchHeading(page, '起始分支').waitFor()
   assert.equal(await button(page, '查询压缩结果').count(), 1)
   assert.equal(await tag.count(), 1)
   assert.equal(await input.inputValue(), '新命令旁更新的草稿')

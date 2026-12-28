@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Locator } from 'playwright-core'
-import { bench, button, click } from '../support/browser.ts'
+import { bench, branchHeading, button, click } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 
 test('手动展开只读分支目录，跨工作区跳转、搜索和重排后仍展开，主动折叠后恢复默认行为', async (t) => {
@@ -56,7 +56,7 @@ test('手动展开只读分支目录，跨工作区跳转、搜索和重排后�
   await collapse.waitFor()
   assert.deepEqual(snapshots, [])
   await rows.filter({ hasText: '细节复核' }).click()
-  await p.getByRole('heading', { name: '细节复核', exact: true, level: 1 }).waitFor()
+  await branchHeading(p, '细节复核').waitFor()
   assert.equal(await p.locator('.project.here').innerText(), 'Atlas Web')
   await click(p, '当前项目')
   await collapse.waitFor()
@@ -342,7 +342,7 @@ test('在分支菜单置顶第十一条分支，先分组再截断，不改变�
   await rows.first().waitFor()
   assert.deepEqual(await rows.allTextContents(), [...names].reverse())
   await click(q, '备选5')
-  const heading = q.getByRole('heading', { level: 1, name: '备选5', exact: true })
+  const heading = branchHeading(q, '备选5')
   await heading.waitFor()
   await click(p, '分支操作')
   await click(p, '置顶分支「起始分支」')

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bench, button, click, shot } from '../support/browser.ts'
+import { bench, branchHeading, button, click, shot } from '../support/browser.ts'
 
 test('另一会话发送新消息时列表更新，删除当前会话后重新打开回到有新消息的会话', async (t) => {
   const { window, app } = await bench(t)
@@ -41,15 +41,18 @@ test('侧栏分支按创建顺序稳定排列，查看和切换分支不改变�
   const order = () => rows.allTextContents()
   assert.deepEqual(await order(), ['分支丙', '分支乙', '起始分支'])
   await click(page, '分支乙')
-  await page.getByRole('heading', { name: '分支乙', exact: true, level: 1 }).waitFor()
+  await branchHeading(page, '分支乙').waitFor()
   assert.deepEqual(await order(), ['分支丙', '分支乙', '起始分支'])
   await click(page, '分支丙')
-  await page.getByRole('heading', { name: '分支丙', exact: true, level: 1 }).waitFor()
+  const current = branchHeading(page, '分支丙')
+  await current.waitFor()
   assert.deepEqual(await order(), ['分支丙', '分支乙', '起始分支'])
   await session.fork({ from: { start: a }, name: '分支丁' })
   await rows.filter({ hasText: '分支丁' }).waitFor()
   assert.deepEqual(await order(), ['分支丁', '分支丙', '分支乙', '起始分支'])
   assert.equal((await page.locator('.branch-row.selected .cut').innerText()).trim(), '分支丙')
+  await page.locator('.first-message').waitFor()
+  assert.ok(await current.isVisible())
 })
 
 test('删除请求在途时另一会话收到新问答，按删除完成后的目录选择最近会话', async (t) => {
@@ -135,7 +138,7 @@ test('配对、会话、发送、按段分叉、草稿、关系、跨窗口同�
   await click(page, '分叉')
   await page.getByLabel('分支名称').fill('回归验证')
   await click(page, '创建分支')
-  await page.getByRole('heading', { name: '回归验证', exact: true }).waitFor()
+  await branchHeading(page, '回归验证').waitFor()
   assert.equal(await composer.inputValue(), '')
   assert.equal(provider.packets.length, 1)
   const second = await window()

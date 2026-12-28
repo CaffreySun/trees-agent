@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Locator } from 'playwright-core'
-import { bench, button, click, shot } from '../support/browser.ts'
+import { bench, branchHeading, button, click, shot } from '../support/browser.ts'
 
 const pngBase64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -111,7 +111,7 @@ test('新建分支可只带图，分叉可附文字和文件，继承记录与�
     }
     await dialog.locator('.attachment-item:not([data-status])').waitFor()
     await click(page, '创建分支')
-    await page.getByRole('heading', { level: 1, name, exact: true }).waitFor()
+    await branchHeading(page, name).waitFor()
     await session.idle()
   }
   const target = (await session.snapshot()).branches.find((b) => b.name === '核对记录')
@@ -388,7 +388,7 @@ test('粘贴和拖入的草稿按分支各自保留，切换回来仍可继续�
   const page = await window()
   async function switchBranch(name: string) {
     await click(page, name)
-    await page.getByRole('heading', { name, level: 1, exact: true }).waitFor()
+    await branchHeading(page, name).waitFor()
   }
   const composer = page.getByRole('textbox', { name: '消息', exact: true })
   await composer.waitFor()

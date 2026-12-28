@@ -1,5 +1,4 @@
-import { request as http, type IncomingMessage } from 'node:http'
-import { request as https } from 'node:https'
+import type { IncomingMessage } from 'node:http'
 import {
   type JSONRPCMessage,
   PROTOCOL_VERSION_META_KEY,
@@ -9,24 +8,16 @@ import {
 } from '@modelcontextprotocol/client'
 import { createParser } from 'eventsource-parser'
 import { requireThat, TreesError } from '../core/ledger.ts'
-import { modelEndpoint } from '../policy/local-models.ts'
+import { mcpEndpoint } from '../policy/mcp.ts'
+import { httpAuth } from './mcp-http-auth.ts'
+import { requestOnce } from './mcp-http-request.ts'
+import type { McpHttpOptions } from './mcp-runtime.ts'
 import { decode, encode, invalid, McpTransport, maxMessageBytes } from './mcp-transport.ts'
 
 function headerValue(name: string) {
+  requireThat(name.isWellFormed(), 'mcp_call_failed')
   if (/^[ -~]+$/.test(name) && name.trim() === name && !/^=\?base64\?.*\?=$/.test(name)) return name
   return '=?base64?' + Buffer.from(name).toString('base64') + '?='
-}
-
-// Node fetch may transparently replay a POST on HTTP 421. Send exactly once
-// and never follow a redirect, even within the original origin.
-function exchange(url: URL, headers: Record<string, string>, signal: AbortSignal, body?: string) {
-  const request = url.protocol === 'https:' ? https : http
-  return new Promise<IncomingMessage>((resolve, reject) => {
-    const method = body === undefined ? 'DELETE' : 'POST'
-    const req = request(url, { method, headers, agent: false, signal }, resolve)
-    req.on('error', reject)
-    req.end(body)
-  })
 }
 
 // A POST stream may stay open after the final reply.
@@ -74,27 +65,22 @@ async function readReply(response: IncomingMessage, id: number | string) {
 export class HttpTransport extends McpTransport {
   readonly hasPerRequestStream = true
   private url: URL
-  private token?: string
+  private auth: ReturnType<typeof httpAuth>
   private session?: string
   private lifetime = new AbortController()
   private pending = new Map<string | number, AbortController>()
 
-  constructor(url: string, token?: string) {
+  constructor(url: string, options?: string | McpHttpOptions) {
     super()
-    requireThat(modelEndpoint(url) && !/^https?:\/\/[^/]*@/i.test(url), 'mcp_connection_failed')
-    requireThat(
-      token === undefined || (/^[a-zA-Z0-9._~+/-]+=*$/.test(token) && token.length <= 8192),
-      'mcp_auth_failed',
-    )
+    requireThat(mcpEndpoint(url), 'mcp_connection_failed')
     this.url = new URL(url)
-    this.token = token
+    this.auth = httpAuth(typeof options === 'string' ? { token: options } : options)
   }
 
   async start() {}
 
   private headers() {
     const headers: Record<string, string> = { Accept: 'application/json, text/event-stream' }
-    if (this.token) headers.Authorization = 'Bearer ' + this.token
     if (this.version) headers['MCP-Protocol-Version'] = this.version
     if (this.session) headers['Mcp-Session-Id'] = this.session
     return headers
@@ -110,8 +96,12 @@ export class HttpTransport extends McpTransport {
     if (typeof version === 'string') {
       headers['MCP-Protocol-Version'] = version
       headers['Mcp-Method'] = method
-      if (method === 'tools/call' && typeof params?.name === 'string') {
-        headers['Mcp-Name'] = headerValue(params.name)
+      if (method === 'tools/call' || method === 'prompts/get' || method === 'resources/read') {
+        const name = method === 'resources/read' ? params?.uri : params?.name
+        requireThat(typeof name === 'string', 'mcp_call_failed')
+        headers['Mcp-Name'] = headerValue(name)
+      }
+      if (method === 'tools/call') {
         for (const [key, value] of Object.entries(options?.headers ?? {})) {
           if (/^mcp-param-/i.test(key)) headers[key] = value
         }
@@ -132,7 +122,10 @@ export class HttpTransport extends McpTransport {
     ])
     let response: IncomingMessage | undefined
     try {
-      response = await exchange(this.url, headers, signal, encode(message))
+      const body = encode(message)
+      const fields = await this.auth.headers(signal)
+      this.auth.verify(signal)
+      response = await requestOnce(this.url, 'POST', { ...fields, ...headers }, signal, body)
       const status = response.statusCode ?? 0
       if (status === 404 && this.session) {
         this.lost()
@@ -152,15 +145,14 @@ export class HttpTransport extends McpTransport {
         if (session !== undefined) {
           requireThat(typeof session === 'string' && /^[!-~]{1,512}$/.test(session), invalid)
           this.session = session
+          this.auth.secret(session)
         }
       }
       const reply = await readReply(response, id)
-      if ('result' in reply && (method === 'tools/list' || method === 'tools/call')) {
-        // Reject echoes even inside nested object keys, before SDK caching or projection.
-        const value = JSON.stringify(reply.result)
-        for (const secret of [this.token, this.session]) {
-          if (secret) requireThat(!value.includes(JSON.stringify(secret).slice(1, -1)), invalid)
-        }
+      try {
+        this.auth.check(reply)
+      } catch {
+        throw new TreesError('error' in reply && method === 'tools/call' ? 'mcp_call_failed' : invalid)
       }
       if (!signal.aborted) this.deliver(reply, method)
     } catch (error) {
@@ -174,9 +166,16 @@ export class HttpTransport extends McpTransport {
 
   protected async dispose() {
     this.lifetime.abort()
-    const headers = this.session && !this.failure ? this.headers() : undefined
-    this.token = undefined
-    this.session = undefined
-    if (headers) (await exchange(this.url, headers, AbortSignal.timeout(1000))).destroy()
+    try {
+      if (this.session && !this.failure) {
+        const signal = AbortSignal.timeout(1000)
+        const fields = await this.auth.headers(signal)
+        this.auth.verify(signal)
+        ;(await requestOnce(this.url, 'DELETE', { ...fields, ...this.headers() }, signal)).destroy()
+      }
+    } finally {
+      this.auth.clear()
+      this.session = undefined
+    }
   }
 }

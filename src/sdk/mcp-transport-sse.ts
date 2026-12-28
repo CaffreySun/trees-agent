@@ -1,0 +1,202 @@
+import type { JSONRPCMessage, TransportSendOptions } from '@modelcontextprotocol/client'
+import { createParser } from 'eventsource-parser'
+import { requireThat, TreesError } from '../core/ledger.ts'
+import { mcpEndpoint } from '../policy/mcp.ts'
+import { httpAuth } from './mcp-http-auth.ts'
+import { requestOnce } from './mcp-http-request.ts'
+import type { McpHttpOptions } from './mcp-runtime.ts'
+import {
+  decode,
+  encode,
+  invalid,
+  McpTransport,
+  maxConcurrent,
+  maxMessageBytes,
+} from './mcp-transport.ts'
+
+const disconnected = 'mcp_disconnected'
+const failed = 'mcp_connection_failed'
+
+// Standard legacy servers advertise a sibling /messages POST endpoint.
+// Same origin alone would also permit unrelated administrative endpoints.
+function postEndpoint(source: URL, value: string) {
+  requireThat(value.length <= 4096 && !/[\s\\#@]/.test(value) && !value.startsWith('//'), invalid)
+  const target = URL.parse(value, source)
+  requireThat(target && target.origin === source.origin && !target.username && !target.password, invalid)
+  const path = source.pathname.replace(/\/$/, '')
+  const prefix = path.replace(/\/sse$/, '')
+  const post = target.pathname.replace(/\/$/, '')
+  requireThat(post === path || post === prefix + '/messages' || post === prefix + '/message', invalid)
+  const entries = [...target.searchParams]
+  requireThat(entries.length <= 1, invalid)
+  const [key, session] = entries[0] ?? []
+  if (key !== undefined)
+    requireThat(
+      /^(session_?id|session|sid)$/i.test(key) && /^[\w.~+/-]{1,512}=*$/.test(session),
+      invalid,
+    )
+  return { target, session }
+}
+
+type Pending = {
+  method: string
+  controller: AbortController
+  accepted: boolean
+  reply?: JSONRPCMessage
+}
+
+// No EventSource reconnects. Each POST must succeed before its independently
+// streamed reply can satisfy the SDK request.
+export class SseTransport extends McpTransport {
+  readonly legacySse = true
+  private url: URL
+  private auth: ReturnType<typeof httpAuth>
+  private post?: URL
+  private lifetime = new AbortController()
+  private pending = new Map<number | string, Pending>()
+
+  constructor(url: string, options?: McpHttpOptions) {
+    super()
+    requireThat(mcpEndpoint(url), failed)
+    this.url = new URL(url)
+    this.auth = httpAuth(options)
+  }
+
+  async start() {
+    requireThat(!this.closing && !this.post, failed)
+    const ready = Promise.withResolvers<void>()
+    const signal = this.lifetime.signal
+    const listen = async () => {
+      const fields = await this.auth.headers(signal)
+      this.auth.verify(signal)
+      const response = await requestOnce(
+        this.url,
+        'GET',
+        { ...fields, Accept: 'text/event-stream' },
+        signal,
+      )
+      try {
+        const status = response.statusCode
+        requireThat(status !== 401 && status !== 403, 'mcp_auth_failed')
+        requireThat(
+          status === 200 &&
+            response.headers['content-type']?.split(';')[0].trim().toLowerCase() === 'text/event-stream',
+          failed,
+        )
+        const parser = createParser({
+          maxBufferSize: maxMessageBytes,
+          onError(error) {
+            requireThat(error.type !== 'max-buffer-size-exceeded', invalid)
+          },
+          onEvent: ({ event, data }) => {
+            if (signal.aborted) return
+            if (event === 'endpoint') {
+              requireThat(!this.post, invalid)
+              const { target, session } = postEndpoint(this.url, data)
+              this.auth.check({ endpoint: data, session })
+              this.auth.secret(session)
+              this.post = target
+              ready.resolve()
+              return
+            }
+            requireThat(
+              this.post && (!event || event === 'message') && Buffer.byteLength(data) <= maxMessageBytes,
+              invalid,
+            )
+            const message = decode(data)
+            this.auth.check(message)
+            if ('method' in message) {
+              if ('id' in message) this.deliver(message, message.method)
+              return
+            }
+            requireThat(message.id != null, invalid)
+            const request = this.pending.get(message.id)
+            if (!request) return
+            requireThat(!request.reply, invalid)
+            request.reply = message
+            this.complete(message.id, request)
+          },
+        })
+        const decoder = new TextDecoder('utf-8', { fatal: true })
+        for await (const chunk of response) parser.feed(decoder.decode(chunk, { stream: true }))
+        decoder.decode()
+        throw new TreesError(disconnected)
+      } finally {
+        response.destroy()
+      }
+    }
+    const timer = setTimeout(() => this.lost('mcp_timeout'), 30_000)
+    const stop = () => ready.reject(this.failure ?? new TreesError(disconnected))
+    signal.addEventListener('abort', stop, { once: true })
+    void listen().catch((error) => {
+      const reason =
+        error instanceof TreesError ? error : new TreesError(this.post ? disconnected : failed)
+      ready.reject(reason)
+      this.lost(reason.code)
+    })
+    try {
+      await ready.promise
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+    }
+  }
+
+  private complete(id: string | number, pending: Pending) {
+    if (pending.accepted && pending.reply && this.pending.get(id) === pending) {
+      this.pending.delete(id)
+      this.deliver(pending.reply, pending.method)
+    }
+  }
+
+  async send(message: JSONRPCMessage, options?: TransportSendOptions) {
+    requireThat(!this.closing && this.post, disconnected)
+    const body = encode(message)
+    const method = 'method' in message ? message.method : ''
+    const id = 'method' in message && 'id' in message ? message.id : undefined
+    if ('method' in message && method === 'notifications/cancelled') {
+      const cancelled = message.params?.requestId
+      if (typeof cancelled === 'number' || typeof cancelled === 'string') {
+        this.pending.get(cancelled)?.controller.abort()
+        this.pending.delete(cancelled)
+      }
+    }
+    const controller = new AbortController()
+    const pending: Pending = { method, controller, accepted: false }
+    if (id != null) {
+      requireThat(!this.pending.has(id) && this.pending.size < maxConcurrent, 'mcp_limit')
+      this.pending.set(id, pending)
+    }
+    const signal = AbortSignal.any([
+      this.lifetime.signal,
+      controller.signal,
+      AbortSignal.timeout(id == null ? 3000 : 125000),
+      ...(options?.requestSignal ? [options.requestSignal] : []),
+    ])
+    try {
+      const fields = await this.auth.headers(signal)
+      const headers: Record<string, string> = { ...fields, 'Content-Type': 'application/json' }
+      if (this.version) headers['MCP-Protocol-Version'] = this.version
+      this.auth.verify(signal)
+      const response = await requestOnce(this.post, 'POST', headers, signal, body)
+      const status = response.statusCode ?? 0
+      response.destroy()
+      if (status === 401 || status === 403) throw new TreesError('mcp_auth_failed')
+      requireThat(status >= 200 && status < 300, method === 'tools/call' ? 'mcp_call_failed' : failed)
+      if (id != null) {
+        pending.accepted = true
+        this.complete(id, pending)
+      }
+    } catch (error) {
+      if (id != null) this.pending.delete(id)
+      throw error instanceof TreesError ? error : new TreesError(disconnected)
+    }
+  }
+
+  protected async dispose() {
+    this.lifetime.abort()
+    this.pending.clear()
+    this.post = undefined
+    this.auth.clear()
+  }
+}

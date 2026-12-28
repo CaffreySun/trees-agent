@@ -1,1 +1,5 @@
+# Match Biome on every platform, including checkouts with core.autocrlf=true.
+src/** text=auto eol=lf
+test/** text=auto eol=lf
+scripts/** text=auto eol=lf
 scripts/release/*.sh text eol=lf

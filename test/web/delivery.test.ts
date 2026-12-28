@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { Locator } from 'playwright-core'
-import { bench, button, click, shot } from '../support/browser.ts'
+import { bench, branchHeading, button, click, shot } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 
 for (const action of ['新建分支', '分叉', '发送摘要', '分支发消息', '修改消息']) {
@@ -171,7 +171,7 @@ test('正文按引用接收时，原件和引用在同一条来信中，模型�
   assert.match(input, /read_tree/)
   assert.doesNotMatch(input, /额外验收条款/)
   await page.reload()
-  await page.getByRole('heading', { name: '验收方', exact: true }).waitFor()
+  await branchHeading(page, '验收方').waitFor()
   await quote.click()
   const details = page.getByRole('dialog', { name: '消息投递' })
   await details.getByText(raw, { exact: true }).waitFor()

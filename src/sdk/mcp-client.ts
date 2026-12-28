@@ -60,6 +60,9 @@ function resultText(result: Awaited<ReturnType<Client['callTool']>>) {
   const parts = result.content.flatMap((block) => (block.type === 'text' ? [block.text] : []))
   if (result.structuredContent !== undefined) parts.push(JSON.stringify(result.structuredContent))
   const text = parts.join('\n')
+  if (!text.trim() && result.content.some((block) => block.type !== 'text')) {
+    return { text: 'Trees does not support MCP results with only non-text content.', isError: true }
+  }
   const truncated = Buffer.byteLength(text) > maxTextBytes
   return {
     text: truncated
@@ -117,10 +120,15 @@ export async function connectMcp(
     if (transport.failure) throw transport.failure
     requireThat(tools.length <= 256, invalid)
     for (const { name, description, inputSchema } of tools) {
+      // Approval and execution must use the same identifier. Never normalize a server's name.
       requireThat(
-        name.trim() && name.length <= 128 && !definitions.has(name) && inputSchema.type === 'object',
+        name.length > 0 &&
+          name.length <= 128 &&
+          name === name.trim() &&
+          !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name),
         invalid,
       )
+      requireThat(!definitions.has(name) && inputSchema.type === 'object', invalid)
       const tool = { name, ...(description !== undefined && { description }), inputSchema }
       definitions.set(name, tool)
     }

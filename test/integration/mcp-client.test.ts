@@ -332,6 +332,99 @@ test('HTTP 工具清单拒绝重复游标、重复工具及描述或参数结构
   }
 })
 
+test('HTTP 在发现阶段拒绝会混淆审批目标的工具名', async (t) => {
+  for (const name of [
+    'read\u202ewrite',
+    'read\nwrite',
+    'read\u0000only',
+    'read\u007fonly',
+    'r\u200bead',
+    'read\u2028write',
+    'read\u2029write',
+    ' read',
+    'read ',
+    'read\u00a0',
+  ]) {
+    const { target, methods } = await endpoint(t, (r, res) => {
+      if (r.method !== 'tools/list') return false
+      json(res, reply(r, { ttlMs: 0, cacheScope: 'private', tools: [{ ...tool, name }] }))
+      return true
+    })
+    let outcome = 'accepted'
+    try {
+      const client = await connectMcp(target, options())
+      await client.close()
+    } catch (error) {
+      assert.ok(error instanceof TreesError)
+      outcome = error.code
+    }
+    assert.equal(outcome, 'mcp_invalid_response')
+    assert.deepEqual(methods(), ['server/discover', 'tools/list'])
+  }
+})
+
+test('HTTP 按已确认的原名和嵌套参数调用，修改公开清单不能更换工具和参数头', async (t) => {
+  const name = 'read.v2-01_data'
+  const { target, log, methods } = await endpoint(t, (r, res) => {
+    if (r.method !== 'tools/list') return false
+    const tools = [
+      { ...tool, name },
+      { ...tool, name: '目录.读取' },
+    ]
+    json(res, reply(r, { ttlMs: 0, cacheScope: 'private', tools }))
+    return true
+  })
+  const client = await connectMcp(target, options())
+  t.after(() => client.close())
+  assert.deepEqual(
+    client.tools.map((item) => item.name),
+    [name, '目录.读取'],
+  )
+  const approved = { name: client.tools[0].name, args: { doc: 'A', nested: { id: 1 } } }
+  client.tools[0].name = 'write'
+  client.tools[0].inputSchema.properties = {}
+  await assert.rejects(client.call('write', {}, signal()), fails('mcp_call_failed'))
+  const pending = client.call(approved.name, approved.args, signal())
+  approved.name = '目录.读取'
+  approved.args.doc = 'B'
+  approved.args.nested.id = 2
+  assert.deepEqual(await pending, { text: 'doc A' })
+  assert.deepEqual(methods(), ['server/discover', 'tools/list', 'tools/call'])
+  assert.equal(log[2].request.params?.name, name)
+  assert.deepEqual(log[2].request.params?.arguments, { doc: 'A', nested: { id: 1 } })
+  assert.equal(log[2].headers['mcp-name'], name)
+  assert.equal(log[2].headers['mcp-param-doc'], 'A')
+})
+
+test('HTTP 仅有非文字结果时明确提示不支持，混合结果保留文字和结构化内容', async (t) => {
+  const image = { type: 'image', mimeType: 'image/png', data: 'AQID' }
+  const audio = { type: 'audio', mimeType: 'audio/wav', data: 'BAUG' }
+  const results = [
+    { content: [image] },
+    { content: [audio] },
+    { content: [image, { type: 'text', text: '  ' }] },
+    { content: [image, { type: 'text', text: '说明' }, audio], structuredContent: { doc: 1 } },
+    { content: [image], structuredContent: { doc: 2 } },
+  ]
+  const { target, methods } = await endpoint(t, (r, res) => {
+    if (r.method !== 'tools/call') return false
+    json(res, reply(r, results[Number(r.params?.arguments?.doc)]))
+    return true
+  })
+  const client = await connectMcp(target, options())
+  t.after(() => client.close())
+  const call = (doc: string) => client.call('readDoc', { doc }, signal())
+  for (const doc of ['0', '1', '2']) {
+    assert.deepEqual(await call(doc), {
+      text: 'Trees does not support MCP results with only non-text content.',
+      isError: true,
+    })
+  }
+  assert.deepEqual(await call('3'), { text: '说明\n{"doc":1}' })
+  assert.deepEqual(await call('4'), { text: '{"doc":2}' })
+  assert.deepEqual(methods(), ['server/discover', 'tools/list', ...Array(5).fill('tools/call')])
+})
+
 test('HTTP 421 不得自动重发已送达的工具调用', async (t) => {
   const { target, methods } = await endpoint(t, (r, res) => {
     if (r.method !== 'tools/call') return false

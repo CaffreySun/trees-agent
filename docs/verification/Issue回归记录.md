@@ -38,3 +38,23 @@ npm run verify:fix -- v0.4.13-preview.10 3110b54 test/web/workbench.test.ts:42 "
 | 12 月 28 日，独立验收在 `cf3d6cd` 发现带 `ERR_ASSERTION` 的普通异常也会被当成旧版断言 | `cacde44` 复核 Node 测试进程传回的断言属性和失败位置。[流程测试](../../test/workflow/git.test.mjs)分别用只有错误码、同时有名称和错误码的普通异常复查。仅对受信任提交使用 |
 | 12 月 28 日，Linux 运行时查询按钮宽约 59 像素，固定偏移 60 像素会点到外面。另有重试用例第二击落空仍通过 | [压缩恢复测试](../../test/web/compression-recovery.test.ts)按两个按钮的水平交集选点，检查两次命中对象。原保护下 Windows 和 Linux 各 12 项通过。在临时副本移除防误触保护，4 个场景都检出额外重试或取消请求 |
 | 12 月 23、24、25、28 日，macOS 任务未分配执行器，未开始安装 | 已由[预览版发布后检查](../../.github/workflows/preview-macos.yml)单独核实发布包。[preview.12 安装成功](https://github.com/CaffreySun/trees-agent/actions/runs/52221149917/job/161487126206)。未分配时单独补跑，不能记作安装失败或通过 |
+
+## MCP 工具的授权与回执
+
+[#10](https://github.com/CaffreySun/trees-agent/issues/10) 在 Windows、Node.js 24.14.1 和 Edge 上用隔离项目复查。测试连接真实的 stdio 子进程和回环 HTTP 服务，工具、资料和模型响应均为合成样本。用服务收到的 `tools/call` 次数核对执行，不据此判断真实模型的选择。
+
+- [项目权限测试](../../test/service/projects.test.ts)检查打开项目不会执行自带声明中的程序，启用服务只对当前项目生效。[工作台测试](../../test/web/mcp.test.ts)检查每次调用都要审批。拒绝执行或在降权后补交旧批准，服务收到的执行请求均为零。
+- [分支集成](../../test/integration/mcp-project.test.ts)让两条分支使用相同调用编号，乙先返回，各自的历史和模型输入只含本次查询结果。服务写入后丢失回执，重连和重开会话后该笔写入仍只有一次。[协议测试](../../test/integration/mcp-client.test.ts)另查 HTTP 421 不重发，属于开发阶段发现，未固定失败提交。
+- 退回的两项协议反例分别涉及混淆审批目标的工具名和不能原样写入请求头的参数。下列前两条命令中，旧版在断言失败前分别多发 1 次和 2 次执行请求。修复后这两组异常输入均为零次。对合法中文和 emoji，另查请求头与正文一致。
+- 工作台对真实拒绝不提示核实，丢回执时只提示一次。另让服务执行一次后返回与拒绝或参数错误相同的文本。旧版把它记成未发送。修复后历史和模型输入标明已发出并保留外部原文，工作台只提示核实一次。旧记录没有来源标识，无法据此追认执行情况。
+
+按[对照两个提交](../standards/Issue协作流程.md#对照两个提交)准备环境。依次复查协议、工作台和同文错误。
+
+```sh
+npm run verify:fix -- e66f968 11ea8a8 test/integration/mcp-client.test.ts:371 "HTTP 在发现阶段拒绝会混淆审批目标的工具名"
+npm run verify:fix -- e66f968 11ea8a8 test/integration/mcp-client.test.ts:401 "HTTP 拒绝无法按原值写入参数头的字符串，中文和 emoji 在请求头与正文中一致"
+npm run verify:fix -- c0deeed 229c120 test/web/mcp.test.ts:98 "工作台从分支调用真实 MCP 服务，拒绝不发送，再次允许只执行一次并返回原分支"
+npm run verify:fix -- c0deeed 229c120 test/web/mcp.test.ts:120 "已发出的 MCP 请求丢失响应时提示核实，另一窗口的设置自动显示断开"
+npm run verify:fix -- 229c120 2120f1b test/integration/mcp-project.test.ts:191 "外部 MCP 错误与宿主未发送提示同文时，历史和模型仍能区分实际发送的请求"
+npm run verify:fix -- 229c120 2120f1b test/web/mcp.test.ts:135 "外部 MCP 服务返回与拒绝同文的错误，工作台保留原文并提示已发送和核实一次"
+```

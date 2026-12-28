@@ -1,6 +1,12 @@
 import { type Client, METHOD_NOT_FOUND, ProtocolError } from '@modelcontextprotocol/client'
 import { requireThat, TreesError } from '../core/ledger.ts'
-import type { McpCatalog, McpContent, McpSelection } from '../protocol/mcp.ts'
+import type {
+  McpCatalog,
+  McpContent,
+  McpResource,
+  McpResourceTemplate,
+  McpSelection,
+} from '../protocol/mcp.ts'
 import {
   checkMcpName,
   checkParameters,
@@ -97,6 +103,27 @@ function preview(parts: string[]) {
   return text
 }
 
+// Compare the original authority and path before URL parsing can normalize
+// dot segments. Child identifiers are labels only, never additional requests.
+function checkChild(root: string, child: string) {
+  checkResourceUri(child)
+  const prefix = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*\//i.exec(root)?.[0]
+  requireThat(prefix && child.startsWith(root) && !/[?#]/.test(child), invalid)
+  const path = child.slice(prefix.length)
+  for (const segment of path.split('/')) {
+    let value: string
+    try {
+      value = decodeURIComponent(segment)
+    } catch {
+      throw new TreesError(invalid)
+    }
+    requireThat(
+      value && value !== '.' && value !== '..' && !/[%/\\?#\p{Cc}\p{Bidi_Control}]/u.test(value),
+      invalid,
+    )
+  }
+}
+
 export async function readContent(
   sdk: Client,
   catalog: McpCatalog,
@@ -120,25 +147,32 @@ export async function readContent(
     })
     return { name: prompt.name, text: preview(parts) }
   }
-  let name: string
+  let item: McpResource | McpResourceTemplate
   let uri: string
   if (selection.kind === 'template') {
     const template = catalog.templates.find((t) => t.uriTemplate === selection.uriTemplate)
     requireThat(template, 'stale_mcp')
-    name = template.name
+    item = template
     uri = resourceTemplate(template.uriTemplate).expand(selection.arguments)
   } else {
     requireThat(selection.kind === 'resource', 'mcp_unavailable')
     const resource = catalog.resources.find((r) => r.uri === selection.uri)
     requireThat(resource, 'stale_mcp')
-    name = resource.name
+    item = resource
     uri = resource.uri
   }
   const { contents } = await sdk.readResource({ uri }, { signal, cacheMode: 'bypass' })
+  const directory = contents.length > 1 && contents.some((part) => part.uri !== uri)
+  const root = uri.endsWith('/') ? uri : uri + '/'
+  if (directory) {
+    requireThat(uri.endsWith('/') || item.mimeType === 'inode/directory', invalid)
+    requireThat(new Set(contents.map((part) => part.uri)).size === contents.length, invalid)
+  }
   const parts = contents.map((part) => {
-    requireThat(part.uri === uri, invalid)
+    if (directory) checkChild(root, part.uri)
+    else requireThat(part.uri === uri, invalid)
     requireThat('text' in part, 'mcp_unsupported_content')
-    return part.text
+    return directory ? '[' + part.uri + ']\n' + part.text : part.text
   })
-  return { name, uri, text: preview(parts) }
+  return { name: item.name, uri, text: preview(parts) }
 }

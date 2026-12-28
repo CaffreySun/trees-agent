@@ -475,6 +475,94 @@ test('内容按 UTF-8 限制，拒绝混合二进制、外链、错误来源和�
   )
 })
 
+test('目录一次读取多个文本子项，标注子 URI，保留请求来源且不跟随链接', async (t) => {
+  const root = 'docs://library/guide/'
+  const file = 'file:///docs/guide'
+  const { target, methods } = await library(
+    t,
+    (r) => {
+      if (r.method === 'resources/list')
+        return {
+          resources: [
+            { name: '手册', uri: root },
+            { name: '文件夹', uri: file, mimeType: 'inode/directory' },
+          ],
+        }
+      if (r.method === 'resources/read') {
+        const base = Reflect.get(r.params ?? {}, 'uri') === root ? root : file + '/'
+        return {
+          contents: [
+            { uri: base + 'start.txt', text: '第一项' },
+            { uri: base + 'chapters/next.txt', text: '第二项' },
+          ],
+        }
+      }
+    },
+    { resources: {} },
+  )
+  const client = await connectMcp(target, options())
+  t.after(() => client.close())
+  for (const [uri, name, base] of [
+    [root, '手册', root],
+    [file, '文件夹', file + '/'],
+  ]) {
+    const result = await client.read({ kind: 'resource', uri }, signal()).catch((error) => error.code)
+    assert.deepEqual(result, {
+      uri,
+      name,
+      text: '[' + base + 'start.txt]\n第一项\n\n[' + base + 'chapters/next.txt]\n第二项',
+    })
+  }
+  assert.deepEqual(methods().slice(3), ['resources/read', 'resources/read'])
+})
+
+test('目录拒绝越界、混合二进制、总量超限和单项来源替换', async (t) => {
+  const root = 'docs://library/guide/'
+  const first = { uri: root + 'a', text: 'A' }
+  let contents: object[] = []
+  const { target } = await library(
+    t,
+    (r) => {
+      if (r.method === 'resources/list') return { resources: [resource, { name: '手册', uri: root }] }
+      if (r.method === 'resources/read') return { contents }
+    },
+    { resources: {} },
+  )
+  const client = await connectMcp(target, options())
+  t.after(() => client.close())
+  const load = () => client.read({ ...read, uri: root }, signal())
+  for (const uri of [
+    'docs://other/guide/b',
+    'docs://library/guide2/b',
+    'file:///guide/b',
+    root + '../b',
+    root + '%2e%2e/b',
+    root + '%252e%252e/b',
+    root + 'a%2F..%2Fb',
+    root + '%5cother',
+    root + '/b',
+    root + 'b?token=example',
+    root + 'b#part',
+    first.uri,
+  ]) {
+    contents = [first, { uri, text: 'B' }]
+    await assert.rejects(load(), fails('mcp_invalid_response'))
+  }
+  contents = [first]
+  await assert.rejects(load(), fails('mcp_invalid_response'))
+  contents = [
+    { uri: uri + '/a', text: 'A' },
+    { uri: uri + '/b', text: 'B' },
+  ]
+  await assert.rejects(client.read(read, signal()), fails('mcp_invalid_response'))
+  contents = [first, { uri: root + 'b', blob: 'AQID' }]
+  await assert.rejects(load(), fails('mcp_unsupported_content'))
+  contents = [first, { uri: root + 'b', text: 'x'.repeat(65530) }]
+  await assert.rejects(load(), fails('mcp_content_too_large'))
+  contents = [{ uri: root, text: '单项原文' }]
+  assert.deepEqual(await load(), { name: '手册', uri: root, text: '单项原文' })
+})
+
 test('同一资源反向返回不串内容，取消只关闭本次读取，刷新完成后拒绝旧清单的迟到结果', async (t) => {
   let gate = Promise.withResolvers<() => void>()
   const closed = Promise.withResolvers<void>()

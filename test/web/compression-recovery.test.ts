@@ -71,37 +71,40 @@ async function conversation(t: TestContext, summary = async () => frames('摘要
   }
 }
 
-// Wait for the first click to move the rows, then deliver the second click at the
-// original coordinates. Re-resolving the locator would follow the moved button.
+// Button widths vary with the available fonts. Pick a point shared by both
+// horizontal spans and verify which button moves under it before the second click.
 async function doubleClick(
   page: Page,
   target: Locator,
-  offset: number,
+  next: Locator,
   changed: Locator,
   gesture: 'touch' | 'double' | 'separate' = 'double',
 ) {
-  const rect = await target.boundingBox()
-  assert.ok(rect)
-  const x = rect.x + offset,
-    y = rect.y + rect.height / 2
-  if (gesture === 'touch') {
-    await page.touchscreen.tap(x, y)
-    await changed.waitFor({ state: 'hidden' })
-    await page.touchscreen.tap(x, y)
-    return
-  }
-  await page.mouse.click(x, y)
+  const [rect, other] = await Promise.all([target.boundingBox(), next.boundingBox()])
+  assert.ok(rect && other)
+  const left = Math.max(rect.x, other.x)
+  const right = Math.min(rect.x + rect.width, other.x + other.width)
+  assert.ok(right > left, '按钮没有可重叠的横向区域')
+  const x = (left + right) / 2
+  const y = rect.y + rect.height / 2
+  const hit = (button: Locator) =>
+    button.evaluate((el, point) => el.contains(document.elementFromPoint(point.x, point.y)), { x, y })
+  assert.ok(await hit(target), `首次点击未命中 ${target}`)
+  if (gesture === 'touch') await page.touchscreen.tap(x, y)
+  else await page.mouse.click(x, y)
   await changed.waitFor({ state: 'hidden' })
+  assert.ok(await hit(next), `第二次点击位置未覆盖 ${next}`)
+  if (gesture === 'touch') return page.touchscreen.tap(x, y)
   if (gesture === 'separate') return page.mouse.click(x, y)
   await page.mouse.down({ clickCount: 2 })
   await page.mouse.up({ clickCount: 2 })
 }
 
-for (const [action, x, gesture] of [
-  ['重试', 7, 'double'],
-  ['重试', 7, 'separate'],
-  ['取消操作', 60, 'double'],
-  ['取消操作', 60, 'touch'],
+for (const [action, gesture] of [
+  ['重试', 'double'],
+  ['重试', 'separate'],
+  ['取消操作', 'double'],
+  ['取消操作', 'touch'],
 ] as const) {
   const label = { touch: '连续触摸', double: '双击', separate: '两次快速单击' }[gesture]
   test(label + '查询失败的压缩，不能误点移到原位置的' + action, async (t) => {
@@ -118,7 +121,7 @@ for (const [action, x, gesture] of [
     await start()
     await query.waitFor()
     await button(page, '重试').waitFor()
-    await doubleClick(page, query, x, tag, gesture)
+    await doubleClick(page, query, button(page, action), tag, gesture)
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
     await session.idle()
     assert.deepEqual(
@@ -147,7 +150,7 @@ test('连续触摸发送压缩时，第二次触摸不能把保留的草稿作�
   await click(page, '添加引用、命令或技能')
   await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
   await tag.waitFor()
-  await doubleClick(page, send, 16, tag, 'touch')
+  await doubleClick(page, send, send, tag, 'touch')
   await page.locator('.entry.replaced-entry').waitFor()
   await session.idle()
   assert.deepEqual(
@@ -176,7 +179,7 @@ test('双击重提第 3 段摘要不会顺带提交第 1 段的主动省略', as
     await query.click()
     await resubmit.nth(index / 2).waitFor()
   }
-  await doubleClick(page, resubmit.nth(1), 45, resubmit.nth(1))
+  await doubleClick(page, resubmit.nth(1), resubmit.first(), resubmit.nth(1))
   await page.locator('.entry.replaced-entry').first().waitFor()
   await session.idle()
   assert.deepEqual(

@@ -560,3 +560,42 @@ test('装配后的 stdio 传输可独立提供提示，简易入口不静默丢�
     await assert.rejects(connectMcp(config, options()), fails('invalid_mcp_config'))
   assert.deepEqual(methods(), [])
 })
+
+test('现行 HTTP 在读取资源和获取提示时镜像 URI 与原始提示名', async (t) => {
+  const { target, log } = await library(t)
+  const client = await connectMcp(target, options())
+  t.after(() => client.close())
+  await client.read(read, signal())
+  await client.read(review, signal())
+  const encoded = '=?base64?' + Buffer.from(prompt.name).toString('base64') + '?='
+  assert.deepEqual(
+    log.slice(-2).map(({ headers }) => [headers['mcp-method'], headers['mcp-name']]),
+    [
+      ['resources/read', uri],
+      ['prompts/get', encoded],
+    ],
+  )
+})
+
+test('简易 HTTP Bearer 入口拒绝资源、提示正文和清单中的凭据回显', async (t) => {
+  let echoList = false
+  const { target, methods } = await library(
+    t,
+    (r) => {
+      if (r.method === 'resources/read') return { contents: [{ uri, text: secret }] }
+      if (r.method === 'prompts/get')
+        return { messages: [{ role: 'user', content: { type: 'text', text: secret } }] }
+      if (r.method === 'resources/list' && echoList)
+        return { resources: [{ ...resource, description: secret }] }
+    },
+    { resources: {}, prompts: {} },
+  )
+  const client = await connectMcp(target, { ...options(), token: secret })
+  t.after(() => client.close())
+  await assert.rejects(client.read(read, signal()), fails('mcp_invalid_response'))
+  await assert.rejects(client.read(review, signal()), fails('mcp_invalid_response'))
+  echoList = true
+  await assert.rejects(client.refresh(signal()), fails('mcp_invalid_response'))
+  assert.deepEqual(client.catalog.resources, [resource])
+  assert.deepEqual(methods().slice(-3), ['resources/read', 'prompts/get', 'resources/list'])
+})

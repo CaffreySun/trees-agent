@@ -553,11 +553,14 @@ test('独立工作区按项目和请求区分命令与 MCP 审批，展示发起
   await button(p, '资料复核').waitFor()
   const decisions: unknown[] = []
   const args = JSON.stringify({ q: '<b>test</b>' })
+  const refreshed = Promise.withResolvers<void>()
   await p.route('**/v1/desktop', async (route) => {
+    const afterBoth = decisions.length === 2
     const response = await route.fetch()
     const data = await response.json()
     data.spaces[0].approvals = ['command', 'external'].slice(0, 2 - decisions.length)
     await route.fulfill({ response, json: data })
+    if (afterBoth) refreshed.resolve()
   })
   await p.route('**/v1/approvals/*', async (route) => {
     const local = route.request().url().endsWith('/command')
@@ -598,6 +601,10 @@ test('独立工作区按项目和请求区分命令与 MCP 审批，展示发起
     { workspace, decision: { confirmed: true, id: 'tool-2', allow: false } },
     { workspace, decision: { confirmed: true, id: 'shell-1', allow: true } },
   ])
+  // The dialog closes before the directory refresh starts. Keep the host
+  // alive for that response and any other route handlers already running.
+  await refreshed.promise
+  await p.unrouteAll({ behavior: 'wait' })
 })
 
 test('工具历史区分内置 read 和两个服务的同名工具，外部结果按原文展示', async (t) => {

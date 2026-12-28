@@ -23,8 +23,8 @@ import type {
 } from '../protocol/mcp.ts'
 import { useT } from './i18n.tsx'
 import { McpName } from './McpName.tsx'
-import { type DefinitionTarget, Destination, Target } from './McpShared.tsx'
-import { Icon, Modal } from './ui.tsx'
+import { DefinitionModal, type DefinitionTarget, Target } from './McpShared.tsx'
+import { Icon } from './ui.tsx'
 
 type Field = { id: string; name: string; source: McpFields[string] }
 function fields(value?: McpFields): Field[] {
@@ -224,7 +224,8 @@ export function ServerEditor({
     Object.keys(values).length !== rows.length ||
     (validName && validTarget && !invalidDirectory && !isMcpConfig(config))
   return (
-    <Modal
+    <DefinitionModal
+      target={target}
       medium
       title={tr(
         repair ? 'mcp.repair' : isolated ? 'mcp.reenter' : server ? 'mcp.editTitle' : 'mcp.addTitle',
@@ -244,7 +245,6 @@ export function ServerEditor({
         await save({ config, ...(other && { otherScopeId: other.id }) })
       }}
     >
-      <Destination target={target} />
       {(server || repair) && <McpName name={server?.name ?? repair?.name ?? name} />}
       {scope === 'global' && <p className="muted">{tr('mcp.globalHint')}</p>}
       {isolated && <p className="mcp-warning">{tr('mcp.isolated')}</p>}
@@ -408,6 +408,6 @@ export function ServerEditor({
         <p className="negative">{tr(scope === 'global' ? 'mcp.changeGlobal' : 'mcp.changeProject')}</p>
       )}
       <p className="muted">{tr('mcp.addHint')}</p>
-    </Modal>
+    </DefinitionModal>
   )
 }

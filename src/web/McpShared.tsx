@@ -1,12 +1,12 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { hasMessage } from '../i18n/index.ts'
 import type { McpConfig, McpServer, McpView } from '../protocol/mcp.ts'
 import { describe, Fault } from './client.ts'
 import { useT } from './i18n.tsx'
 import { t } from './locale.ts'
 import { McpName } from './McpName.tsx'
-import { Icon } from './ui.tsx'
+import { Icon, Modal } from './ui.tsx'
 
 export function focusStep(element: HTMLElement | null) {
   element?.focus()
@@ -19,10 +19,33 @@ export function mcpFault(error: unknown) {
     : new Fault('mcp_connection_failed')
 }
 
+// The project messages for these codes suggest enabling a server or reducing
+// its tool list. Global settings only have definitions.
+export function describeGlobalMcp(error: unknown) {
+  const fault = mcpFault(error)
+  switch (fault.message) {
+    case 'read_only':
+      return t('mcp.globalRestricted')
+    case 'mcp_limit':
+      return t('mcp.globalLimit')
+    case 'mcp_unavailable':
+    case 'stale_grant':
+      return t('error.stale_mcp')
+    case 'mcp_connection_failed':
+      return t('mcp.globalFailure')
+    default:
+      return describe(fault)
+  }
+}
+
 // A successful POST confirms the action, but its list can predate a refresh
 // from another window. If a GET overlapped the write, reconcile with a new
 // read. Neither request's arrival order tells us which snapshot is newer.
-export function useMcpList(enabled: boolean, read: (signal: AbortSignal) => Promise<McpView>) {
+export function useMcpList(
+  enabled: boolean,
+  read: (signal: AbortSignal) => Promise<McpView>,
+  describeFailure = describe,
+) {
   const [view, show] = useState<McpView>()
   const [error, fail] = useState('')
   const latest = useRef<{ controller: AbortController; reload: () => void } | null>(null)
@@ -39,7 +62,7 @@ export function useMcpList(enabled: boolean, read: (signal: AbortSignal) => Prom
           fail('')
         },
         (error) => {
-          if (!controller.signal.aborted) fail(describe(mcpFault(error)))
+          if (!controller.signal.aborted) fail(describeFailure(mcpFault(error)))
         },
       )
     }
@@ -48,7 +71,7 @@ export function useMcpList(enabled: boolean, read: (signal: AbortSignal) => Prom
       latest.current?.controller.abort()
       latest.current = null
     }
-  }, [enabled, read])
+  }, [enabled, read, describeFailure])
 
   function beginWrite() {
     const before = latest.current
@@ -80,15 +103,43 @@ export type DefinitionTarget = { online: boolean } & (
 )
 export type DefinitionForm = (target: DefinitionTarget) => ReactNode
 
-export function Destination({ target }: { target: DefinitionTarget }) {
+export function DefinitionModal({
+  target,
+  onSubmit,
+  children,
+  ...props
+}: ComponentProps<typeof Modal> & { target: DefinitionTarget }) {
   const tr = useT()
-  return target.scope === 'global' ? (
-    <strong>{tr('mcp.definitions')}</strong>
-  ) : (
-    <div>
-      <strong>{tr('mcp.project')}</strong>
-      <p className="path">{target.directory}</p>
-    </div>
+  const [error, fail] = useState('')
+  useEffect(() => {
+    if (!onSubmit) fail('')
+  }, [onSubmit])
+  async function submit() {
+    fail('')
+    try {
+      return await onSubmit?.()
+    } catch (error) {
+      fail(describeGlobalMcp(error))
+      return false
+    }
+  }
+  return (
+    <Modal {...props} onSubmit={target.scope === 'global' && onSubmit ? submit : onSubmit}>
+      {target.scope === 'global' ? (
+        <strong>{tr('mcp.definitions')}</strong>
+      ) : (
+        <div>
+          <strong>{tr('mcp.project')}</strong>
+          <p className="path">{target.directory}</p>
+        </div>
+      )}
+      {children}
+      {onSubmit && error && (
+        <p role="alert" className="negative" tabIndex={-1} ref={focusStep}>
+          {error}
+        </p>
+      )}
+    </Modal>
   )
 }
 

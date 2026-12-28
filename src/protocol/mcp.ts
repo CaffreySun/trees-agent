@@ -102,6 +102,8 @@ export type McpOAuthRequest = McpRemember & {
   flowId: string
   confirmed: true
   clientId?: string
+  /** Exact authorization server issuer, including its path. Required with a client secret. */
+  issuer?: string
   clientSecret?: string
   scopes?: string[]
 }

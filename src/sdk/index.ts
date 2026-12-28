@@ -430,6 +430,15 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const life = lifecycle({ catalog, acquire, dispose, pathFor, notify })
   await life.recover()
   return {
+    // A standalone HTTP host has no workspace opener. Share its approved
+    // model connections, without borrowing this project's settings or tools.
+    openSettings: trusted
+      ? (changed: () => void) => {
+          requireThat(!closed, 'closed')
+          config.checkData()
+          return openServiceSettings(options, profiles, changed)
+        }
+      : undefined,
     mcp: {
       view: mcp.view,
       change: mcp.change,

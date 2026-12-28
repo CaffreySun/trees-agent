@@ -1,0 +1,371 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { type TestContext, test } from 'node:test'
+import { createWorkspaceOpener, openTrees } from '../../src/sdk/index.ts'
+import { serve } from '../../src/server/http.ts'
+import { managedProjects, projectPath } from '../../src/server/projects.ts'
+import { fixture } from '../support/completions.ts'
+import { books } from '../support/mcp.ts'
+
+type Target = { grant?: string; id?: string }
+async function setup(t: TestContext, mode: 'empty' | 'single' | 'sdk' | 'restricted', trusted = true) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-global-')))
+  const root = join(home, 'demo')
+  mkdirSync(root)
+  const options = {
+    home,
+    trusted,
+    allowEffect: mode === 'restricted' ? () => false : undefined,
+  }
+  if (mode !== 'empty') {
+    mkdirSync(join(root, '.trees'))
+    writeFileSync(join(root, '.trees', 'settings.json'), JSON.stringify({ model: 'override' }))
+    writeFileSync(join(root, 'AGENTS.md'), 'Private instructions')
+  }
+  const connections = (mode === 'empty' ? [] : ['fallback', 'override']).map((id) => ({
+    ...fixture,
+    id,
+    model: id,
+  }))
+  const open = createWorkspaceOpener({ ...options, connections })
+  const projects =
+    mode === 'empty' || mode === 'single'
+      ? await managedProjects(open, mode === 'empty' ? undefined : projectPath(root), 'write', {
+          single: mode === 'single',
+        })
+      : undefined
+  const server = projects
+    ? await serve(projects.initial?.app, { projects })
+    : await serve(await openTrees({ ...options, workspace: root, connections }))
+  t.after(async () => {
+    await server.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  const { origin } = server
+  async function client() {
+    let token = ''
+    const call = (path: string, body?: object, target?: Target, method = body ? 'POST' : 'GET') =>
+      fetch(origin + '/v1/' + path, {
+        method,
+        headers: {
+          origin,
+          authorization: 'Bearer ' + token,
+          'content-type': 'application/json',
+          ...(target?.grant ? { 'x-trees-grant': target.grant } : {}),
+          ...(target?.id ? { 'x-trees-workspace': target.id } : {}),
+        },
+        body: JSON.stringify(body),
+      })
+    token = (await (await call('pair', { ticket: new URL(server.issue()).hash.slice(6) })).json()).token
+    assert.ok(token)
+    return call
+  }
+  return { home, root, server, client }
+}
+
+test('全局 MCP 在空工作台只能维护定义，打开项目后仍不读取项目配置或发起连接', async (t) => {
+  const api = await books(t, () => 'unused')
+  const { home, root, server, client } = await setup(t, 'empty')
+  const call = await client()
+  const empty = (await server.desktop()).global
+  assert.ok(empty)
+  assert.equal((await server.desktop()).firstRun, true)
+  const initial = await call('global/mcp', undefined, empty)
+  assert.equal(initial.status, 200)
+  assert.deepEqual(await initial.json(), { servers: [] })
+  assert.equal((await call('global/mcp')).status, 409)
+  const scope = 'global'
+  const config = { name: '共享', transport: 'http', url: api.url }
+  const text = JSON.stringify({ mcpServers: { [config.name]: { type: 'http', url: api.url } } })
+  const preview = await (await call('global/mcp/preview', { scope, text }, empty)).json()
+  assert.deepEqual(preview.items[0].config, config)
+  const save = { kind: 'import', scope, confirmed: true, items: [{ config }] }
+  const saved = await (await call('global/mcp', save, empty)).json()
+  const [{ id, revision }] = saved.servers
+  assert.ok(id && revision)
+  assert.deepEqual(saved.servers, [{ ...config, scope, id, revision, status: 'disabled', tools: [] }])
+  assert.equal((await server.desktop()).firstRun, false)
+  assert.ok(!existsSync(join(home, '.trees', 'sessions')))
+  const project = await server.terminal(projectPath(root), 'write')
+  const current = (await server.desktop()).global
+  assert.ok(current)
+  assert.equal((await call('global/mcp', undefined, empty)).status, 409)
+  assert.equal((await call('global/mcp', undefined, project)).status, 409)
+  assert.equal((await call('global/mcp', undefined, { ...current, id: project.id })).status, 409)
+  assert.equal((await call('mcp', undefined, current)).status, 409)
+  const add = { kind: 'add', config, confirmed: true }
+  const local = await (await call('mcp', { ...add, otherScopeId: id }, project)).json()
+  const privateId = local.servers[0].id
+  assert.equal(local.servers[1].shadowedBy, privateId)
+  assert.deepEqual(await (await call('global/mcp', undefined, current)).json(), saved)
+  const again = await (await call('global/mcp/preview', { scope, text }, current)).json()
+  assert.deepEqual(again.items[0], { ...preview.items[0], conflictId: id })
+  const output = (ids: string[]) => call('global/mcp/export', { format: 'claude', ids }, current)
+  assert.equal((await output([id, privateId])).status, 422)
+  assert.deepEqual(JSON.parse((await (await output([id])).json()).text), JSON.parse(text))
+  const change = (input: object) => call('global/mcp', input, current)
+  const remove = { scope, id, revision, confirmed: true, kind: 'remove' }
+  for (const invalid of [
+    add,
+    { ...add, scope: 'project' },
+    { ...save, scope: 'project' },
+    { ...add, scope, token: 'synthetic' },
+    { ...remove, revision: undefined },
+    { ...remove, scope: undefined },
+    { ...remove, kind: 'edit', config, revision: undefined },
+    { ...remove, kind: 'enable' },
+    { ...remove, kind: 'test', token: 'synthetic' },
+    { ...remove, kind: 'policy', policy: { default: 'allow', tools: {}, readOnly: [] } },
+  ])
+    assert.deepEqual(await (await change(invalid)).json(), { code: 'invalid_mcp_config' })
+  assert.equal((await call('global/mcp/preview', { scope: 'project', text }, current)).status, 422)
+  for (const route of ['oauth', 'content', 'cancel'])
+    assert.equal(
+      (await call('global/mcp/' + route, { id, revision, confirmed: true }, current)).status,
+      404,
+    )
+  assert.equal((await change({ ...remove, id: privateId })).status, 422)
+  assert.equal((await change({ ...remove, revision: 'stale' })).status, 409)
+  assert.deepEqual(await (await call('global/mcp', undefined, current)).json(), saved)
+  const next = await (await change({ ...remove, kind: 'edit', config })).json()
+  const [edited] = next.servers
+  assert.notEqual(edited.id, id)
+  assert.notEqual(edited.revision, revision)
+  assert.equal((await change(remove)).status, 422)
+  assert.equal((await change({ ...save, items: [{ config, replaceId: id }] })).status, 409)
+  assert.deepEqual(
+    await (await change({ ...remove, id: edited.id, revision: edited.revision })).json(),
+    { servers: [] },
+  )
+  const retained = await (await call('mcp', undefined, project)).json()
+  assert.deepEqual(
+    retained.servers.map((row: { id: string }) => row.id),
+    [privateId],
+  )
+  assert.deepEqual(api.methods, [])
+})
+
+test('独立前台与 SDK 服务的全局模型忽略项目覆盖，设置变更在原项目和其他窗口立即可见', async (t) => {
+  for (const mode of ['single', 'sdk'] as const) {
+    const { root, server, client } = await setup(t, mode)
+    const call = await client()
+    const other = await client()
+    const {
+      spaces: [project],
+      global,
+    } = await server.desktop()
+    assert.ok(global?.grant)
+    assert.notEqual(project.grant, global.grant)
+    assert.equal(global.scope, 'global')
+    assert.deepEqual([global.model, global.source, global.explicitGlobal], ['fallback', 'global', false])
+    assert.deepEqual([project.model, project.source], ['override', 'project'])
+    assert.notEqual(project.version, global.version)
+    for (const key of [
+      'id',
+      'root',
+      'directory',
+      'skills',
+      'instructions',
+      'access',
+      'readOnly',
+      'allowShell',
+    ])
+      assert.equal(Object.hasOwn(global, key), false)
+    const version = global.version
+    const invalid = { model: null, source: 'project', version }
+    assert.equal((await call('global/default', invalid, global, 'PUT')).status, 404)
+    for (const route of ['sessions', 'mcp', 'browse', 'workspaces', 'desktop']) {
+      assert.equal(
+        (await call('global/' + route, undefined, global)).status,
+        route === 'mcp' ? 200 : 404,
+      )
+      assert.equal((await call(route, undefined, global)).status, 409)
+    }
+    const add = {
+      kind: 'add',
+      scope: 'global',
+      confirmed: true,
+      config: {
+        name: 'shared',
+        transport: 'http',
+        url: 'https://example.org/mcp',
+      },
+    }
+    assert.equal((await call('mcp', add, { ...global, id: project.id })).status, 409)
+    assert.equal((await call('global/mcp', add, global)).status, 200)
+    assert.equal((await (await other('mcp', undefined, project)).json()).servers[0].scope, 'global')
+    const save = { model: 'fallback', source: 'global', version }
+    const changed = await (await call('global/default', save, global, 'PUT')).json()
+    assert.equal(changed.explicitGlobal, true)
+    assert.equal(changed.source, 'global')
+    assert.equal((await other('global/default', save, global, 'PUT')).status, 409)
+    const language = { value: 'en', revision: 0 }
+    assert.equal((await call('global/language', language, global, 'PUT')).status, 200)
+    const current = await (await other('desktop')).json()
+    assert.deepEqual(current.global.language, { value: 'en', revision: 1 })
+    const [space] = current.spaces
+    assert.deepEqual([space.source, space.model, space.globalModel], ['project', 'override', 'fallback'])
+    assert.deepEqual(JSON.parse(readFileSync(join(root, '.trees', 'settings.json'), 'utf8')), {
+      model: 'override',
+    })
+    const follow = { model: null, source: 'project', version: space.version }
+    const result = await (await other('default', follow, space, 'PUT')).json()
+    assert.deepEqual([result.model, result.source], ['fallback', 'global'])
+    assert.equal((await server.desktop()).global?.version, current.global.version)
+    const connection = { ...fixture, id: 'new', model: 'extra', confirmed: true }
+    assert.equal((await call('global/connections', connection, global)).status, 200)
+    assert.ok((await server.desktop()).spaces[0].connections.some((c) => c.id === 'new' && c.available))
+  }
+})
+
+test('全局只读取本数据目录的既有定义，隔离旧明文凭据，修复前不改写文件', async (t) => {
+  const { home, server, client } = await setup(t, 'empty')
+  const isolated = await setup(t, 'empty')
+  const call = await client()
+  const other = await isolated.client()
+  const file = join(home, '.trees', 'mcp-global.json')
+  const id = randomUUID()
+  const unsafe = {
+    name: 'legacy',
+    transport: 'stdio',
+    command: 'private',
+    args: ['--token', 'synthetic'],
+  }
+  const original = JSON.stringify([{ id, config: unsafe }])
+  writeFileSync(file, original)
+  const { global } = await server.desktop()
+  const separate = (await isolated.server.desktop()).global
+  assert.ok(global && separate)
+  const view = await (await call('global/mcp', undefined, global)).json()
+  const [row] = view.servers
+  assert.ok(row.revision)
+  assert.deepEqual(row, {
+    id,
+    revision: row.revision,
+    name: 'legacy',
+    scope: 'global',
+    transport: 'stdio',
+    command: '',
+    args: [],
+    invalidDefinition: true,
+    status: 'disabled',
+    tools: [],
+  })
+  assert.equal((await other('global/mcp', undefined, global)).status, 409)
+  assert.deepEqual(await (await other('global/mcp', undefined, separate)).json(), { servers: [] })
+  const attemptedExport = await call('global/mcp/export', { ids: [id], format: 'codex' }, global)
+  assert.deepEqual(await attemptedExport.json(), { code: 'invalid_mcp_config' })
+  assert.equal(readFileSync(file, 'utf8'), original)
+  const config = { name: 'legacy', transport: 'http', url: 'https://example.org/mcp' }
+  const edit = { kind: 'edit', scope: 'global', id, revision: row.revision, confirmed: true, config }
+  const changed = await (await call('global/mcp', edit, global)).json()
+  const [fixed] = changed.servers
+  assert.notEqual(fixed.id, id)
+  assert.equal(fixed.status, 'disabled')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), [{ id: fixed.id, config }])
+  assert.deepEqual(await (await other('global/mcp', undefined, separate)).json(), { servers: [] })
+  assert.equal(existsSync(join(isolated.home, '.trees', 'mcp-global.json')), false)
+})
+
+test('受限 SDK 不获得 MCP 权限，未信任项目不签发全局授权', async (t) => {
+  for (const mode of ['sdk', 'single', 'restricted'] as const) {
+    const trusted = mode === 'restricted'
+    const { home, server, client } = await setup(t, mode, trusted)
+    const call = await client()
+    const {
+      global,
+      spaces: [project],
+    } = await server.desktop()
+    const desktop = await (await call('desktop')).json()
+    assert.equal(desktop.spaces[0].id, project.id)
+    assert.equal(Object.hasOwn(desktop, 'global'), trusted)
+    if (trusted) assert.ok(global)
+    else {
+      assert.equal(global, undefined)
+      assert.equal(server.app?.openSettings, undefined)
+      assert.equal((await call('global/presets', undefined, project)).status, 409)
+      for (const path of ['language', 'appearance'])
+        assert.equal((await call(path, undefined, project)).status, 403)
+    }
+    assert.deepEqual(await (await call('mcp', undefined, project)).json(), {
+      code: trusted ? 'read_only' : 'untrusted_workspace',
+    })
+    const add = {
+      kind: 'add',
+      confirmed: true,
+      scope: 'global',
+      config: {
+        transport: 'http',
+        name: 'example',
+        url: 'https://example.org/mcp',
+      },
+    }
+    assert.deepEqual(await (await call('global/mcp', add, global)).json(), {
+      code: trusted ? 'read_only' : 'stale_grant',
+    })
+    assert.equal(existsSync(join(home, '.trees', 'mcp-global.json')), false)
+  }
+})
+
+test('保存全局本地命令需要确认且不执行，项目侧只读和命令权限分别校验，重开拒绝旧授权', async (t) => {
+  const { home, root, server, client } = await setup(t, 'empty')
+  const call = await client()
+  const other = await client()
+  const marker = join(home, 'unexpected.txt')
+  const config = {
+    name: 'local',
+    transport: 'stdio',
+    command: process.execPath,
+    args: ['-e', "require('node:fs').writeFileSync(" + JSON.stringify(marker) + ",'started')"],
+  }
+  const add = { kind: 'add', scope: 'global', config, confirmed: true }
+  const { global } = await server.desktop()
+  assert.ok(global)
+  for (const invalid of [
+    { ...add, confirmed: false },
+    { ...add, config: { ...config, args: ['--token', 'synthetic'] } },
+    { ...add, config: { ...config, env: { API_KEY: { kind: 'literal', value: 'synthetic' } } } },
+  ])
+    assert.deepEqual(await (await call('global/mcp', invalid, global)).json(), {
+      code: 'invalid_mcp_config',
+    })
+  const saved = await (await call('global/mcp', add, global)).json()
+  const [local] = saved.servers
+  assert.equal(local.status, 'disabled')
+  assert.deepEqual(JSON.parse(readFileSync(join(home, '.trees', 'mcp-global.json'), 'utf8')), [
+    { id: local.id, config },
+  ])
+  const locked = await server.terminal(projectPath(root), 'locked')
+  const start = { kind: 'enable', id: local.id, confirmed: true }
+  assert.deepEqual(await (await call('mcp', start, locked)).json(), { code: 'read_only' })
+  const write = await server.terminal(projectPath(root), 'write')
+  assert.deepEqual(await (await call('mcp', { kind: 'add', config, confirmed: true }, write)).json(), {
+    code: 'shell_disabled',
+  })
+  for (const kind of ['enable', 'test'])
+    assert.deepEqual(await (await call('mcp', { ...start, kind }, write)).json(), {
+      code: 'shell_disabled',
+    })
+  assert.equal((await other('workspaces/close', { confirmed: true }, write)).status, 200)
+  const reopened = await server.terminal(projectPath(root), 'trusted')
+  assert.equal(reopened.id, write.id)
+  assert.notEqual(reopened.grant, write.grant)
+  assert.equal((await call('mcp', start, write)).status, 409)
+  const old = { kind: 'add', config: { ...config, name: 'late' }, confirmed: true }
+  assert.equal((await call('mcp', old, write)).status, 409)
+  const now = await (await other('mcp', undefined, reopened)).json()
+  assert.equal(now.servers.length, 1)
+  assert.equal(now.servers[0].status, 'disabled')
+  assert.equal(existsSync(marker), false)
+})

@@ -106,7 +106,15 @@ test('空工作台能先配置全局模型和外观，不能借此访问文件�
   const project = await server.terminal(projectPath(root))
   assert.equal(project.connections[0].id, 'example')
   assert.equal(project.connections[0].available, true)
-  assert.equal((await desktop()).global, undefined)
+  const opened = (await desktop()).global
+  assert.ok(opened?.grant)
+  assert.equal(opened.scope, 'global')
+  assert.notEqual(opened.grant, grant)
+  assert.notEqual(opened.grant, project.grant)
+  assert.equal((await call('global/presets', opened.grant)).status, 200)
+  assert.equal((await call('global/browse', opened.grant)).status, 404)
+  assert.equal((await call('global/sessions', opened.grant)).status, 404)
+  assert.equal((await call('browse', opened.grant)).status, 409)
   assert.equal((await call('global/presets', grant)).status, 409)
   assert.equal((await call('global/presets', project.grant)).status, 409)
   const response = await fetch(origin + '/v1/workspaces/close', {
@@ -124,6 +132,8 @@ test('空工作台能先配置全局模型和外观，不能借此访问文件�
   const again = (await desktop()).global
   assert.equal((await desktop()).firstRun, false)
   assert.notEqual(again.grant, grant)
+  assert.notEqual(again.grant, opened.grant)
+  assert.equal((await call('global/presets', opened.grant)).status, 409)
   assert.equal(again.connections[0].available, true)
   assert.equal((await call('global/presets', grant)).status, 409)
   assert.equal((await call('global/presets', again.grant)).status, 200)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import type { ServerResponse } from 'node:http'
 import { type TestContext, test } from 'node:test'
-import { TreesError } from '../../src/core/ledger.ts'
+import { fingerprint, TreesError } from '../../src/core/ledger.ts'
 import type { McpSelection } from '../../src/protocol/mcp.ts'
 import { connectMcp } from '../../src/sdk/mcp-client.ts'
 import { HttpTransport } from '../../src/sdk/mcp-transport-http.ts'
@@ -194,6 +194,74 @@ for (const legacy of [false, true]) {
     }
   })
 }
+
+test('仅破坏性提示或输出结构变化也要更换完整工具指纹，公开工具和调用保持隔离', async (t) => {
+  const definition = {
+    ...tool,
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    outputSchema: { type: 'object', properties: { note: { type: 'string' } } },
+  }
+  const { target, log } = await library(
+    t,
+    (r) => {
+      if (r.method === 'tools/list') return { tools: [definition] }
+    },
+    { tools: {} },
+  )
+  const client = await connectMcp(target, options())
+  t.after(() => client.close())
+  const key = () => client.toolFingerprint(tool.name)
+  const visible = [{ ...tool, readOnlyHint: true }]
+  const original = key()
+  assert.equal(original, fingerprint(definition))
+  assert.deepEqual(client.tools, visible)
+
+  definition.annotations.destructiveHint = true
+  await client.refresh(signal())
+  const changed = key()
+  assert.notEqual(changed, original)
+  assert.equal(changed, fingerprint(definition))
+  assert.deepEqual(client.tools, visible)
+
+  definition.outputSchema.properties.note.type = 'number'
+  await client.refresh(signal())
+  const current = key()
+  assert.notEqual(current, changed)
+  assert.equal(current, fingerprint(definition))
+  definition.annotations = { destructiveHint: true, readOnlyHint: true }
+  await client.refresh(signal())
+  assert.equal(key(), current)
+  const copy = client.tools[0]
+  copy.name = 'changed'
+  copy.inputSchema.properties.doc['x-mcp-header'] = 'changed'
+  assert.deepEqual(client.tools, visible)
+  assert.equal(key(), current)
+  assert.throws(() => client.toolFingerprint(copy.name), fails('stale_mcp'))
+  assert.deepEqual(await client.call(tool.name, { doc: 'A' }, signal()), { text: 'doc A' })
+  assert.equal(log.at(-1)?.headers['mcp-param-doc'], 'A')
+  assert.equal(key(), current)
+})
+
+test('刷新到最后一项才失败时保留旧工具指纹，整轮成功才替换并移除旧名称', async (t) => {
+  let next = false
+  let broken = false
+  const { target } = await library(t, (r) => {
+    if (r.method === 'tools/list' && next) return { tools: [{ ...tool, name: 'new' }] }
+    if (r.method === 'prompts/list' && broken) return { prompts: [prompt, prompt] }
+  })
+  const client = await connectMcp(target, options())
+  t.after(() => client.close())
+  const original = client.toolFingerprint(tool.name)
+  next = true
+  broken = true
+  await assert.rejects(client.refresh(signal()), fails('mcp_invalid_response'))
+  assert.equal(client.toolFingerprint(tool.name), original)
+  assert.throws(() => client.toolFingerprint('new'), fails('stale_mcp'))
+  broken = false
+  await client.refresh(signal())
+  assert.equal(client.toolFingerprint('new'), fingerprint({ ...tool, name: 'new' }))
+  assert.throws(() => client.toolFingerprint(tool.name), fails('stale_mcp'))
+})
 
 test('只实现一种资源清单时支持缺少的可选方法，第二页丢失不能当作空清单', async (t) => {
   for (const method of ['resources/list', 'resources/templates/list']) {

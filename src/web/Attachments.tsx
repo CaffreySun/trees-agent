@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react'
 import { type ClipboardEvent, type DragEvent, useEffect, useReducer, useRef, useState } from 'react'
+import { maxAttachments } from '../core/attachments.ts'
 import type { Attachment, AttachmentKind, Input } from '../core/index.ts'
 import { attachmentBlob, describe, uploadAttachment } from './client.ts'
 import { useT } from './i18n.tsx'
@@ -25,7 +26,6 @@ import {
 import type { Space } from './types.ts'
 import { Icon, Modal, TextArea, useDialogs, useSite } from './ui.tsx'
 
-export const maxAttachments = 20
 export function messageSize({ text, attachments }: Input) {
   const chars = t('composer.chars', { count: Array.from(text).length })
   if (!attachments?.length) return chars

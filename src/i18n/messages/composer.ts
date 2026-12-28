@@ -138,7 +138,7 @@ const en = {
   'composer.queue.unit.bytes': 'bytes',
   'composer.queue.unit.tokens': 'tokens',
   'composer.queue.referenceHint':
-    'Only the reference to the first message is written into the context; the full original is kept. The Agent reads it page by page, so receiving a reference doesn’t mean it has been read or carried out.',
+    'The first message keeps its attachments. The agent gets a reference to the full text and can read it in pages. Accepting the reference does not mean the agent has read it or completed the task.',
   'composer.queue.processPrefix': 'Process from the head of the queue',
   'composer.queue.prefixOption': {
     one: 'First {count} message',
@@ -572,7 +572,7 @@ const zhCN: Record<ComposerKey, Message> = {
   'composer.queue.unit.bytes': '字节',
   'composer.queue.unit.tokens': 'token',
   'composer.queue.referenceHint':
-    '只将第一条消息的引用写入上下文，完整原文仍保留。Agent 需要按页读取，接收引用不代表已读完或已执行。',
+    '第一条消息的附件会随消息一起交付，正文保留完整原文并按引用写入。Agent 需要按页读取，接收引用不代表已读完或已执行。',
   'composer.queue.processPrefix': '本次从队首处理',
   'composer.queue.prefixOption': '前 {count} 条',
   'composer.queue.remaining': '剩余 {count} 条仍排队，后面的补充要求不会进入本轮。',

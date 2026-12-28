@@ -81,4 +81,10 @@ npm run verify:fix -- 7290397 f8b3862 test/web/mcp-workbench.test.ts:484 "OAuth 
 | 只比较工具摘要会漏掉权限变化 | [项目回归](../../test/integration/mcp-project.test.ts)仅改变破坏性提示和输出结构。刷新后两项工具都须询问，拒绝后各执行零次，未变工具按原许可执行一次。另在真实审批队列中推进模拟时钟，五分钟到期后迟到批准无效，服务收到零次调用。 |
 | OAuth 失败后同一弹窗仍用旧版本 | `npm run test:web` 的[工作台回归](../../test/web/mcp-workbench.test.ts)用回环授权方触发发现失败和回调失败，原弹窗再次授权成功，退出后焦点回到服务。另由 `npm run test:service` 的[项目路由回归](../../test/service/projects.test.ts)核对授权方、取消和降权。 |
 
+另在 `npm run test:service` 中用两个配对窗口核对已记住的 OAuth 授权。让回环授权方暂时不支持 PKCE，重新授权失败后恢复支持并解锁。旧版已解锁仍显示失败。修复后只在同一目标恢复原授权时清除对应错误，服务保持停用，解锁不产生网络请求。错误口令、仅解锁请求头或其他窗口的过期操作均不能代替恢复授权。显式退出时，回环服务分别收到一次刷新令牌撤销和一次访问令牌撤销。
+
+```sh
+npm run verify:fix -- 98a6b79 03cbfb4 test/service/projects.test.ts:1169 "OAuth 重新授权失败后，只有解锁同一目标的原授权才清除错误，不自动连接或覆盖另一窗口的选择"
+```
+
 上述结果仅说明 Windows 上列出的场景。没有登录真实第三方账户，未验证付费模型行为。

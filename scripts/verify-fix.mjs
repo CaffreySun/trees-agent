@@ -37,17 +37,20 @@ async function check(cwd, group, file, line, name, before) {
     throw Error('Expected exactly one executed top-level test. Check its name, imports and environment.')
   const error = result.details.error
   if (before) {
-    const frame = error?.cause?.stack?.split('\n').find((s) => s.trimStart().startsWith('at '))
+    // node:test transfers errors across processes, losing the AssertionError prototype.
+    const cause = error?.cause
+    const assertion =
+      error?.failureType === 'testCodeFailure' &&
+      cause?.name === 'AssertionError' &&
+      cause.code === 'ERR_ASSERTION' &&
+      typeof cause.operator === 'string' &&
+      typeof cause.generatedMessage === 'boolean'
+    const frame = cause?.stack?.split('\n').find((s) => s.trimStart().startsWith('at '))
     const actual = frame?.split(pathToFileURL(path).href + ':')[1]?.match(/^\d+(?=:)/)?.[0]
-    if (
-      counts.failed !== 1 ||
-      error?.failureType !== 'testCodeFailure' ||
-      error.cause?.code !== 'ERR_ASSERTION' ||
-      actual !== line
-    ) {
+    if (counts.failed !== 1 || !assertion || actual !== line) {
       const reason = !error
         ? 'test passed'
-        : error.cause?.code === 'ERR_ASSERTION' && actual
+        : assertion && actual
           ? 'assertion failed at line ' + actual
           : 'unexpected error or hook failure'
       throw Error('Baseline did not fail at the specified assertion (' + reason + ').')

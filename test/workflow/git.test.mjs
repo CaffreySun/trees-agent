@@ -21,6 +21,8 @@ const source = [
   "test('duplicate', () => assert.ok(fixed))",
   "test('duplicate', () => assert.ok(fixed))",
   "test('hook', t => { t.after(() => assert.ok(!fixed)); assert.ok(fixed) })",
+  "test('code only', () => { if (!fixed) throw Object.assign(Error(), { code: 'ERR_ASSERTION' }) })",
+  "test('name and code', () => { if (!fixed) throw Object.assign(Error(), { name: 'AssertionError', code: 'ERR_ASSERTION' }) })",
 ].join('\n')
 
 function repository(t) {
@@ -102,6 +104,8 @@ test('replay accepts only the expected assertion and a clean pass of the same te
     ['todo', 10],
     ['duplicate', 11],
     ['hook', 13],
+    ['code only', 14],
+    ['name and code', 15],
   ]) {
     const failure = replay(name, line, after)
     assert.equal(failure.status, 1, name)

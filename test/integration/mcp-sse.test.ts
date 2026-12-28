@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http'
 import { type TestContext, test } from 'node:test'
-import { Client } from '@modelcontextprotocol/client'
 import { TreesError } from '../../src/core/ledger.ts'
+import { connectMcp } from '../../src/sdk/mcp-client.ts'
 import { SseTransport } from '../../src/sdk/mcp-transport-sse.ts'
 import { type Request, reply, tool } from '../support/mcp-client-server.ts'
 
@@ -89,15 +89,20 @@ async function legacy(t: TestContext, endpoint = path) {
 
 test('旧式 SSE 在同一挂载路径完成双端点握手，携带授权，断开不重连', async (t) => {
   const api = await legacy(t)
-  const client = new Client({ name: 'trees', version: '1' }, { versionNegotiation: { mode: 'legacy' } })
-  await client.connect(api.transport, { timeout: 5000 })
+  let disconnected = 0
+  const client = await connectMcp(api.transport, {
+    signal: AbortSignal.timeout(5000),
+    onDisconnect() {
+      disconnected++
+    },
+  })
   assert.deepEqual(
-    (await client.listTools()).tools.map((x) => x.name),
+    client.tools.map((x) => x.name),
     ['readDoc'],
   )
   api.respond('合成结果')
-  const result = await client.callTool({ name: 'readDoc', arguments: { doc: 'example' } })
-  assert.deepEqual(result.content, [{ type: 'text', text: '合成结果' }])
+  const result = await client.call('readDoc', { doc: 'example' }, AbortSignal.timeout(5000))
+  assert.equal(result.text, '合成结果')
   assert.deepEqual(
     api.log.map((x) => x.rpc?.method ?? x.method),
     ['GET', 'initialize', 'notifications/initialized', 'tools/list', 'tools/call'],
@@ -108,11 +113,12 @@ test('旧式 SSE 在同一挂载路径完成双端点握手，携带授权，断
     assert.equal(item.headers['x-service-key'], secret)
   }
   api.respond('')
-  const started = client.callTool({ name: 'readDoc', arguments: { doc: 'second' } })
+  const started = client.call('readDoc', { doc: 'second' }, AbortSignal.timeout(5000))
   await t.waitFor(() => assert.equal(api.log.length, 6))
   api.disconnect()
-  await assert.rejects(started)
+  await assert.rejects(started, { code: 'mcp_disconnected' })
   await api.closed
+  assert.equal(disconnected, 1)
   await assert.rejects(api.transport.send(message(10)), { code: 'mcp_disconnected' })
   assert.equal(api.log.length, 6)
 })

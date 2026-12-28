@@ -218,6 +218,37 @@ test('只实现一种资源清单时支持缺少的可选方法，第二页丢�
   }
 })
 
+test('显式旧式 SSE 必须先初始化，不能向只接受旧握手的服务发送发现探测', async (t) => {
+  // Exercise the protocol choice independently of the two-endpoint HTTP binding.
+  class LegacyTransport extends HttpTransport {
+    override readonly legacySse = true
+  }
+  const { target, methods } = await library(
+    t,
+    (r, res) => {
+      if (r.method === 'server/discover') {
+        res.writeHead(202).end()
+        return 'handled'
+      }
+    },
+    { prompts: {} },
+    true,
+  )
+  const transport = new LegacyTransport(target.url)
+  t.after(() => transport.close())
+  try {
+    const client = await connectMcp(transport, options())
+    assert.equal((await client.read(review, signal())).text, '复核材料')
+  } finally {
+    assert.deepEqual(methods(), [
+      'initialize',
+      'notifications/initialized',
+      'prompts/list',
+      'prompts/get',
+    ])
+  }
+})
+
 test('模板分项编码路径与查询值，复用变量，前缀不切断多字节字符', async (t) => {
   const cases: [string, Record<string, string>, string][] = [
     ['{x,y}', { x: 'a/b', y: '?#&=!' }, 'a%2Fb,%3F%23%26%3D%21'],
@@ -559,4 +590,43 @@ test('装配后的 stdio 传输可独立提供提示，简易入口不静默丢�
   ])
     await assert.rejects(connectMcp(config, options()), fails('invalid_mcp_config'))
   assert.deepEqual(methods(), [])
+})
+
+test('现行 HTTP 在读取资源和获取提示时镜像 URI 与原始提示名', async (t) => {
+  const { target, log } = await library(t)
+  const client = await connectMcp(target, options())
+  t.after(() => client.close())
+  await client.read(read, signal())
+  await client.read(review, signal())
+  const encoded = '=?base64?' + Buffer.from(prompt.name).toString('base64') + '?='
+  assert.deepEqual(
+    log.slice(-2).map(({ headers }) => [headers['mcp-method'], headers['mcp-name']]),
+    [
+      ['resources/read', uri],
+      ['prompts/get', encoded],
+    ],
+  )
+})
+
+test('简易 HTTP Bearer 入口拒绝资源、提示正文和清单中的凭据回显', async (t) => {
+  let echoList = false
+  const { target, methods } = await library(
+    t,
+    (r) => {
+      if (r.method === 'resources/read') return { contents: [{ uri, text: secret }] }
+      if (r.method === 'prompts/get')
+        return { messages: [{ role: 'user', content: { type: 'text', text: secret } }] }
+      if (r.method === 'resources/list' && echoList)
+        return { resources: [{ ...resource, description: secret }] }
+    },
+    { resources: {}, prompts: {} },
+  )
+  const client = await connectMcp(target, { ...options(), token: secret })
+  t.after(() => client.close())
+  await assert.rejects(client.read(read, signal()), fails('mcp_invalid_response'))
+  await assert.rejects(client.read(review, signal()), fails('mcp_invalid_response'))
+  echoList = true
+  await assert.rejects(client.refresh(signal()), fails('mcp_invalid_response'))
+  assert.deepEqual(client.catalog.resources, [resource])
+  assert.deepEqual(methods().slice(-3), ['resources/read', 'prompts/get', 'resources/list'])
 })

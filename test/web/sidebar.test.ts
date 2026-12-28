@@ -126,6 +126,43 @@ test('未选中会话同时提示执行和异常，包含隐藏分支，完成�
   await current.getByRole('img', { name: '1 个分支等待中', exact: true }).waitFor()
 })
 
+test('未选中会话的手动压缩从等待转为失败，重试成功后清除会话警示', async (t) => {
+  const hold = Promise.withResolvers<Response>()
+  const { app, window } = await bench(t, (_, i) => (i === 1 ? hold.promise : frames('正常回执')))
+  const a = await app.sessions.create({ name: '后台压缩' })
+  const branch = a.initialBranchId
+  await a.send({ to: branch, text: '检查材料' })
+  await a.idle()
+  const [first] = await a.history({ current: branch })
+  await app.sessions.create({ name: '正在编辑' })
+  const p = await window()
+  const row = button(p, '后台压缩')
+  await row.waitFor()
+  const { operationId } = await a.control({
+    kind: 'replace',
+    branch,
+    mode: 'summary',
+    range: { view: first.source, firstSegment: first.segment, lastSegment: first.segment },
+    guard: await a.guard(branch, 'replace'),
+  })
+  try {
+    await row.getByRole('img', { name: '1 个分支等待中', exact: true }).waitFor()
+  } finally {
+    hold.resolve(new Response('bad', { status: 400 }))
+  }
+  await a.idle()
+  await row.getByRole('img', { name: '1 个分支需要处理', exact: true }).waitFor()
+  await a.control({
+    kind: 'retryJob',
+    branch,
+    jobId: operationId,
+    guard: await a.guard(branch, 'retryJob', operationId),
+  })
+  await a.idle()
+  await row.getByRole('img').waitFor({ state: 'hidden' })
+  assert.equal(await p.locator('.session-row.here').innerText(), '正在编辑')
+})
+
 test('键盘置顶跨窗口与刷新同步，不切换会话，取消后按原顺序排列', async (t) => {
   const { app, window } = await bench(t)
   for (const name of ['方案甲', '方案乙', '项目丙']) await app.sessions.create({ name })

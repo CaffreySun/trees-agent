@@ -211,6 +211,16 @@ test('Agent 凭原 ID 转发图片、文本和二进制文件，分叉可只发�
   calls.push(
     { name, id: 'foreign', args: { to, message: { attachments: [foreign.id] } } },
     { name, id: 'duplicate', args: { to, message: { attachments: [note.id, note.id] } } },
+    {
+      name,
+      id: 'tooMany',
+      args: { to, message: { attachments: Array.from({ length: 21 }, (_, i) => 'file-' + i) } },
+    },
+    {
+      name: 'fork_trees_branch',
+      id: 'invalidFork',
+      args: { from, name: '无效分支', task: { attachments: [note.id, foreign.id] } },
+    },
     { name, id: 'send', args: { to, message: { text: '核对', attachments: ids } } },
     {
       name: 'fork_trees_branch',
@@ -223,6 +233,7 @@ test('Agent 凭原 ID 转发图片、文本和二进制文件，分叉可只发�
   const snapshot = await s.snapshot()
   const fork = snapshot.branches.find((b) => b.name === '截图')
   assert.ok(fork)
+  assert.equal(snapshot.branches.length, 3)
   assert.deepEqual((await s.history({ current: fork.id }))[0].attachments, [image])
   const pending = snapshot.branches.find((b) => b.id === to)?.queue
   assert.equal(pending?.length, 1)
@@ -233,6 +244,8 @@ test('Agent 凭原 ID 转发图片、文本和二进制文件，分叉可只发�
   const outputs = (await s.history({ current: source })).flatMap((r) => r.calls ?? [])
   assert.match(outputs.find((c) => c.id === 'foreign')?.text ?? '', /invalid_attachment/)
   assert.match(outputs.find((c) => c.id === 'duplicate')?.text ?? '', /expected unique items/)
+  assert.match(outputs.find((c) => c.id === 'tooMany')?.text ?? '', /expected at most 20/)
+  assert.match(outputs.find((c) => c.id === 'invalidFork')?.text ?? '', /invalid_attachment/)
   await s.control({ kind: 'drain', branch: to, guard: await s.guard(to, 'drain') })
   await s.idle()
   assert.equal((await s.delivery(id)).state, 'written')

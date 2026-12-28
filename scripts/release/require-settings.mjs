@@ -1,22 +1,26 @@
 import { appendFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+const required = ['entry', 'catalog', 'matrix', 'sources', 'grant', 'late', 'context']
+
 // Node counts an empty test file as a passing process. Only a real test run
 // emits a file summary before the aggregate summary.
 export default async function* requireSettings(source) {
   const file = 'test/web/settings-scope.test.ts'
   let summary
-  // Keep all six workbench scenarios even if a file or name filter changes.
-  const executed = new Set()
+  const executed = []
   for await (const { type, data } of source) {
     if (!data.file || resolve(data.file) !== resolve(file)) continue
     if (type === 'test:summary') summary = data
-    if (type === 'test:pass' && data.details.type === 'test' && !data.skip && !data.todo)
-      executed.add(data.name)
+    if (type !== 'test:pass' || data.nesting || data.details.type !== 'test' || data.skip || data.todo)
+      continue
+    const id = /^\[settings:([a-z]+)\] \S/.exec(data.name)?.[1]
+    if (id) executed.push(id)
   }
+  const invalid = required.filter((id) => executed.filter((item) => item === id).length !== 1)
   const { tests, passed, failed, cancelled, skipped, todo } = summary?.counts ?? {}
   if (
-    executed.size < 6 ||
+    invalid.length ||
     !summary?.success ||
     !tests ||
     passed !== tests ||
@@ -26,12 +30,8 @@ export default async function* requireSettings(source) {
     todo
   ) {
     process.exitCode = 1
-    yield file +
-      ' requires at least six distinct passes and no skips, cancellations or pending tests. Passed ' +
-      executed.size +
-      ' of ' +
-      (tests ?? 0) +
-      '\n'
+    yield file + ' must pass without skips, cancellations or pending tests.\n'
+    if (invalid.length) yield 'Missing or repeated settings scenarios: ' + invalid.join(', ') + '\n'
     return
   }
   yield file + ' passed ' + passed + ' tests\n'

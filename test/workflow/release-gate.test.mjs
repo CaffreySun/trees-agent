@@ -69,7 +69,9 @@ test('the actual web runner rejects missing, empty, skipped, todo and failed set
     copyFileSync(file, join(cwd, file))
   writeFileSync(join(cwd, 'package.json'), '{"type":"module"}')
   const prefix = "import {test} from 'node:test'\n"
-  const pass = "for (let i = 0; i < 6; i++) test('case ' + i, () => {})\n"
+  const pass = ['entry', 'catalog', 'matrix', 'sources', 'grant', 'late', 'context']
+    .map((id) => "test('[settings:" + id + '] ' + id + " case', () => {})\n")
+    .join('')
   writeFileSync(join(cwd, 'test/web/other.test.ts'), prefix + pass)
   const file = join(cwd, 'test/web/settings-scope.test.ts')
   const args = scripts['test:web:required'].split(' -- ')[1].split(' ')
@@ -80,13 +82,17 @@ test('the actual web runner rejects missing, empty, skipped, todo and failed set
     [undefined, false],
     ['', false],
     ["import './other.test.ts'", false],
-    [prefix + pass.replace('i < 6', 'i < 5'), false],
-    [prefix + pass.replace("'case ' + i", "'duplicate'"), false],
+    [prefix + pass.replace('[settings:context] context case', 'unrelated'), false],
+    [prefix + pass.replace('[settings:grant]', '[settings:entry]'), false],
+    [prefix + pass + "test('[settings:entry] different title', () => {})", false],
+    [prefix + pass.replace('[settings:catalog] ', '[settings:catalog]'), false],
+    [prefix + pass.replace(/\[settings:\w+\] \w+ case/g, 'duplicate'), false],
     [prefix + "test.skip('skip', () => {})", false],
     [prefix + pass + "test('partial', t => t.skip())", false],
     [prefix + pass + "test.todo('later')", false],
     [prefix + pass + "test('failure', () => {throw Error()})", false],
     [prefix + pass, true],
+    [prefix + pass + "test('[settings:future] 新增场景', () => {})", true],
   ]) {
     if (source !== undefined) writeFileSync(file, source)
     writeFileSync(output, '')

@@ -123,6 +123,94 @@ test('整批刚好能放下一次写入；队列自身超限只可明确确认�
   await tree.close()
 })
 
+test('分支直接投递的附件数量、单文件大小和重复 ID 在入队前检查', async (t) => {
+  const tree = await createTreesCore({
+    model: 'fixture',
+    async execute(io) {
+      await io.respond('收到')
+    },
+  })
+  t.after(() => tree.close())
+  const branch = tree.initialBranchId
+  const { branchId: to } = await tree.fork({ from: { start: branch } })
+  await act(tree, to, 'stop')
+  const file = {
+    id: 'file',
+    name: '合成.txt',
+    kind: 'text' as const,
+    size: 16 * 1024 * 1024,
+    mime: 'text/plain',
+  }
+  const files = Array.from({ length: 20 }, (_, i) => ({ ...file, id: 'f' + i }))
+  const send = async (attachments: typeof files) =>
+    tree.control({
+      kind: 'sendDirect',
+      branch,
+      to,
+      text: '',
+      attachments,
+      guard: await tree.guard(branch, 'sendDirect'),
+    })
+  await assert.rejects(send([...files, file]), /invalid_attachment/)
+  await assert.rejects(send([{ ...file, size: file.size + 1 }]), /invalid_attachment/)
+  await assert.rejects(send([file, file]), /invalid_attachment/)
+  await send(files)
+  const queue = (await tree.snapshot()).branches.find((b) => b.id === to)?.queue
+  assert.equal(queue?.length, 1)
+  assert.deepEqual((await tree.delivery(queue?.[0] ?? '')).attachments, files)
+})
+
+for (const size of [5, 11]) {
+  test(`带附件的 Agent 消息按原始字节限额检查，引用仅替换正文 · ${size} 字节`, async (t) => {
+    const file = { id: 'screen', name: '图.png', kind: 'image' as const, size, mime: 'image/png' }
+    let to = ''
+    const tree = await createTreesCore({
+      model: 'large',
+      maxBatchBytes: (model) => (model === 'small' ? 10 : undefined),
+      lookupAttachment: (id) => (id === file.id ? file : undefined),
+      async execute(io) {
+        if (io.branch === to || io.records.length > 1) {
+          await io.respond('已确认')
+          return
+        }
+        const args = { to, message: { text: '123456', attachments: [file.id] } }
+        await io.respond('', [{ name: 'send_to_trees_branch', id: 'forward', args }])
+        await io.startCall('forward')
+        await io.invoke('forward')
+      },
+    })
+    t.after(() => tree.close())
+    const from = tree.initialBranchId
+    to = (await tree.fork({ from: { start: from }, model: 'small' })).branchId
+    await tree.send({ to: from, text: '发送' })
+    await tree.idle()
+    const b = (await tree.snapshot()).branches.find((branch) => branch.id === to)
+    assert.ok(b?.overflow)
+    assert.equal(b.overflow.input, 6 + size)
+    const [messageId] = b.queue
+    assert.deepEqual((await tree.delivery(messageId)).attachments, [file])
+    if (size > 10) {
+      assert.equal(b.overflow.referenceId, undefined)
+      await assert.rejects(tree.guard(to, 'acceptReference', messageId), /stale_action/)
+      assert.equal((await tree.delivery(messageId)).state, 'queued')
+      return
+    }
+    assert.equal(b.overflow.referenceId, messageId)
+    await tree.control({
+      kind: 'acceptReference',
+      confirmed: true,
+      branch: to,
+      messageId,
+      guard: await tree.guard(to, 'acceptReference', messageId),
+    })
+    await tree.idle()
+    const [line] = await tree.history({ current: to })
+    assert.equal(line.text, '原文引用')
+    assert.deepEqual(line.attachments, [file])
+    assert.equal((await tree.delivery(messageId)).text, '123456')
+  })
+}
+
 test('队首 Agent 消息单条超限显式接收原文引用，不越过、不重发，凭据仍可核对', async () => {
   const { tree, to, b, seen, ids } = await deliver(['12345678901', '短任务'])
   assert.equal((await b()).overflow?.referenceId, ids[0])

@@ -49,7 +49,7 @@ const en = {
   'models.options.outputReserve': 'Output reserve',
   'models.options.reserveHint':
     'The output reserve covers reasoning and replies. Leave empty to use the suggested value.',
-  'models.options.batchLimit': 'Message batch text limit (UTF-8 bytes)',
+  'models.options.batchLimit': 'Batch limit for text and attachments (bytes)',
   'models.options.batchPlaceholder': 'No extra limit',
 
   // ConnectionChecks.tsx
@@ -284,7 +284,7 @@ const en = {
   'models.list.defaultPlain': 'Default',
   'models.list.window': 'Window {window}',
   'models.list.reserve': 'Output reserve {reserve}',
-  'models.list.batch': 'Text limit {bytes} bytes',
+  'models.list.batch': 'Text and attachments up to {bytes} bytes per batch',
   'models.list.thinking': 'Reasoning {thinking}',
   'models.list.test': 'Test connection',
   'models.list.addFrom': 'Add from this configuration',
@@ -444,7 +444,7 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.options.contextWindow': '上下文窗口',
   'models.options.outputReserve': '输出预留',
   'models.options.reserveHint': '输出预留包含推理和回复，留空使用建议值。',
-  'models.options.batchLimit': '单批消息正文上限（UTF-8 字节）',
+  'models.options.batchLimit': '单批正文与附件合计上限（字节）',
   'models.options.batchPlaceholder': '不另设限制',
 
   'models.localModels.fetch': '获取本机模型',
@@ -649,7 +649,7 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.list.defaultPlain': '默认',
   'models.list.window': '窗口 {window}',
   'models.list.reserve': '输出预留 {reserve}',
-  'models.list.batch': '正文上限 {bytes} 字节',
+  'models.list.batch': '单批正文与附件合计上限 {bytes} 字节',
   'models.list.thinking': '思考 {thinking}',
   'models.list.test': '测试连接',
   'models.list.addFrom': '按此配置新增',

@@ -47,6 +47,82 @@ function contentParts(packet: any) {
   }
 }
 
+test('分支发消息弹窗可粘贴、移除、拖入并仅发送附件，接收分支保留原件', async (t) => {
+  const { app, window, provider } = await bench(t)
+  const session = await app.sessions.create({ name: '调试' })
+  const { branchId } = await session.fork({ from: { start: session.initialBranchId }, name: '复核' })
+  const page = await window()
+  await click(page, '分支操作')
+  await click(page, '分支发消息')
+  const dialog = page.getByRole('dialog', { name: '分支发消息' })
+  await dialog.getByRole('combobox', { name: '接收分支' }).selectOption(branchId)
+  const text = dialog.getByRole('textbox', { name: '消息正文' })
+  const submit = button(page, '确认投递')
+  assert.equal(await submit.isEnabled(), false)
+  await paste(text, [file('截图.png', 'image/png', Buffer.from(pngBase64, 'base64'))])
+  await dialog.getByRole('button', { name: '查看原图 截图.png' }).waitFor()
+  await click(page, '移除 截图.png')
+  assert.equal(await submit.isEnabled(), false)
+  await drop(text, [file('复核.txt', 'text/plain', '合成样本 E417')])
+  await dialog.locator('.attachment-item:not([data-status])').waitFor()
+  await submit.click()
+  await dialog.waitFor({ state: 'hidden' })
+  await session.idle()
+  const [received] = await session.history({ current: branchId })
+  assert.equal(received.text, '')
+  assert.deepEqual(
+    received.attachments?.map((f) => f.name),
+    ['复核.txt'],
+  )
+  assert.equal(provider.packets.length, 1)
+  assert.match(JSON.stringify(provider.packets[0].messages), /合成样本 E417/)
+  assert.deepEqual(await session.history({ current: session.initialBranchId }), [])
+  await click(page, '复核')
+  await page.locator('.attachment-item').filter({ hasText: '复核.txt' }).waitFor()
+})
+
+test('新建分支可只带图，分叉可附文字和文件，继承记录与首条任务各自保留附件', async (t) => {
+  const { app, window } = await bench(t)
+  const session = await app.sessions.create({ name: '分叉带附件' })
+  const page = await window()
+  const dialog = page.locator('dialog[open]')
+  for (const [action, name] of [
+    ['新建分支', '截图处理'],
+    ['分叉', '核对记录'],
+  ]) {
+    await click(page, '分支操作')
+    await click(page, action)
+    await dialog.getByLabel('分支名称').fill(name)
+    const task = dialog.getByLabel('首条任务（可选）')
+    if (action === '新建分支') {
+      await dialog.locator('input[type=file]').setInputFiles({
+        name: 'sample.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from(pngBase64, 'base64'),
+      })
+    } else {
+      await task.fill('请核对')
+      await drop(task, [file('note.txt', 'text/plain', 'E417')])
+    }
+    await dialog.locator('.attachment-item:not([data-status])').waitFor()
+    await click(page, '创建分支')
+    await page.getByRole('heading', { level: 1, name, exact: true }).waitFor()
+    await session.idle()
+  }
+  const target = (await session.snapshot()).branches.find((b) => b.name === '核对记录')
+  assert.ok(target)
+  const history = await session.history({ current: target.id })
+  assert.deepEqual(
+    history
+      .filter((line) => line.attachments?.length)
+      .map((line) => [line.text, line.attachments?.[0].name]),
+    [
+      ['', 'sample.png'],
+      ['请核对', 'note.txt'],
+    ],
+  )
+})
+
 test('按编号搜索纯附件消息，预览按发送顺序显示文件名', async (t) => {
   const { app, window } = await bench(t)
   const session = await app.sessions.create({ name: '查清单' })

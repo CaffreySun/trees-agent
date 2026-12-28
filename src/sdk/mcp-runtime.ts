@@ -22,6 +22,8 @@ export type McpConnectOptions = {
 }
 export type McpStdioOptions = Pick<McpRuntime, 'env' | 'checkEcho'> & {
   cwd?: string
+  /** Host-owned download cache only. Never use it as the install or execution directory. */
+  npmCache?: string
   verify?: () => void
 }
 export type McpHttpOptions = Omit<McpRuntime, 'env'> & {

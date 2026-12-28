@@ -7,11 +7,13 @@ interface Query {
   args: Record<string, unknown>
 }
 
+type Answer = string | { error: string } | undefined
+
 // A loopback MCP endpoint. Count actual tools/call requests independently from
 // discovery and model requests. Returning undefined simulates a lost reply.
 export async function books(
   t: TestContext,
-  reply: (query: Query) => string | undefined | Promise<string | undefined>,
+  reply: (query: Query) => Answer | Promise<Answer>,
   token?: string,
 ) {
   const calls: Query[] = []
@@ -51,9 +53,10 @@ export async function books(
     if (method !== 'tools/call') return res.writeHead(400).end()
     const query = { path, tool: params.name, args: params.arguments }
     calls.push(query)
-    const text = await reply(query)
-    if (text === undefined) return res.destroy()
-    result({ content: [{ type: 'text', text }] })
+    const answer = await reply(query)
+    if (answer === undefined) return res.destroy()
+    const isError = typeof answer !== 'string'
+    result({ isError, content: [{ type: 'text', text: isError ? answer.error : answer }] })
     replies.push(query)
   })
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))

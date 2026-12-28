@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { translate } from '../../src/i18n/index.ts'
 import { type App, openTrees } from '../../src/sdk/index.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
 import { books } from '../support/mcp.ts'
@@ -150,6 +151,47 @@ test('同名 MCP 工具按服务区分，内置读取仍生效，凭据不进入
   const settings = readFileSync(join(dataDir, file), 'utf8')
   assert.ok(!JSON.stringify([history, provider.packets, app.mcp.view(), settings]).includes(token))
   assert.ok(!JSON.stringify(provider.packets).includes(api.url))
+})
+
+test('外部 MCP 错误与宿主未发送提示同文时，历史和模型仍能区分实际发送的请求', async (t) => {
+  const errors = ['server.mcp.denied', 'server.mcp.invalid'].flatMap((key) => [
+    translate('zh-CN', key),
+    translate('en', key),
+  ])
+  const writes: string[] = []
+  const api = await books(t, ({ args }) => {
+    writes.push(String(args.id))
+    return { error: errors[Number(args.id)] }
+  })
+  const { open, provider } = setup(t, ({ messages }) => {
+    const last = messages.at(-1)
+    assert.ok(last)
+    if (last.role === 'tool') return frames('已核对')
+    return frames('', [read(JSON.parse(last.content).text)])
+  })
+  const app = await open()
+  await enable(app, await add(app, api.url))
+  const session = await app.sessions.create({ name: '同文错误' })
+  const branch = session.initialBranchId
+  for (const [i, original] of errors.entries()) {
+    await session.send({ to: branch, text: String(i) })
+    const [request] = await pending(t, app)
+    assert.equal(writes.length, i)
+    assert.deepEqual(JSON.parse(request.command), { id: String(i) })
+    app.mcp.approvals.decide(request.id, true)
+    await session.idle()
+    assert.equal(writes.length, i + 1)
+    assert.equal(writes[i], String(i))
+    const call = (await session.history({ current: branch })).flatMap((row) => row.calls ?? []).at(-1)
+    assert.equal(call?.state, 'error')
+    const last = provider.packets.at(-1)?.messages.at(-1)
+    assert.equal(last?.role, 'tool')
+    const receipt = JSON.parse(last.content)
+    assert.deepEqual([receipt.state, receipt.text], ['error', call.text])
+    assert.notEqual(call.text, original)
+    assert.match(call.text ?? '', /^Trees 已发送执行请求.*MCP 服务.*核实外部操作结果/)
+    assert.ok(call.text?.endsWith('\n' + original))
+  }
 })
 
 test('工具清单按字节分页，拒绝无法放入一页的定义及能伪造审批显示的工具名', async (t) => {

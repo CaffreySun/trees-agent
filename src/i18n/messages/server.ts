@@ -17,6 +17,8 @@ const en = {
   'server.activity.preparingTools': 'Preparing tool arguments',
   'server.mcp.waiting': 'Waiting for your approval',
   'server.mcp.calling': 'Calling the external service',
+  'server.mcp.externalError':
+    'Trees sent the request and received a reply from the MCP server. Check for external changes before retrying. The tool error follows.',
   'server.mcp.denied':
     'This call was denied or expired. Nothing was sent. Do not retry without permission.',
   'server.mcp.unavailable':
@@ -37,6 +39,8 @@ const zhCN: Record<ServerKey, Message> = {
   'server.activity.preparingTools': '准备工具参数',
   'server.mcp.waiting': '等待你确认',
   'server.mcp.calling': '正在调用外部服务',
+  'server.mcp.externalError':
+    'Trees 已发送执行请求，MCP 服务已回复。重试前请核实外部操作结果。以下是这次外部调用的错误信息。',
   'server.mcp.denied': '已拒绝或确认已过期，未发送执行请求。未经许可请勿重试。',
   'server.mcp.unavailable': 'MCP 工具当前不可用。请核对项目和连接状态。',
   'server.mcp.invalid': '请检查工具名和参数，未发送执行请求。',

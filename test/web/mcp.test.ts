@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { type TestContext, test } from 'node:test'
 import type { Page } from 'playwright-core'
+import { translate } from '../../src/i18n/index.ts'
 import type { McpAction, McpServer } from '../../src/protocol/mcp.ts'
 import { bench, branchHeading, button, click } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
@@ -122,6 +123,18 @@ test('已发出的 MCP 请求丢失响应时提示核实，另一窗口的设置
   await row.getByText('连接失败').waitFor()
   await row.getByRole('button', { name: '重试' }).waitFor()
   assert.equal(await row.getByText('已启用').count(), 0)
+})
+
+test('外部 MCP 服务返回与拒绝同文的错误，工作台保留原文并提示已发送和核实一次', async (t) => {
+  const original = translate('zh-CN', 'server.mcp.denied')
+  const { api, ask } = await library(t, () => ({ error: original }))
+  const { call, text } = await ask('仅允许这一次')
+  assert.deepEqual(api.calls, [{ path: '/mcp', tool: 'read', args: { id: '27' } }])
+  assert.deepEqual(api.replies, api.calls)
+  assert.equal(call.state, 'error')
+  assert.match(text, /Trees 已发送执行请求.*MCP 服务/)
+  assert.ok(text.includes(original))
+  assert.equal(text.match(/核实/g)?.length, 1)
 })
 
 // Keep the real project, settings and dialog stack. Control only the MCP replies

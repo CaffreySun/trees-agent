@@ -138,7 +138,12 @@ export function mcpTools(
           const answer = await source.client.call(tool, JSON.parse(command), call)
           call.throwIfAborted()
           if (!currentProject()) return fail('error.mcp_cancelled')
-          return result(answer.text, answer.isError, answer.truncated)
+          // Identify returned errors before saving them. The server's text can
+          // be identical to a local refusal, even after a successful write.
+          const text = answer.isError
+            ? translate(locale(), 'server.mcp.externalError') + '\n' + answer.text
+            : answer.text
+          return result(text, answer.isError, answer.truncated)
         } catch (error) {
           const cause = call.aborted ? call.reason : error
           const code = cause instanceof TreesError ? cause.code : undefined

@@ -144,8 +144,8 @@ function isMcp(c: Call) {
 }
 
 // Saved errors contain plain text in the host's language at the time of the
-// call. Avoid a second notice on these receipts. Keep the fallback for errors
-// supplied by external tools, which may give no guidance about side effects.
+// call. Avoid a second notice on these receipts. Older tool errors may have
+// no host notice, so keep the fallback for them.
 const mcpNotices = new Set(
   Object.values(catalogs).flatMap((messages) => [
     messages['server.mcp.denied'],
@@ -158,6 +158,13 @@ const mcpNotices = new Set(
     messages['error.mcp_call_failed'],
   ]),
 )
+const mcpErrorHeaders = Object.values(catalogs).map(
+  (messages) => messages['server.mcp.externalError'] + '\n',
+)
+
+function hasMcpNotice(text = '') {
+  return mcpNotices.has(text) || mcpErrorHeaders.some((header) => text.startsWith(header))
+}
 
 function output(c: Call) {
   const text = c.text
@@ -279,7 +286,7 @@ function Detail({ c, record }: { c: Call; record: string }) {
       {c.progress && c.state === 'running' && <pre className="raw">{c.progress}</pre>}
       {c.state === 'unknown' && <p className="negative">{tr('composer.tool.unknownNotice')}</p>}
       {c.name === 'mcp_call_tool' &&
-        (c.state === 'aborted' || (c.state === 'error' && !mcpNotices.has(body ?? ''))) && (
+        (c.state === 'aborted' || (c.state === 'error' && !hasMcpNotice(body))) && (
           <p className="negative">{tr('mcp.check')}</p>
         )}
       {c.omitted && <p>{tr('composer.tool.omittedNotice')}</p>}

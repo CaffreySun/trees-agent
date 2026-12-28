@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type TestContext, test } from 'node:test'
+import { after, type TestContext, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { TreesError } from '../../src/core/index.ts'
 import { openTrees } from '../../src/sdk/index.ts'
@@ -125,11 +125,19 @@ test('自动重试次数、间隔重启后有效，次数为零立即保留失�
   )
 })
 
+// Test hooks run in registration order. On Windows the later app.close()
+// hooks must finish before any SQLite files can be removed.
+const homes: string[] = []
+after(() => {
+  for (const home of homes) rmSync(home, { recursive: true, force: true })
+})
 function env(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), 'trees-app-')),
     workspace = join(home, 'project'),
     dataDir = join(home, 'trees')
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  t.after(() => {
+    homes.push(home)
+  })
   mkdirSync(workspace)
   writeFileSync(join(workspace, 'AGENTS.md'), '约定测试')
   return { home, workspace, dataDir, trusted: true, connections: [{ id: 'local', ...fixture }] }

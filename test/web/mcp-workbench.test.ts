@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Page } from 'playwright-core'
 import type { McpChange, McpContentRequest, McpOAuthRequest, McpServer } from '../../src/protocol/mcp.ts'
@@ -551,80 +553,90 @@ test('真实导入的敏感请求头只在连接时提供，解锁和忘记后�
 })
 
 test('隔离旧配置只允许重新填写或移除，导入替换和导出都不包含原条目', async (t) => {
-  const { window } = await bench(t, undefined, { projectAccess: 'trusted' })
-  const p = await window(1180)
-  const old: McpServer = {
-    name: '早期示例',
-    transport: 'stdio',
-    command: '',
-    args: [],
-    id: 'old',
-    revision: 'v1',
-    scope: 'project',
-    status: 'disabled',
-    invalidDefinition: true,
-    tools: [],
+  const service = await endpoint(t)
+  const { window, home, app } = await bench(t, undefined, { projectAccess: 'trusted' })
+  const file = join(home, '.trees', 'mcp-global.json')
+  const secret = 'synthetic-hidden-value'
+  const command = 'hidden-legacy-command'
+  const flags = ['--private-key', '--secret-access-key', '--secret-key', '--access-key', '--passwd']
+  const legacy = flags.map((flag, i) => ({
+    id: randomUUID(),
+    config: { name: '旧资料 ' + (i + 1), transport: 'stdio', command, args: [flag, secret] },
+  }))
+  const unsafeName = {
+    id: randomUUID(),
+    config: {
+      name: '--passwd synthetic',
+      transport: 'http',
+      url: service.target.url + '/hidden-old-path',
+    },
   }
-  const second = server({ name: '旧地址', id: 'old-http', invalidDefinition: true, url: '' })
-  const servers = [old, second, server()]
-  const changes = await view(p, servers, (change) => {
-    if (change.kind === 'remove' || change.kind === 'edit') {
-      servers.splice(
-        servers.findIndex((s) => s.id === change.id),
-        1,
-      )
-      if (change.kind === 'edit') servers.push(server({ ...change.config, id: 'edited' }))
-    }
-  })
-  const replacement = { ...remote, name: old.name }
-  await p.route('**/v1/mcp/preview', (route) =>
-    route.fulfill({
-      json: {
-        format: 'claude',
-        items: [
-          { config: replacement, issues: [], conflictId: old.id },
-          { config: { ...remote, name: '新资料' }, issues: [] },
-        ],
-      },
-    }),
-  )
+  const safe = { id: randomUUID(), config: { name: '正常资料', ...service.target } }
+  const before = JSON.stringify([safe, ...legacy, unsafeName])
+  writeFileSync(file, before, { flag: 'wx', mode: 0o600 })
+  const p = await window(1180)
+  const hidden = () => noEcho(p, secret, command, 'hidden-old-path', unsafeName.config.name)
   await settings(p)
-  await p.setViewportSize({ width: 340, height: 740 })
-  const card = p.getByRole('region', { name: old.name })
+  const card = p.getByRole('region', { name: '旧资料 1', exact: true })
   await card.waitFor()
   assert.equal(await card.getByRole('button').count(), 2)
-  await card.getByText('旧配置待重新填写').waitFor()
-  await fits(p)
-  const http = p.getByRole('region', { name: second.name })
+  assert.equal(await p.getByText('旧配置待重新填写', { exact: true }).count(), 6)
+  const http = p.getByRole('region', { name: 'MCP ' + unsafeName.id })
   assert.equal(await http.getByRole('button').count(), 2)
+  await hidden()
+  const normal = p.getByRole('region', { name: '正常资料' })
+  await normal.getByRole('button', { name: '启用' }).click()
+  await click(p, '确认启用')
+  await normal.getByText('已启用', { exact: true }).waitFor()
   await click(p, '导出配置')
   const checked = dialog(p, '导出配置').getByRole('checkbox')
   assert.equal(await checked.count(), 1)
   assert.ok(await checked.isChecked())
+  await click(p, '预览')
+  const output = await dialog(p, '导出配置').locator('pre').innerText()
+  assert.deepEqual(Object.keys(JSON.parse(output).mcpServers), ['正常资料'])
+  await hidden()
   await p.keyboard.press('Escape')
   await click(p, '导入配置')
-  await p.getByLabel(/粘贴配置/).fill(JSON.stringify({ mcpServers: { 早期示例: { url: remote.url } } }))
+  await click(p, '全局')
+  const entry = { url: service.target.url }
+  const mcpServers = {
+    '旧资料 1': entry,
+    新资料: entry,
+    ...Object.fromEntries(legacy.map(({ config }, i) => ['参数 ' + i, { command, args: config.args }])),
+  }
+  await p.getByLabel(/粘贴配置/).fill(JSON.stringify({ mcpServers }))
   await click(p, '预览')
-  assert.ok(await p.getByRole('checkbox', { name: /早期示例/ }).isDisabled())
-  assert.ok(await button(p, '导入 1 项').isEnabled())
-  await p.keyboard.press('Escape')
-  await http.getByRole('button', { name: '移除' }).click()
-  await submit(p, '移除', '确认移除')
+  const modal = dialog(p, '导入配置')
+  assert.ok(await modal.getByRole('checkbox', { name: /旧资料 1/ }).isDisabled())
+  assert.equal(await modal.locator('input[type=checkbox]:disabled').count(), 6)
+  await hidden()
+  assert.equal(readFileSync(file, 'utf8'), before)
+  await submit(p, '导入配置', '导入 1 项')
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(saved.slice(0, -1), [safe, ...legacy, unsafeName])
+  assert.equal(saved.at(-1).config.name, '新资料')
+  await p.setViewportSize({ width: 340, height: 740 })
+  await fits(p)
   await card.getByRole('button', { name: '重新填写' }).click()
   const form = dialog(p, '重新填写')
   assert.equal(await form.getByLabel('服务名称').inputValue(), '')
   assert.equal(await form.locator('textarea').inputValue(), '')
   assert.ok(await button(p, '保存更改').isDisabled())
+  await hidden()
   await form.getByLabel('服务名称').fill('已修正')
   await form.getByRole('combobox').first().selectOption('http')
-  await form.getByLabel('服务地址').fill(remote.url)
+  await form.getByLabel('服务地址').fill(service.target.url)
   await submit(p, '重新填写', '保存更改')
-  assert.deepEqual(changes, [
-    { kind: 'remove', id: second.id, revision: second.revision, confirmed: true },
-    { kind: 'edit', id: old.id, config: { ...remote, name: '已修正' }, confirmed: true },
-  ])
   await p.getByRole('region', { name: '已修正' }).getByRole('button', { name: '启用' }).waitFor()
-  await p.getByRole('region', { name: '文档' }).getByRole('button', { name: '启用' }).waitFor()
+  await http.getByRole('button', { name: '移除' }).click()
+  await hidden()
+  await submit(p, '移除', '确认移除')
+  const { servers } = app.mcp.view()
+  assert.ok(!servers.some((s) => s.id === legacy[0].id || s.id === unsafeName.id))
+  assert.equal(servers.filter((s) => s.invalidDefinition).length, 4)
+  assert.ok(await normal.getByText('已启用', { exact: true }).isVisible())
+  assert.deepEqual(service.methods(), ['server/discover', 'tools/list'])
 })
 
 function library() {

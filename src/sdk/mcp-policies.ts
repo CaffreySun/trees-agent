@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
 import type { McpPolicy } from '../protocol/mcp.ts'
-import type { McpTool } from './mcp-client.ts'
+import type { McpClient } from './mcp-client.ts'
 import type { McpBinding } from './mcp-runtime.ts'
 import { permissionFor } from './mcp-tools.ts'
 import { policySchema } from './mcp-validation.ts'
@@ -55,7 +55,7 @@ export function mcpPolicies(data: string, identity: string, check: () => void) {
       throw new TreesError('invalid_mcp_config')
     }
   }
-  function save(target: McpBinding, tools: McpTool[], policy: McpPolicy, active: McpBinding[]) {
+  function save(target: McpBinding, client: McpClient, policy: McpPolicy, active: McpBinding[]) {
     const rows = list().filter((x) => x.id !== target.id && active.some((item) => item.id === x.id))
     const next = [
       ...rows,
@@ -63,7 +63,7 @@ export function mcpPolicies(data: string, identity: string, check: () => void) {
         id: target.id,
         target: fingerprint([identity, target.id, target.config]),
         policy,
-        tools: Object.fromEntries(tools.map((tool) => [tool.name, fingerprint(tool)])),
+        tools: Object.fromEntries(client.tools.map(({ name }) => [name, client.toolFingerprint(name)])),
       },
     ]
     const text = JSON.stringify(next)
@@ -76,11 +76,13 @@ export function mcpPolicies(data: string, identity: string, check: () => void) {
     const row = policies.find((x) => x.id === target.id)
     if (row?.target === fingerprint([identity, target.id, target.config])) return row
   }
-  function restore(target: McpBinding, tools: McpTool[], active: McpBinding[]) {
+  function restore(target: McpBinding, client: McpClient, active: McpBinding[]) {
     const row = saved(target)
     if (!row) return defaultPolicy()
+    const tools = client.tools
+    // The summary omits output schemas, destructive hints and other protocol metadata.
     const same = new Set(
-      tools.filter((tool) => row.tools[tool.name] === fingerprint(tool)).map((x) => x.name),
+      tools.filter(({ name }) => row.tools[name] === client.toolFingerprint(name)).map((x) => x.name),
     )
     if (same.size === tools.length && same.size === Object.keys(row.tools).length) return row.policy
 
@@ -97,7 +99,7 @@ export function mcpPolicies(data: string, identity: string, check: () => void) {
           .filter(([, mode]) => mode !== row.policy.default),
       ),
     }
-    save(target, tools, policy, active)
+    save(target, client, policy, active)
     return policy
   }
   return { check: list, save, saved, restore }

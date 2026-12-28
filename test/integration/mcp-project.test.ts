@@ -1173,6 +1173,15 @@ test('读取原版项目清单后逐项编辑，保留旧定义并向本地进�
   })
   assert.equal(rejected.servers[1].error, 'mcp_invalid_response')
   const secret = 'synthetic-' + randomUUID()
+  process.env[env.HEADLESS.name] = '0'
+  const tested = await a.mcp.change({
+    kind: 'test',
+    id: updated.id,
+    confirmed: true,
+    secrets: { EXAMPLE_KEY: secret },
+  })
+  assert.equal(tested.servers[1].status, 'tested')
+  process.env[env.HEADLESS.name] = '1'
   const started = await a.mcp.change({
     kind: 'enable',
     id: updated.id,
@@ -1195,4 +1204,64 @@ test('读取原版项目清单后逐项编辑，保留旧定义并向本地进�
   for (const key of Object.keys(env)) assert.ok(result.keys.includes(key))
   assert.ok(!readFileSync(path, 'utf8').includes(secret))
   assert.ok(!JSON.stringify([started, history, provider.packets]).includes(secret))
+})
+
+test('仅破坏性提示或输出结构变化也撤销免询，其余工具照常执行', async (t) => {
+  let changed = false
+  const api = await endpoint(t, (request, res) => {
+    if (request.method !== 'tools/list') return false
+    const tools = [
+      { ...tool, name: 'write', annotations: { destructiveHint: changed } },
+      {
+        ...tool,
+        name: 'read',
+        outputSchema: { type: 'object', properties: { x: { type: changed ? 'number' : 'string' } } },
+      },
+      tool,
+    ]
+    json(res, reply(request, { ttlMs: 0, cacheScope: 'private', tools }))
+    return true
+  })
+  const { open } = setup(t, ({ messages }) => {
+    const last = messages.at(-1)
+    if (last?.role === 'tool') return frames('完成')
+    const selected = JSON.parse(last?.content ?? '{}').text
+    return frames('', [
+      { name: 'mcp_call_tool', args: { server: name, tool: selected, arguments: { doc: 'demo' } } },
+    ])
+  })
+  const a = await open()
+  const id = await add(a, api.target.url)
+  await enable(a, id)
+  const current = () => a.mcp.view().servers[0]
+  await a.mcp.change({
+    kind: 'policy',
+    confirmed: true,
+    id,
+    revision: current().revision,
+    policy: { default: 'allow', tools: { read: 'ask-write' }, readOnly: ['read'] },
+  })
+  changed = true
+  await a.mcp.change({ kind: 'refresh', confirmed: true, id, revision: current().revision })
+  assert.deepEqual(current().policy, {
+    default: 'allow',
+    tools: { write: 'ask', read: 'ask' },
+    readOnly: [],
+  })
+  const session = await a.sessions.create({ name: '许可' })
+  const branch = session.initialBranchId
+  for (const selection of ['read', 'write', tool.name]) {
+    await session.send({ to: branch, text: selection })
+    if (selection !== tool.name) {
+      const [ask] = await pending(t, a)
+      assert.equal(ask.mcp?.tool, selection)
+      a.mcp.approvals.decide(ask.id, false)
+    }
+    await session.idle()
+  }
+  const calls = api.log.filter(({ request }) => request.method === 'tools/call')
+  assert.deepEqual(
+    calls.map(({ request }) => request.params?.name),
+    [tool.name],
+  )
 })

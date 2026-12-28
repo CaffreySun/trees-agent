@@ -766,8 +766,8 @@ test('Agent 工具创建分支、投递消息和回复不改变会话排序与�
   await a.control({ branch: target, kind: 'stop', guard: await a.guard(target, 'stop') })
   const branches = (await a.snapshot()).branches.map((x) => x.id)
   await a.send({ to: source, text: '交给代理' })
-  assert.deepEqual(await names(), ['甲', '乙'])
   await started.promise
+  assert.deepEqual(await names(), ['甲', '乙'])
   await app.sessions.rename({ ...(await b.snapshot()).info, name: '乙改名' })
   assert.deepEqual(await names(), ['乙改名', '甲'])
   waiting.resolve(

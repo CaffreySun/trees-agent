@@ -95,6 +95,9 @@ export function launchBrowser() {
   return chromium.launch({ executablePath, headless: true })
 }
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+// An empty history can repeat the active branch name in a secondary heading.
+export const branchHeading = (page: Page, name: string) =>
+  page.getByRole('heading', { name, level: 1, exact: true })
 export const click = async (page: Page, name: string) => button(page, name).first().click()
 export async function chooseModel(page: Page, name: string) {
   await click(page, '切换模型')

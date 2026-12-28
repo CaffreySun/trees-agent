@@ -96,10 +96,12 @@ test('工作台从分支调用真实 MCP 服务，拒绝不发送，再次允许
   const denied = await ask('拒绝执行')
   assert.equal(api.calls.length, 0)
   assert.equal(denied.call.state, 'error')
+  assert.match(denied.text, /已拒绝 · 当时的策略为「逐次询问」/)
   assert.match(denied.text, /未发送执行请求/)
   assert.doesNotMatch(denied.text, /核实|核对外部/)
   const accepted = await ask('仅允许这一次')
   assert.equal(accepted.call.state, 'done')
+  assert.match(accepted.text, /用户已批准 · 当时的策略为「逐次询问」/)
   assert.equal(accepted.call.text, 'book-27')
   assert.deepEqual(api.calls, [{ path: '/mcp', tool: 'read', args: { id: '27' } }])
   assert.deepEqual(api.replies, api.calls)
@@ -269,7 +271,7 @@ test('MCP 仅在当前项目添加，测试与启用分别确认，临时令牌�
     const status = action.kind === 'test' ? 'tested' : action.kind === 'enable' ? 'enabled' : 'disabled'
     return [{ ...config, id: 'docs', status, tools: status === 'disabled' ? [] : tools }]
   })
-  await p.getByText('仅适用于当前项目「Atlas Web」').waitFor()
+  await p.getByText('当前项目「Atlas Web」').waitFor()
   await click(p, '添加服务')
   const form = p.getByRole('dialog', { name: '添加 MCP 服务' })
   assert.ok(await form.locator('option[value="stdio"]').isDisabled())

@@ -25,6 +25,7 @@ import { catalogs, type MessageKey } from '../i18n/index.ts'
 import { useT } from './i18n.tsx'
 import { t } from './locale.ts'
 import { McpName, mcpLabel } from './McpName.tsx'
+import { policyLabel } from './McpTools.tsx'
 import { CopyText, lookup, useTree } from './ui.tsx'
 
 // Keep the tool's identity stable through every state. The last value is
@@ -282,6 +283,14 @@ function Detail({ c, record }: { c: Call; record: string }) {
   else if (command === undefined) parameters = describe(c.args)
   return (
     <div className="tool-detail">
+      {c.name === 'mcp_call_tool' && c.authorization && (
+        <p className="muted">
+          {tr('mcp.decision', {
+            decision: tr(`mcp.decision.${c.authorization.decision}`),
+            policy: tr(policyLabel(c.authorization.policy)),
+          })}
+        </p>
+      )}
       {command !== undefined && <Command command={command} timeout={c.args.timeout} />}
       {parameters && <pre className="raw tool-parameters">{parameters}</pre>}
       {c.progress && c.state === 'running' && <pre className="raw">{c.progress}</pre>}

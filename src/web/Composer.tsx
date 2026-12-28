@@ -5,6 +5,7 @@ import {
   FileText,
   Folder,
   GitBranch,
+  Plug,
   Plus,
   Search,
   Square,
@@ -27,6 +28,7 @@ import { ControlDialog } from './Controls.tsx'
 import { describe, request, uncertain } from './client.ts'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
+import { McpBrowse } from './McpBrowse.tsx'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Queue } from './Queue.tsx'
 import {
@@ -113,6 +115,26 @@ export function Composer() {
     let at = ref.current?.selectionStart ?? draft.text.length
     for (const m of draft.mentions ?? []) if (m.span && m.span[0] < at && at < m.span[1]) at = m.span[1]
     choose({ symbol: '+', start: at, end: at, query: '' })
+  }
+  function browseMcp() {
+    if (!shortcut) return
+    const at = shortcut.start
+    close()
+    ref.current?.focus()
+    open(
+      <McpBrowse
+        branch={b.id}
+        insert={(text) => {
+          const current = ref.current
+          if (!current) return
+          const start = current.value === draft.text ? at : current.value.length
+          const value = (start ? '\n\n' : '') + text + (start < current.value.length ? '\n\n' : '')
+          selection.current = start + value.length
+          move(selection.current)
+          dispatch({ type: 'insert', branch: b.id, at: start, text: value })
+        }}
+      />,
+    )
   }
   const visible = !!token
   const fromButton = !!shortcut
@@ -403,6 +425,18 @@ export function Composer() {
                       </button>
                     ))}
                   </fieldset>
+                  {space.trusted && !space.readOnly && (
+                    <button
+                      type="button"
+                      className="mcp-browse"
+                      disabled={!writable || locked}
+                      onClick={browseMcp}
+                    >
+                      <Plug />
+                      {tr('mcp.browse')}
+                      <ChevronRight />
+                    </button>
+                  )}
                 </div>
               )}
               <div className="suggestion-list" key={token.symbol + parent + token.query}>

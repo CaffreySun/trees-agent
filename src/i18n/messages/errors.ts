@@ -95,8 +95,19 @@ const en = {
   'error.stale_grant':
     'Project permissions changed. Check the project and permissions before continuing.',
   'error.stale_approval': 'This request was handled, cancelled or expired. No confirmation is needed.',
+  'error.stale_mcp': 'The server, configuration or permissions changed. Refresh and review again.',
+  'error.mcp_secret_required':
+    'Supply the required credentials and check that referenced environment variables exist.',
+  'error.mcp_locked': 'Credentials are locked. Check your passphrase.',
+  'error.mcp_storage_unavailable':
+    'Secure credential storage is unavailable. Trees will never save credentials in plain text.',
+  'error.mcp_oauth_failed':
+    'OAuth authorization failed. Check the issuer, client details and callback settings.',
+  'error.mcp_unsupported_content': 'Binary files and this content format cannot be previewed.',
+  'error.mcp_invalid_arguments': 'Check the template arguments and fill in all required fields.',
+  'error.mcp_content_too_large': 'The content exceeds the preview limit. Choose a smaller item.',
   'error.invalid_mcp_config': 'Check the MCP server name, transport and connection details.',
-  'error.duplicate_mcp_server': 'A server with that name already exists in this project.',
+  'error.duplicate_mcp_server': 'A server with that name already exists in this scope.',
   'error.mcp_limit':
     'This project has reached its MCP limit. Remove unused servers or reduce the tool list.',
   'error.mcp_unavailable':
@@ -244,8 +255,16 @@ const zhCN: Record<ErrorKey, Message> = {
     '终端已锁定此目录或与它重叠的项目。请在终端打开锁定的项目，或明确调整其只读权限。',
   'error.stale_grant': '项目权限已经改变，请核对当前项目与权限后再操作。',
   'error.stale_approval': '此请求已处理、取消或过期，无需再确认。',
+  'error.stale_mcp': '服务、配置或权限已变更。请刷新后重新核对。',
+  'error.mcp_secret_required': '请补充凭据，并检查引用的环境变量是否存在。',
+  'error.mcp_locked': '凭据已锁定，请检查解锁口令。',
+  'error.mcp_storage_unavailable': '无法安全保存或读取凭据。Trees 不会用明文保存。',
+  'error.mcp_oauth_failed': 'OAuth 授权失败。请核对授权方、客户端信息和回调设置。',
+  'error.mcp_unsupported_content': '无法预览二进制文件或此格式的内容。',
+  'error.mcp_invalid_arguments': '请检查模板参数，填写所有必填项。',
+  'error.mcp_content_too_large': '内容超过预览上限，请选择较小的内容。',
   'error.invalid_mcp_config': '请检查 MCP 服务名称、连接方式和目标。',
-  'error.duplicate_mcp_server': '当前项目已有同名 MCP 服务，请更换名称。',
+  'error.duplicate_mcp_server': '当前范围内已有同名 MCP 服务，请更换名称。',
   'error.mcp_limit': '当前项目的 MCP 配置已达上限，请移除不用的服务或减少工具数量。',
   'error.mcp_unavailable': 'MCP 服务不可用，请检查项目权限并启用服务。',
   'error.mcp_busy': 'MCP 服务正忙，请刷新状态后重试。',

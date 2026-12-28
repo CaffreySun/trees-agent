@@ -285,7 +285,14 @@ export async function serve<Primary extends App | undefined>(
     // Managed opens validate a preview inside the project queue, including
     // when the selected workspace has just been closed in another window.
     const preview = options.projects && method === 'POST' && url.pathname === '/v1/workspaces'
-    if (grant !== undefined && !url.pathname.startsWith('/v1/global/') && !preview)
+    // Older paired clients send both headers empty to discover their first
+    // workspace. Never treat a blank grant as absent on any other route.
+    if (grant === '')
+      requireThat(
+        method === 'GET' && url.pathname === '/v1/workspaces' && selected === '',
+        'stale_grant',
+      )
+    else if (grant !== undefined && !url.pathname.startsWith('/v1/global/') && !preview)
       spaces.checked(selected, grant)
     // Names and notices generated for this request follow its language, and
     // later background work follows the language of the latest request.

@@ -1,22 +1,136 @@
+export type McpScope = 'project' | 'global'
+export type McpReference = { kind: 'env'; name: string } | { kind: 'secret' }
+export type McpFields = Record<string, McpReference | { kind: 'literal'; value: string }>
+
+// Saved definitions contain references only for sensitive fields. A secret slot
+// is identified by its field name within the project's binding to this target.
 export type McpTarget =
-  { transport: 'stdio'; command: string; args: string[] } | { transport: 'http'; url: string }
+  | { transport: 'stdio'; command: string; args: string[]; cwd?: string; env?: McpFields }
+  | { transport: 'http'; url: string; legacySse?: true; headers?: McpFields; bearer?: McpReference }
 
 export type McpConfig = McpTarget & { name: string }
 
+export type McpPermission = 'ask' | 'allow' | 'deny' | 'ask-write'
+export type McpPolicy = {
+  default: McpPermission
+  tools: Record<string, McpPermission>
+  // Only the user can classify tools as read-only for ask-write.
+  readOnly: string[]
+}
+
+export type McpToolSummary = { name: string; description?: string; readOnlyHint?: boolean }
+export type McpArgument = { name: string; description?: string; required?: boolean }
+export type McpResource = { name: string; uri: string; description?: string; mimeType?: string }
+export type McpResourceTemplate = Omit<McpResource, 'uri'> & {
+  uriTemplate: string
+  arguments: McpArgument[]
+}
+export type McpPrompt = { name: string; description?: string; arguments: McpArgument[] }
+export type McpCatalog = {
+  resources: McpResource[]
+  templates: McpResourceTemplate[]
+  prompts: McpPrompt[]
+}
+
+export type McpAuthView = {
+  remembered?: { locked: boolean }
+  oauth?:
+    | { status: 'pending'; flowId: string }
+    | { status: 'authorized'; remembered: boolean; flowId?: string }
+    | { status: 'failed'; error: string; flowId: string }
+}
+
+// Missing scope denotes a project entry from the original protocol. An edit
+// creates a new id. A revision also changes on refresh, policy or link changes.
 export type McpServer = McpConfig & {
   id: string
+  scope?: McpScope
+  shadowedBy?: string
+  overrides?: string
+  revision?: string
+  auth?: McpAuthView
+  policy?: McpPolicy
   status: 'disabled' | 'connecting' | 'tested' | 'enabled' | 'failed'
-  tools: { name: string; description?: string }[]
+  preparing?: boolean
+  tools: McpToolSummary[]
+  catalog?: McpCatalog
   error?: string
 }
 
 export type McpView = { servers: McpServer[] }
 
-// Credentials belong to a single live connection. They never enter McpConfig or McpView.
+export type McpFormat = 'claude' | 'vscode' | 'codex'
+export type McpImportIssue = {
+  code: 'invalid' | 'unsupported' | 'secret' | 'variable' | 'duplicate'
+  field?: string
+}
+export type McpImportItem = {
+  name?: string
+  config?: McpConfig
+  issues: McpImportIssue[]
+  conflictId?: string
+  otherScopeId?: string
+}
+export type McpImportPreview = { format: McpFormat; items: McpImportItem[] }
+export type McpDefinition = { config: McpConfig; otherScopeId?: string }
+
+// Write-only. The token is a raw Bearer token, secrets are keyed by env/header name.
+export type McpRemember = { remember?: false } | { remember: true; passphrase: string }
+export type McpCredentials = McpRemember & { token?: string; secrets?: Record<string, string> }
 export type McpAction =
-  | { kind: 'add'; config: McpConfig; confirmed: true }
-  | { kind: 'test' | 'enable'; id: string; token?: string; confirmed: true }
-  | { kind: 'disable' | 'remove'; id: string; confirmed: true }
+  | ({ kind: 'add'; scope?: McpScope; confirmed: true } & McpDefinition)
+  | ({ kind: 'test' | 'enable'; id: string; revision?: string; confirmed: true } & McpCredentials)
+  | { kind: 'disable' | 'remove'; id: string; revision?: string; confirmed: true }
+
+export type McpChange =
+  | McpAction
+  | ({ kind: 'edit'; id: string; confirmed: true } & McpDefinition)
+  | {
+      kind: 'import'
+      scope: McpScope
+      items: (McpDefinition & { replaceId?: string })[]
+      confirmed: true
+    }
+  | { kind: 'policy'; id: string; revision: string; policy: McpPolicy; confirmed: true }
+  | { kind: 'unlock'; id: string; revision: string; passphrase: string; confirmed: true }
+  | { kind: 'refresh' | 'forget' | 'logout'; id: string; revision: string; confirmed: true }
+  | { kind: 'cancelOAuth'; id: string; flowId: string; confirmed: true }
+
+export type McpOAuthRequest = McpRemember & {
+  id: string
+  revision: string
+  flowId: string
+  confirmed: true
+  clientId?: string
+  clientSecret?: string
+  scopes?: string[]
+}
+
+export type McpSelection =
+  | { kind: 'resource'; uri: string }
+  | { kind: 'template'; uriTemplate: string; arguments: Record<string, string> }
+  | { kind: 'prompt'; name: string; arguments: Record<string, string> }
+export type McpContent = { name: string; uri?: string; text: string }
+export type McpDestination = {
+  id: string
+  revision: string
+  sessionId: string
+  branch: string
+  requestId: string
+}
+export type McpContentRequest = McpDestination & { selection: McpSelection; confirmed: true }
+export type McpPreview = McpDestination & McpContent & { server: string; kind: McpSelection['kind'] }
+
+// Paths are relative to /v1. GET /mcp returns McpView. Each POST requires the
+// current workspace grant, including operations on shared definitions.
+export type McpRoutes = {
+  '/mcp': { body: McpChange; reply: McpView }
+  '/mcp/preview': { body: { scope: McpScope; text: string }; reply: McpImportPreview }
+  '/mcp/export': { body: { format: McpFormat; ids: string[] }; reply: { text: string } }
+  '/mcp/oauth': { body: McpOAuthRequest; reply: { flowId: string; authorizationUrl: string } }
+  '/mcp/content': { body: McpContentRequest; reply: McpPreview }
+  '/mcp/cancel': { body: { id: string; requestId: string }; reply: { ok: true } }
+}
 
 export type McpApproval = {
   server: string

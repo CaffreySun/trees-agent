@@ -25,7 +25,7 @@ async function add(app: App, name: string, scope: 'global' | 'project') {
   })
 }
 
-test('打开项目后软件设置只保留全局页签，权限快捷入口进入项目设置', async (t) => {
+test('[settings:entry] 打开项目后软件设置只保留全局页签，权限快捷入口进入项目设置', async (t) => {
   const { window, workspace } = await bench(t, undefined, { browserLocale: 'en-US' })
   const page = await window()
   await button(page, 'Settings').press('Enter')
@@ -44,7 +44,7 @@ test('打开项目后软件设置只保留全局页签，权限快捷入口进�
   assert.deepEqual(await tabs(project), ['Project & skills', 'Models', 'MCP'])
 })
 
-test('软件设置打开 MCP 时只读取全局定义，不借用当前项目授权', async (t) => {
+test('[settings:catalog] 软件设置打开 MCP 时只读取全局定义，不借用当前项目授权', async (t) => {
   const { app, window, server } = await bench(t, undefined, { projectAccess: 'write' })
   await add(app, shared, 'global')
   await add(app, 'Private-only', 'project')
@@ -116,7 +116,7 @@ function background(request: Request) {
   )
 }
 
-test('无项目、单项目与同名项目切换时遍历全局页签，核对实际内容和请求', async (t) => {
+test('[settings:matrix] 无项目、单项目与同名项目切换时遍历全局页签，核对实际内容和请求', async (t) => {
   const { page, open, server, base } = await projects(t)
   async function inspect(theme: string) {
     const global = (await server.desktop()).global
@@ -196,7 +196,7 @@ async function otherProject(page: Page, key: Label) {
   return settings
 }
 
-test('从同名项目行查看各自的指令、技能和 MCP 来源，只向选定项目读取', async (t) => {
+test('[settings:sources] 从同名项目行查看各自的指令、技能和 MCP 来源，只向选定项目读取', async (t) => {
   const { page, open, root, base } = await projects(t)
   const red = await open('red')
   const blue = await open('blue')
@@ -232,7 +232,7 @@ test('从同名项目行查看各自的指令、技能和 MCP 来源，只向选
   await page.locator('.welcome-project').getByText('red/app', { exact: true }).waitFor()
 })
 
-test('双窗口在乙中修改甲的权限，迟到的旧授权请求不能修改任何项目', async (t) => {
+test('[settings:grant] 双窗口在乙中修改甲的权限，迟到的旧授权请求不能修改任何项目', async (t) => {
   const { page, window, open, server, root } = await projects(t)
   const red = await open('red')
   const blue = await open('blue')
@@ -294,7 +294,7 @@ test('双窗口在乙中修改甲的权限，迟到的旧授权请求不能修�
   assert.equal(spaces.find((s) => s.id === blue.id)?.grant, blue.grant)
 })
 
-test('另一窗口关闭甲后，迟到的甲服务列表不能替换乙的设置', async (t) => {
+test('[settings:late] 另一窗口关闭甲后，迟到的甲服务列表不能替换乙的设置', async (t) => {
   const { page, window, open, root } = await projects(t)
   const red = await open('red')
   await open('blue')
@@ -341,7 +341,7 @@ test('另一窗口关闭甲后，迟到的甲服务列表不能替换乙的设�
   assert.ok(!visible.includes('Catalog-red') && !visible.includes(root('red')))
 })
 
-test('全局设置和子弹窗无法取得项目上下文，项目设置能取得指定目标', async (t) => {
+test('[settings:context] 全局设置和子弹窗无法取得项目上下文，项目设置能取得指定目标', async (t) => {
   const { app, window } = await bench(t, undefined, { projectAccess: 'write' })
   await app.sessions.create({ name: 'Sandbox' })
   const page = await window()

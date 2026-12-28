@@ -44,7 +44,11 @@ test('PR, candidate, main, manual and release checks require both settings gates
   assert.equal(suite.outputs.scope, '$' + '{{ steps.web.outputs.scope }}')
   assert.equal(verify.needs, 'suite')
   assert.equal(verify.if, 'always()')
-  assert.equal(verify.name ?? 'verify', 'verify')
+  assert.equal(
+    verify.name,
+    '$' +
+      "{{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release-checks/') && 'verify-version' || 'verify' }}",
+  )
   assert.equal(verify['continue-on-error'], undefined)
   assert.deepEqual(verify.steps[0].env, {
     RESULT: '$' + '{{ needs.suite.result }}',
@@ -58,6 +62,44 @@ test('PR, candidate, main, manual and release checks require both settings gates
     'test "$SETTINGS" = success',
     'test "$SCOPE" = passed',
   ])
+})
+
+test('only a fully verified version dispatch reports a commit status on its own SHA', () => {
+  const { verify, 'report-version': report } = checks.jobs
+  assert.deepEqual(verify.permissions, {})
+  assert.equal(verify.outputs.version_branch, '$' + '{{ steps.branch.outputs.version_branch }}')
+  const branch = verify.steps[1]
+  assert.equal(branch.id, 'branch')
+  assert.equal(
+    branch.if,
+    "github.repository == 'CaffreySun/trees-agent' && github.event_name == 'workflow_dispatch'",
+  )
+  assert.deepEqual(branch.run.trim().split('\n'), [
+    'if [[ "$GITHUB_REF" =~ ^refs/heads/release-checks/[0-9]+-[0-9]+$ ]]; then',
+    '  echo \'version_branch=true\' >> "$GITHUB_OUTPUT"',
+    'fi',
+  ])
+  assert.deepEqual(report.needs, ['suite', 'verify'])
+  assert.equal(
+    report.if,
+    "needs.suite.result == 'success' && needs.verify.result == 'success' && needs.verify.outputs.version_branch == 'true'",
+  )
+  assert.deepEqual(report.permissions, { statuses: 'write' })
+  assert.equal(report.steps.length, 1)
+  const [step] = report.steps
+  assert.equal(step.uses, undefined)
+  assert.equal(step.if, undefined)
+  assert.equal(step['continue-on-error'], undefined)
+  assert.equal(report['continue-on-error'], undefined)
+  assert.deepEqual(step.env, { GH_TOKEN: '$' + '{{ github.token }}' })
+  assert(step.run.startsWith('gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA"'))
+  assert(step.run.includes('-f context=verify -f state=success'))
+  assert(
+    step.run.includes(
+      '-f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"',
+    ),
+  )
+  assert(!step.run.includes('${{'))
 })
 
 test('the actual web runner rejects missing, empty, skipped, todo and failed settings files', (t) => {

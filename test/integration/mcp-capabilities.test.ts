@@ -218,6 +218,37 @@ test('只实现一种资源清单时支持缺少的可选方法，第二页丢�
   }
 })
 
+test('显式旧式 SSE 必须先初始化，不能向只接受旧握手的服务发送发现探测', async (t) => {
+  // Exercise the protocol choice independently of the two-endpoint HTTP binding.
+  class LegacyTransport extends HttpTransport {
+    override readonly legacySse = true
+  }
+  const { target, methods } = await library(
+    t,
+    (r, res) => {
+      if (r.method === 'server/discover') {
+        res.writeHead(202).end()
+        return 'handled'
+      }
+    },
+    { prompts: {} },
+    true,
+  )
+  const transport = new LegacyTransport(target.url)
+  t.after(() => transport.close())
+  try {
+    const client = await connectMcp(transport, options())
+    assert.equal((await client.read(review, signal())).text, '复核材料')
+  } finally {
+    assert.deepEqual(methods(), [
+      'initialize',
+      'notifications/initialized',
+      'prompts/list',
+      'prompts/get',
+    ])
+  }
+})
+
 test('模板分项编码路径与查询值，复用变量，前缀不切断多字节字符', async (t) => {
   const cases: [string, Record<string, string>, string][] = [
     ['{x,y}', { x: 'a/b', y: '?#&=!' }, 'a%2Fb,%3F%23%26%3D%21'],

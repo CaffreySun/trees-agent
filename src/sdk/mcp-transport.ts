@@ -40,6 +40,7 @@ export function decode(text: string) {
 }
 
 export abstract class McpTransport implements Transport {
+  readonly legacySse: boolean = false
   onmessage?: Transport['onmessage']
   onclose?: Transport['onclose']
   onerror?: Transport['onerror']

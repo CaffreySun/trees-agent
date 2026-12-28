@@ -141,10 +141,13 @@ export async function connectMcp(
   const sdk = new Client(
     { name: 'trees-agent', version: '1.0' },
     {
-      versionNegotiation: {
-        mode: 'auto',
-        probe: { timeoutMs: stdio ? 1500 : connectTimeout, maxRetries: 0 },
-      },
+      // Explicit two-endpoint SSE servers can silently ignore server/discover.
+      versionNegotiation: transport.legacySse
+        ? { mode: 'legacy' }
+        : {
+            mode: 'auto',
+            probe: { timeoutMs: stdio ? 1500 : connectTimeout, maxRetries: 0 },
+          },
       listMaxPages: 16,
       inputRequired: { autoFulfill: false },
       logger: {},

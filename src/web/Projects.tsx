@@ -1,4 +1,4 @@
-import { Clock3, Folder, FolderOpen, LockKeyhole, ShieldCheck, Terminal, X } from 'lucide-react'
+import { Clock3, Folder, FolderOpen, LockKeyhole, ShieldCheck, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { PendingCommand } from '../policy/project-access.ts'
 import { describe, request } from './client.ts'
@@ -7,7 +7,7 @@ import { useLoad } from './live.ts'
 import { t } from './locale.ts'
 import { projectLabels } from './state/projects.ts'
 import type { Space } from './types.ts'
-import { Icon, lastName, Modal, type Site, useDialogs, useSite } from './ui.tsx'
+import { Icon, lastName, lookup, Modal, type Site, useDialogs, useSite } from './ui.tsx'
 
 export type ProjectControls = Pick<Site, 'directory' | 'go' | 'online' | 'refresh'>
 type Preview = { directory: string; identity: string; reuse?: string }
@@ -405,8 +405,8 @@ function commandLabel(space: Space) {
 export function ProjectBadge({ target }: { target: Space }) {
   const tr = useT()
   const { open } = useDialogs()
-  if (!target.grant) return null
   const count = target.approvals?.length ?? 0
+  if (!target.grant && !count) return null
   const name = target.label ?? lastName(target.root)
   const title =
     target.access === 'locked'
@@ -430,7 +430,7 @@ export function ProjectBadge({ target }: { target: Space }) {
       onClick={() => {
         const item = target.approvals?.[0]
         open(
-          item ? <ReviewCommand target={target} item={item} /> : <ProjectPermissions id={target.id} />,
+          item ? <ReviewRequest target={target} item={item} /> : <ProjectPermissions id={target.id} />,
         )
       }}
     >
@@ -529,9 +529,10 @@ export function ProjectAccess({ target }: { target?: Space }) {
   )
 }
 
-function ReviewCommand({ target, item: ref }: { target: Space; item: string }) {
+function ReviewRequest({ target, item: first }: { target: Space; item: string }) {
   const tr = useT()
-  const { directory, online, refresh, snapshot } = useSite()
+  const { directory, online, refresh } = useSite()
+  const [ref, select] = useState(first)
   const detail = useLoad<PendingCommand>(ref, (signal) =>
     request(target, '/approvals/' + ref, undefined, signal),
   )
@@ -539,16 +540,24 @@ function ReviewCommand({ target, item: ref }: { target: Space; item: string }) {
   const { close } = useDialogs()
   const [submitting, set] = useState(false),
     [error, fail] = useState('')
-  const folder = directory.folders.find((f) => f.space.grant === target.grant)
-  const live = folder?.space.approvals?.includes(ref)
+  const folder = directory.folders.find(
+    (f) => f.space.id === target.id && f.space.grant === target.grant,
+  )
+  const pending = folder?.space.approvals ?? []
+  const live = pending.includes(ref)
   if (!item)
     return (
-      <Modal title={tr('models.projects.reviewTitle')}>
+      <Modal title={tr('models.projects.reviewRequest')}>
         <p>{detail.error ?? tr('models.projects.loading')}</p>
       </Modal>
     )
-  const session = folder?.active.find((s) => s.id === item.sessionId)
-  const branch = snapshot?.branches.find((x) => x.id === item.branch)
+  const session =
+    folder?.active.find((s) => s.id === item.sessionId) ??
+    folder?.archive.find((s) => s.id === item.sessionId)
+  const branches = session?.branches ?? []
+  const branch = branches.some((b) => b.id === item.branch)
+    ? lookup({ branches }, item.branch)
+    : tr('models.projects.unknownBranch', { id: item.branch })
   async function decide(allow: boolean) {
     if (submitting || !live || !item) return
     set(true)
@@ -563,25 +572,63 @@ function ReviewCommand({ target, item: ref }: { target: Space; item: string }) {
     }
   }
   return (
-    <Modal title={tr('models.projects.reviewTitle')} medium>
+    <Modal title={tr(item.mcp ? 'mcp.reviewTitle' : 'models.projects.reviewTitle')} medium>
+      {live && pending.length > 1 && (
+        <label className="field">
+          {tr('models.projects.chooseRequest')}
+          <select
+            value={ref}
+            disabled={submitting}
+            onChange={(e) => {
+              fail('')
+              select(e.target.value)
+            }}
+          >
+            {pending.map((key, i) => (
+              <option key={key} value={key}>
+                {i + 1} / {pending.length}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div>
         <strong className="row">
           <Folder />
-          {lastName(target.root)}
+          {target.label ?? lastName(target.root)}
         </strong>
         <p className="path">{target.root}</p>
       </div>
       <small className="muted">
         {tr('models.projects.reviewSummary', {
           session: session?.name ?? item.sessionId ?? '',
-          branch: branch?.name ?? tr('models.projects.unknownBranch', { id: item.branch }),
+          branch,
           time: new Date(item.expires).toLocaleTimeString(),
         })}
       </small>
+      {item.mcp && (
+        <>
+          <div className="setting">
+            <div>
+              {tr('mcp.server')} ·{' '}
+              <strong>
+                <bdi>{item.mcp.server}</bdi>
+              </strong>
+            </div>
+            <div>
+              {tr('mcp.tool')} ·{' '}
+              <strong>
+                <bdi>{item.mcp.tool}</bdi>
+              </strong>
+            </div>
+          </div>
+          <strong>{tr('mcp.parameters')}</strong>
+        </>
+      )}
       <pre dir="ltr" className="approval-command">
         <code>{item.command}</code>
       </pre>
-      <p className="negative">{tr('models.projects.reviewWarning')}</p>
+      <p className="negative">{tr(item.mcp ? 'mcp.reviewRisk' : 'models.projects.reviewWarning')}</p>
       {!live ? (
         <p className="muted">{tr('models.projects.requestEnded')}</p>
       ) : (
@@ -618,19 +665,25 @@ export function ApprovalNotice() {
   const { space, online } = useSite()
   const { open } = useDialogs()
   const list = space.approvals
+  // Only shell projects can have a local command awaiting review. The queue
+  // supplies opaque references, so check the kind before naming a lone request.
+  const single = space.access === 'shell' && list?.length === 1 ? list[0] : undefined
+  const command = useLoad(single, async (signal) => {
+    const item = await request<PendingCommand>(space, '/approvals/' + single, undefined, signal)
+    return !item.mcp
+  })
   if (!list?.length) return null
   return (
     <div className="approval-notice row" role="status">
-      <Terminal />
+      <ShieldCheck />
       <span className="grow">{tr('models.projects.approvalCount', { count: list.length })}</span>
       <button
         type="button"
         className="secondary"
-        aria-label={tr('models.projects.approvalReview')}
         disabled={!online}
-        onClick={() => open(<ReviewCommand target={space} item={list[0]} />)}
+        onClick={() => open(<ReviewRequest target={space} item={list[0]} />)}
       >
-        {tr('models.projects.reviewCommand')}
+        {tr(command.value ? 'models.projects.approvalReview' : 'models.projects.reviewRequest')}
       </button>
     </div>
   )

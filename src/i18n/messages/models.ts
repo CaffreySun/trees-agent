@@ -361,7 +361,7 @@ const en = {
   'models.projects.writeTitle': 'File writing allowed',
   'models.project.readOnly': 'Project is read-only',
   'models.project.writeForbidden': 'Can’t write settings to a read-only project',
-  'models.projects.badgeCheck': '{name}: review command',
+  'models.projects.badgeCheck': 'Review request for {name}',
   'models.projects.badgePermissions': '{name}: project permissions',
   'models.projects.badgePending': '{count} pending',
   'models.projects.badgeTrusted': 'Trusted',
@@ -387,7 +387,7 @@ const en = {
     'All paired windows can manage every project. The background service keeps running after you close the page; stop it with trees --stop.',
   'models.projects.onlyThis': 'This project only. Press Ctrl+C in the terminal to stop.',
   'models.projects.reviewTitle': 'Confirm local command',
-  'models.projects.loading': 'Checking the project and command…',
+  'models.projects.loading': 'Checking the project and request…',
   'models.projects.reviewSummary': 'From {session} · {branch} · valid until {time}',
   'models.projects.unknownBranch': 'Branch {id}',
   'models.projects.reviewWarning':
@@ -396,11 +396,12 @@ const en = {
   'models.projects.deny': 'Deny',
   'models.projects.allowOnce': 'Allow once',
   'models.projects.approvalCount': {
-    one: '{count} local command waiting for approval',
-    other: '{count} local commands waiting for approval',
+    one: '{count} request waiting for approval',
+    other: '{count} requests waiting for approval',
   },
   'models.projects.approvalReview': 'Review commands waiting for approval',
-  'models.projects.reviewCommand': 'Review command',
+  'models.projects.reviewRequest': 'Review request',
+  'models.projects.chooseRequest': 'Pending request',
 } as const
 
 export type ModelsKey = keyof typeof en
@@ -719,7 +720,7 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.projects.writeTitle': '允许文件写入',
   'models.project.readOnly': '项目只读',
   'models.project.writeForbidden': '无法向只读项目写入设置',
-  'models.projects.badgeCheck': '{name} 检查命令',
+  'models.projects.badgeCheck': '{name} 检查请求',
   'models.projects.badgePermissions': '{name} 项目权限',
   'models.projects.badgePending': '{count} 待批',
   'models.projects.badgeTrusted': '已信任',
@@ -744,7 +745,7 @@ const zhCN: Record<ModelsKey, Message> = {
     '所有配对窗口可管理全部项目。关闭网页后后台继续运行，用 trees --stop 停止。',
   'models.projects.onlyThis': '仅限此项目。在终端按 Ctrl+C 停止。',
   'models.projects.reviewTitle': '确认本机命令',
-  'models.projects.loading': '正在核对项目和命令…',
+  'models.projects.loading': '正在核对项目和请求…',
   'models.projects.reviewSummary': '来自{session} · {branch} · {time} 前有效',
   'models.projects.unknownBranch': '分支 {id}',
   'models.projects.reviewWarning':
@@ -752,9 +753,10 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.projects.requestEnded': '此请求已结束。',
   'models.projects.deny': '拒绝执行',
   'models.projects.allowOnce': '仅允许这一次',
-  'models.projects.approvalCount': '{count} 条本机命令待确认',
+  'models.projects.approvalCount': '{count} 条请求待确认',
   'models.projects.approvalReview': '检查待确认命令',
-  'models.projects.reviewCommand': '检查命令',
+  'models.projects.reviewRequest': '检查请求',
+  'models.projects.chooseRequest': '待确认请求',
 }
 
 export const models = { en, zhCN }

@@ -1,9 +1,10 @@
-import { BookOpen, Languages, Palette, Settings2 } from 'lucide-react'
+import { BookOpen, Languages, Palette, Plug, Settings2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { type LanguagePreference, localeNames, locales, resolveLocale } from '../i18n/index.ts'
 import { browserLogin, describe, disconnect, request } from './client.ts'
 import { useT } from './i18n.tsx'
 import { browserLanguages } from './locale.ts'
+import { McpSettings } from './Mcp.tsx'
 import { Models } from './Models.tsx'
 import { ProjectAccess } from './Projects.tsx'
 import type { Appearance, Language } from './types.ts'
@@ -214,6 +215,7 @@ const sections = {
   language: 'common.language.tab',
   models: 'models.settings.tab.models',
   project: 'models.settings.tab.project',
+  mcp: 'mcp.tab',
 } as const
 function LanguageTab() {
   const { directory, space, online, appliedLanguage } = useSettings()
@@ -306,13 +308,13 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
   const { space, online } = useSettings()
   const { open } = useDialogs()
   const project = 'id' in space
-  const tabs = (['appearance', 'language', 'models', 'project'] as const).filter(
-    (k) => project || k !== 'project',
+  const tabs = (['appearance', 'language', 'models', 'mcp', 'project'] as const).filter(
+    (k) => project || (k !== 'project' && k !== 'mcp'),
   )
   const [tab, select] = useState(initial)
   return (
-    <Modal title={tr('models.settings.title')} medium={tab === 'models'}>
-      <div className="switches">
+    <Modal title={tr('models.settings.title')} medium={tab === 'models' || tab === 'mcp'}>
+      <div className="switches settings-tabs">
         {tabs.map((k) => (
           <button key={k} type="button" aria-pressed={tab === k} onClick={() => select(k)}>
             {k === 'appearance' ? (
@@ -321,6 +323,8 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
               <Languages />
             ) : k === 'models' ? (
               <Settings2 />
+            ) : k === 'mcp' ? (
+              <Plug />
             ) : (
               <BookOpen />
             )}
@@ -334,6 +338,8 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
         <LanguageTab />
       ) : tab === 'models' ? (
         <Models />
+      ) : tab === 'mcp' ? (
+        project && <McpSettings />
       ) : (
         project && (
           <>

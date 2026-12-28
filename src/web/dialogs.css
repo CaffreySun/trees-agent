@@ -118,6 +118,37 @@
   flex: 1;
   gap: 6px;
 }
+.settings-tabs {
+  flex-wrap: wrap;
+}
+.settings-tabs > button {
+  flex-basis: auto;
+}
+.mcp-target {
+  background: var(--nav);
+  padding: 12px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.mcp-target pre {
+  font: 13px / 1.5 var(--mono);
+}
+.mcp-server small {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mcp-server small svg {
+  width: 14px;
+  height: 14px;
+}
+.mcp-tool {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.mcp-tool bdi {
+  font: 600 13px / 1.6 var(--mono);
+}
 .switches button[aria-pressed="true"] {
   background: var(--bg);
   box-shadow: 0 1px 4px rgb(15 23 42 / 0.1);

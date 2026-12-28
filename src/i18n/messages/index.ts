@@ -4,6 +4,7 @@ import { cli } from './cli.ts'
 import { common } from './common.ts'
 import { composer } from './composer.ts'
 import { errors } from './errors.ts'
+import { mcp } from './mcp.ts'
 import { models } from './models.ts'
 import { server } from './server.ts'
 import { shell } from './shell.ts'
@@ -17,6 +18,7 @@ export const catalogsByNamespace = {
   error: errors,
   shell,
   composer,
+  mcp,
   models,
   server,
   cli,
@@ -28,6 +30,7 @@ const en = {
   ...errors.en,
   ...shell.en,
   ...composer.en,
+  ...mcp.en,
   ...models.en,
   ...server.en,
   ...cli.en,
@@ -41,6 +44,7 @@ const zhCN: Record<MessageKey, Message> = {
   ...errors.zhCN,
   ...shell.zhCN,
   ...composer.zhCN,
+  ...mcp.zhCN,
   ...models.zhCN,
   ...server.zhCN,
   ...cli.zhCN,

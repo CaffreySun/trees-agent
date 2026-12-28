@@ -94,7 +94,28 @@ const en = {
     'The terminal locked this folder or an overlapping project. Open the locked project there or change its read-only permission explicitly.',
   'error.stale_grant':
     'Project permissions changed. Check the project and permissions before continuing.',
-  'error.stale_approval': 'This command was handled, cancelled or expired. No confirmation is needed.',
+  'error.stale_approval': 'This request was handled, cancelled or expired. No confirmation is needed.',
+  'error.invalid_mcp_config': 'Check the MCP server name, transport and connection details.',
+  'error.duplicate_mcp_server': 'A server with that name already exists in this project.',
+  'error.mcp_limit':
+    'This project has reached its MCP limit. Remove unused servers or reduce the tool list.',
+  'error.mcp_unavailable':
+    'This MCP server is unavailable. Check project permissions and enable the server.',
+  'error.mcp_busy': 'The MCP server is busy. Refresh its status before trying again.',
+  'error.mcp_connection_failed':
+    'Couldn’t connect to the MCP server. Check its address or startup options and test again.',
+  'error.mcp_timeout':
+    'The MCP request timed out. Check the external service for changes before retrying.',
+  'error.mcp_disconnected':
+    'The MCP server disconnected. Check the external service for changes before reconnecting.',
+  'error.mcp_cancelled':
+    'The MCP request was cancelled. Check the external service if a call was already sent.',
+  'error.mcp_invalid_response':
+    'The MCP server returned an invalid response. Check its configuration and any external changes.',
+  'error.mcp_auth_failed':
+    'MCP authentication failed. Check access and enter a valid token for this connection.',
+  'error.mcp_call_failed':
+    'The MCP tool call failed. Check the external service for changes before retrying.',
   'error.workspace_busy':
     'Tasks are still running in this project. Wait or pause them before raising permissions.',
   'error.invalid_recent': 'Recent projects can’t be read. Check recent.json in the data directory.',
@@ -222,7 +243,19 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.terminal_required':
     '终端已锁定此目录或与它重叠的项目。请在终端打开锁定的项目，或明确调整其只读权限。',
   'error.stale_grant': '项目权限已经改变，请核对当前项目与权限后再操作。',
-  'error.stale_approval': '此命令已处理、取消或过期，无需再确认。',
+  'error.stale_approval': '此请求已处理、取消或过期，无需再确认。',
+  'error.invalid_mcp_config': '请检查 MCP 服务名称、连接方式和目标。',
+  'error.duplicate_mcp_server': '当前项目已有同名 MCP 服务，请更换名称。',
+  'error.mcp_limit': '当前项目的 MCP 配置已达上限，请移除不用的服务或减少工具数量。',
+  'error.mcp_unavailable': 'MCP 服务不可用，请检查项目权限并启用服务。',
+  'error.mcp_busy': 'MCP 服务正忙，请刷新状态后重试。',
+  'error.mcp_connection_failed': '无法连接 MCP 服务，请核对地址或启动配置后重新测试。',
+  'error.mcp_timeout': 'MCP 请求超时，请先核实外部服务是否已执行操作，再决定是否重试。',
+  'error.mcp_disconnected': 'MCP 服务已断开，请先核实外部操作结果，再重新连接。',
+  'error.mcp_cancelled': 'MCP 请求已取消。如果调用已发出，请核实外部操作结果。',
+  'error.mcp_invalid_response': 'MCP 服务返回了无效响应，请检查服务配置并核实外部操作结果。',
+  'error.mcp_auth_failed': 'MCP 认证失败，请核对访问权限并为本次连接重新输入有效令牌。',
+  'error.mcp_call_failed': 'MCP 工具调用失败，请先核实外部操作结果，再决定是否重试。',
   'error.workspace_busy': '项目还有任务运行中。请等待任务结束或先暂停，再提高权限。',
   'error.invalid_recent': '最近项目记录无法读取，请核对数据目录中的 recent.json。',
   'error.trust_not_revoked':

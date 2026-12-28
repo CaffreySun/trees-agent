@@ -12,6 +12,7 @@ import {
   MessageCircleQuestion,
   Minimize2,
   PencilLine,
+  Plug,
   Save,
   Search,
   Send,
@@ -32,6 +33,8 @@ const tools = new Map<string, [LucideIcon, MessageKey, MessageKey]>([
   ['write', [Save, 'composer.tool.write', 'composer.tool.subject.file']],
   ['edit', [PencilLine, 'composer.tool.edit', 'composer.tool.subject.file']],
   ['bash', [SquareTerminal, 'composer.tool.bash', 'composer.tool.subject.bash']],
+  ['mcp_list_tools', [Plug, 'mcp.listTools', 'mcp.allServers']],
+  ['mcp_call_tool', [Plug, 'mcp.callTool', 'mcp.callTool']],
   [
     'list_trees_branches',
     [GitBranch, 'composer.tool.listBranches', 'composer.tool.subject.allBranches'],
@@ -136,9 +139,15 @@ function Command({ command, timeout }: { command: string; timeout: unknown }) {
   )
 }
 
+function isMcp(c: Call) {
+  return c.name === 'mcp_list_tools' || c.name === 'mcp_call_tool'
+}
+
 function output(c: Call) {
   const text = c.text
   if (text === undefined) return {}
+  // External JSON can look like a Trees delivery receipt. Keep it literal.
+  if (isMcp(c)) return { body: text }
   // Write and edit receipts are model-facing text saved in one fixed shape.
   // Show the same fact in the interface language without touching the record.
   if ((c.name === 'write' || c.name === 'edit') && c.state === 'done' && !c.page) {
@@ -239,7 +248,8 @@ function Detail({ c, record }: { c: Call; record: string }) {
   const command = c.name === 'bash' && typeof c.args.command === 'string' ? c.args.command : undefined
   const message = c.name === 'send_to_trees_branch' ? field(c.args.message, 'text') : undefined
   let parameters = ''
-  if (typeof message === 'string' && field(c.args.message, 'attachments') === undefined)
+  if (isMcp(c)) parameters = JSON.stringify(c.args, null, 2)
+  else if (typeof message === 'string' && field(c.args.message, 'attachments') === undefined)
     parameters = message
   else if (c.name === 'send_to_trees_branch' && typeof c.args.to === 'string')
     parameters = describe({ ...c.args, to: lookup(snapshot, c.args.to) })
@@ -252,6 +262,9 @@ function Detail({ c, record }: { c: Call; record: string }) {
       {parameters && <pre className="raw tool-parameters">{parameters}</pre>}
       {c.progress && c.state === 'running' && <pre className="raw">{c.progress}</pre>}
       {c.state === 'unknown' && <p className="negative">{tr('composer.tool.unknownNotice')}</p>}
+      {c.name === 'mcp_call_tool' && (c.state === 'error' || c.state === 'aborted') && (
+        <p className="negative">{tr('mcp.check')}</p>
+      )}
       {c.omitted && <p>{tr('composer.tool.omittedNotice')}</p>}
       {page && (
         <p>
@@ -325,7 +338,12 @@ function Tool({ c, record, expanded }: { c: Call; record: string; expanded: bool
           .slice(0, 240)
           .replace(/[\r\n][\s\S]*/, ' …')
       : undefined
-  const subject = preview || fallback
+  const mcp = isMcp(c)
+  const subject = mcp
+    ? [action, c.args.server, c.name === 'mcp_call_tool' ? c.args.tool : !c.args.server && fallback]
+        .filter((s) => typeof s === 'string' && s)
+        .join(' · ')
+    : preview || fallback
   const status = tr(states[c.state])
   const problem = c.state !== 'done' && c.state !== 'pending' && c.state !== 'running'
   const exit =
@@ -340,9 +358,12 @@ function Tool({ c, record, expanded }: { c: Call; record: string; expanded: bool
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary
-        title={hint}
+        title={mcp ? subject + ' · ' + status : hint}
         aria-label={
-          hint + ' · ' + subject + (c.omitted ? ' · ' + tr('composer.tool.resultOmitted') : '')
+          (mcp ? status : hint) +
+          ' · ' +
+          subject +
+          (c.omitted ? ' · ' + tr('composer.tool.resultOmitted') : '')
         }
       >
         <span
@@ -356,7 +377,7 @@ function Tool({ c, record, expanded }: { c: Call; record: string; expanded: bool
         <bdi className={c.name === 'bash' || c.args.path ? 'tool-code' : undefined}>
           {open && c.name === 'bash' ? fallback : subject}
         </bdi>
-        {problem && <span className="negative">{status}</span>}
+        {(problem || mcp) && <span className={problem ? 'negative' : 'muted'}>{status}</span>}
         {exit && <span className="negative">{exit}</span>}
         {c.omitted && <span>{tr('composer.tool.omittedTag')}</span>}
         <ChevronRight className="tool-arrow" />

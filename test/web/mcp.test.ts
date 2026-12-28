@@ -446,6 +446,101 @@ test('只读项目不读取或管理 MCP 配置', async (t) => {
   assert.equal(reads, 0)
 })
 
+test('审批成功后目录刷新前两个入口都排除已办请求，失败可重试，旧窗口不能批准下一笔', async (t) => {
+  const api = await books(t, ({ args }) => '查到 ' + args.id)
+  const { window, app } = await bench(
+    t,
+    ({ messages }) => {
+      if (messages.at(-1)?.role === 'tool') return frames('查询完成')
+      const id = messages.at(-1)?.content.includes('B22') ? 'B22' : 'A11'
+      const args = { server: '本地书架', tool: 'read', arguments: { id } }
+      return frames('', [{ name: 'mcp_call_tool', args }])
+    },
+    { projectAccess: 'write' },
+  )
+  const { servers } = await app.mcp.change({
+    kind: 'add',
+    confirmed: true,
+    config: { name: '本地书架', transport: 'http', url: api.url },
+  })
+  await app.mcp.change({ kind: 'enable', id: servers[0].id, confirmed: true })
+  const s = await app.sessions.create({ name: '独立审批' })
+  const { branchId } = await s.fork({ from: { start: s.initialBranchId }, name: '分支乙' })
+  const p = await window(1180)
+  const other = await window(1180)
+  const badge = 'Atlas Web 检查请求'
+  const notice = '检查请求'
+  const allow = '仅允许这一次'
+  async function review(page: Page, entry: string, id: string) {
+    await click(page, entry)
+    const dialog = page.getByRole('dialog', { name: '确认 MCP 工具调用' })
+    assert.deepEqual(JSON.parse(await dialog.locator('pre').innerText()), { id })
+  }
+  await s.send({ to: s.initialBranchId, text: '核实 A11' })
+  await p.getByText('1 条请求待确认').waitFor()
+  await s.send({ to: branchId, text: '核实 B22' })
+  await p.getByText('2 条请求待确认').waitFor()
+  await other.getByText('2 条请求待确认').waitFor()
+  await review(p, notice, 'A11')
+  await review(other, badge, 'A11')
+
+  // Freeze only the directory in both windows. After one simulated submission
+  // failure, the host handles the retry, stale decision and second approval.
+  const release = Promise.withResolvers<void>()
+  try {
+    for (const page of [p, other]) {
+      await page.route('**/v1/desktop', async (route) => {
+        await release.promise
+        await route.continue()
+      })
+    }
+    await p.route(
+      '**/v1/approvals',
+      (route) => route.fulfill({ status: 503, json: { code: 'offline' } }),
+      { times: 1 },
+    )
+    await click(p, allow)
+    const dialog = p.getByRole('dialog')
+    await dialog.getByRole('alert').waitFor()
+    assert.deepEqual(JSON.parse(await dialog.locator('pre').innerText()), { id: 'A11' })
+    assert.equal(api.calls.length, 0)
+    await click(p, allow)
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await button(p, badge).innerText(), '1 待批')
+    assert.equal(await p.getByText('1 条请求待确认').count(), 1)
+    await t.waitFor(() => assert.equal(api.calls.length, 1))
+
+    const stale = other.waitForResponse((r) => r.url().endsWith('/v1/approvals'))
+    await click(other, allow)
+    assert.equal((await stale).status(), 409)
+    await other.getByRole('alert').waitFor()
+    assert.deepEqual(JSON.parse(await other.getByRole('dialog').locator('pre').innerText()), {
+      id: 'A11',
+    })
+    await review(p, notice, 'B22')
+    assert.equal(await dialog.getByRole('combobox').count(), 0)
+    await p.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    await review(p, badge, 'B22')
+    assert.deepEqual(
+      api.calls.map((call) => call.args.id),
+      ['A11'],
+    )
+    await click(p, allow)
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await button(p, notice).count(), 0)
+    assert.equal(await button(p, badge).count(), 0)
+    assert.equal(await button(p, 'Atlas Web 项目权限').count(), 1)
+    await s.idle()
+    assert.deepEqual(
+      api.calls.map((call) => call.args.id),
+      ['A11', 'B22'],
+    )
+  } finally {
+    release.resolve()
+  }
+})
+
 test('独立工作区按项目和请求区分命令与 MCP 审批，展示发起分支和原始参数', async (t) => {
   const { window, app } = await bench(t)
   const s = await app.sessions.create({ name: '分析文档' })

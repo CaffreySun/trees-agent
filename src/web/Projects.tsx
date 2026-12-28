@@ -7,7 +7,7 @@ import { useLoad } from './live.ts'
 import { t } from './locale.ts'
 import { McpName } from './McpName.tsx'
 import { projectLabels } from './state/projects.ts'
-import type { Space } from './types.ts'
+import type { LocalFolder, Space } from './types.ts'
 import { Icon, lastName, lookup, Modal, type Site, useDialogs, useSite } from './ui.tsx'
 
 export type ProjectControls = Pick<Site, 'directory' | 'go' | 'online' | 'refresh'>
@@ -403,10 +403,32 @@ function commandLabel(space: Space) {
       ? t('models.projects.commandApproval')
       : t('models.projects.commandOff')
 }
+
+// An acknowledged decision can precede the catalog update. Keep only references
+// still advertised by the same project and grant, including in-flight snapshots.
+export function useApprovals(folders?: LocalFolder[]): Site['approvals'] {
+  const [done, setDone] = useState<{ id: string; grant?: string; ref: string }[]>([])
+  useEffect(() => {
+    const keep = done.filter(({ id, grant, ref }) =>
+      folders?.some(
+        ({ space }) => space.id === id && space.grant === grant && space.approvals?.includes(ref),
+      ),
+    )
+    if (keep.length !== done.length) setDone(keep)
+  }, [folders, done])
+  return {
+    pending: ({ id, grant, approvals = [] }) =>
+      approvals.filter((ref) => !done.some((d) => d.id === id && d.grant === grant && d.ref === ref)),
+    complete: ({ id, grant }, ref) => setDone((old) => [...old, { id, grant, ref }]),
+  }
+}
+
 export function ProjectBadge({ target }: { target: Space }) {
   const tr = useT()
   const { open } = useDialogs()
-  const count = target.approvals?.length ?? 0
+  const { approvals } = useSite()
+  const pending = approvals.pending(target)
+  const count = pending.length
   if (!target.grant && !count) return null
   const name = target.label ?? lastName(target.root)
   const title =
@@ -429,7 +451,7 @@ export function ProjectBadge({ target }: { target: Space }) {
           : tr('models.projects.badgePermissions', { name })
       }
       onClick={() => {
-        const item = target.approvals?.[0]
+        const item = pending[0]
         open(
           item ? <ReviewRequest target={target} item={item} /> : <ProjectPermissions id={target.id} />,
         )
@@ -532,7 +554,7 @@ export function ProjectAccess({ target }: { target?: Space }) {
 
 function ReviewRequest({ target, item: first }: { target: Space; item: string }) {
   const tr = useT()
-  const { directory, online, refresh } = useSite()
+  const { directory, online, refresh, approvals } = useSite()
   const [ref, select] = useState(first)
   const detail = useLoad<PendingCommand>(ref, (signal) =>
     request(target, '/approvals/' + ref, undefined, signal),
@@ -544,7 +566,7 @@ function ReviewRequest({ target, item: first }: { target: Space; item: string })
   const folder = directory.folders.find(
     (f) => f.space.id === target.id && f.space.grant === target.grant,
   )
-  const pending = folder?.space.approvals ?? []
+  const pending = folder ? approvals.pending(folder.space) : []
   const live = pending.includes(ref)
   if (!item)
     return (
@@ -564,6 +586,7 @@ function ReviewRequest({ target, item: first }: { target: Space; item: string })
     set(true)
     try {
       await request(target, '/approvals', { confirmed: true, id: item.id, allow })
+      approvals.complete(target, ref)
       close()
     } catch (e) {
       fail(describe(e))
@@ -663,17 +686,17 @@ function ReviewRequest({ target, item: first }: { target: Space; item: string })
 }
 export function ApprovalNotice() {
   const tr = useT()
-  const { space, online } = useSite()
+  const { space, online, approvals } = useSite()
   const { open } = useDialogs()
-  const list = space.approvals
+  const list = approvals.pending(space)
   // Only shell projects can have a local command awaiting review. The queue
   // supplies opaque references, so check the kind before naming a lone request.
-  const single = space.access === 'shell' && list?.length === 1 ? list[0] : undefined
+  const single = space.access === 'shell' && list.length === 1 ? list[0] : undefined
   const command = useLoad(single, async (signal) => {
     const item = await request<PendingCommand>(space, '/approvals/' + single, undefined, signal)
     return !item.mcp
   })
-  if (!list?.length) return null
+  if (!list.length) return null
   return (
     <div className="approval-notice row" role="status">
       <ShieldCheck />

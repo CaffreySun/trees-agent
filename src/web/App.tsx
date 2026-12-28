@@ -13,7 +13,7 @@ import { type Directory, useDirectory, useSnapshot } from './live.ts'
 import { browserLanguages, setActiveLocale } from './locale.ts'
 import { Navigation, Topbar, useSessionExpansion } from './Navigation.tsx'
 import { Access, CreateSession, QuickStart } from './Opening.tsx'
-import { ApprovalNotice } from './Projects.tsx'
+import { ApprovalNotice, useApprovals } from './Projects.tsx'
 import { Relations } from './Relations.tsx'
 import { Settings } from './Settings.tsx'
 import { type CompressionNotice, compressionText } from './state/compression.ts'
@@ -216,6 +216,7 @@ export function App() {
     }
   })
   const expansion = useSessionExpansion(feed.value?.folders)
+  const approvals = useApprovals(feed.value?.folders)
   // A saved theme or language can arrive before the directory refresh, even after Settings closes.
   const dir = (() => {
     if (!feed.value) return feed.value
@@ -377,6 +378,7 @@ export function App() {
     )
   const site = {
     directory: dir,
+    approvals,
     space,
     online,
     snapshot: snap,

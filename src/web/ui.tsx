@@ -34,6 +34,10 @@ import type {
 
 export interface Site {
   directory: Directory
+  approvals: {
+    pending: (space: Space) => string[]
+    complete: (space: Space, ref: string) => void
+  }
   space: Space
   online: boolean
   snapshot?: Snapshot

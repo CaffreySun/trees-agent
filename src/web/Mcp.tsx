@@ -6,7 +6,7 @@ import { useT } from './i18n.tsx'
 import { ConfirmServer, changeTarget, OAuth } from './McpAuth.tsx'
 import { ServerEditor } from './McpEditor.tsx'
 import { McpName, mcpLabel } from './McpName.tsx'
-import { mcpPost, mcpProblem, mcpView, sourceOf, transport } from './McpShared.tsx'
+import { mcpPost, mcpProblem, mcpView, sourceOf, Target, transport } from './McpShared.tsx'
 import { matchTools, ToolList, ToolPolicy } from './McpTools.tsx'
 import { ExportServers, ImportServers } from './McpTransfer.tsx'
 import { Icon, lastName, useDialogs, useSite } from './ui.tsx'
@@ -75,6 +75,45 @@ function Server({
   }
   const prompt = (kind: Parameters<typeof ConfirmServer>[0]['kind']) =>
     open(<ConfirmServer server={server} kind={kind} run={change} save={save} />)
+  const edit = () =>
+    open(
+      <ServerEditor
+        server={server}
+        servers={servers}
+        save={(definition) => save({ kind: 'edit', id, ...definition, confirmed: true })}
+      />,
+    )
+  const remove = (
+    <button
+      type="button"
+      className="negative"
+      disabled={!canChange || authorizing}
+      onClick={() => prompt('remove')}
+    >
+      {tr('mcp.remove')}
+    </button>
+  )
+  if (server.invalidDefinition) {
+    return (
+      <section
+        className="setting mcp-server"
+        aria-label={mcpLabel(server.name)}
+        ref={section}
+        tabIndex={-1}
+      >
+        <Target server={server} />
+        <div className="row wrap">
+          <span className="chip">{sourceOf(server)}</span>
+          <span className="grow" />
+          <button type="button" className="secondary" disabled={!canChange} onClick={edit}>
+            <Pencil />
+            {tr('mcp.reenter')}
+          </button>
+          {remove}
+        </div>
+      </section>
+    )
+  }
   return (
     <section
       className="setting mcp-server"
@@ -223,29 +262,10 @@ function Server({
           </button>
         )}
         <span className="grow" />
-        <Icon
-          label={tr('mcp.edit')}
-          disabled={!canChange || authorizing}
-          onClick={() =>
-            open(
-              <ServerEditor
-                server={server}
-                servers={servers}
-                save={(definition) => save({ kind: 'edit', id, ...definition, confirmed: true })}
-              />,
-            )
-          }
-        >
+        <Icon label={tr('mcp.edit')} disabled={!canChange || authorizing} onClick={edit}>
           <Pencil />
         </Icon>
-        <button
-          type="button"
-          className="negative"
-          disabled={!canChange || authorizing}
-          onClick={() => prompt('remove')}
-        >
-          {tr('mcp.remove')}
-        </button>
+        {remove}
       </div>
     </section>
   )
@@ -260,13 +280,19 @@ export function McpSettings() {
   const [pending, setPending] = useState<Pending>()
   const [error, fail] = useState('')
   const [search, setSearch] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
   const generation = useRef(0)
   const query = search.trim().toLowerCase()
   const servers = view?.servers ?? []
+  const exportable = servers.filter((s) => !s.invalidDefinition)
   const visible = servers.filter(
     (s) => s.name.toLowerCase().includes(query) || matchTools(s, query).length,
   )
   const ready = online && !!view && !pending
+  // Disabling a service can remove the only matching tool and its focused card.
+  useLayoutEffect(() => {
+    if (!pending && query && document.activeElement === document.body) searchInput.current?.focus()
+  }, [pending, query])
   function saved(result: McpView) {
     generation.current++
     setView(result)
@@ -361,8 +387,8 @@ export function McpSettings() {
             <button
               type="button"
               className="secondary"
-              disabled={!ready || !servers.length}
-              onClick={() => open(<ExportServers servers={servers} />)}
+              disabled={!ready || !exportable.length}
+              onClick={() => open(<ExportServers servers={exportable} />)}
             >
               <Download />
               {tr('mcp.export')}
@@ -388,6 +414,7 @@ export function McpSettings() {
           {view && !servers.length && <p className="muted">{tr('mcp.empty')}</p>}
           {!!servers.length && (
             <input
+              ref={searchInput}
               className="mcp-search"
               type="search"
               autoComplete="off"

@@ -162,12 +162,15 @@ export function ServerEditor({
 }) {
   const tr = useT()
   const { space, online } = useSite()
-  const initial = server ?? repair?.config
+  const isolated = server?.invalidDefinition
+  const initial = isolated ? undefined : (server ?? repair?.config)
   const stdio = initial?.transport === 'stdio' ? initial : undefined
   const http = initial?.transport === 'http' ? initial : undefined
   const [scope, setScope] = useState<McpScope>(server?.scope ?? repair?.scope ?? 'project')
   const [name, setName] = useState(initial?.name ?? repair?.name ?? '')
-  const [kind, setKind] = useState(stdio ? 'stdio' : http?.legacySse ? 'sse' : 'http')
+  const [kind, setKind] = useState(
+    isolated ? server.transport : stdio ? 'stdio' : http?.legacySse ? 'sse' : 'http',
+  )
   const local = kind === 'stdio'
   const [url, setUrl] = useState(http?.url ?? '')
   const [command, setCommand] = useState(stdio?.command ?? '')
@@ -220,7 +223,9 @@ export function ServerEditor({
   return (
     <Modal
       medium
-      title={tr(repair ? 'mcp.repair' : server ? 'mcp.editTitle' : 'mcp.addTitle')}
+      title={tr(
+        repair ? 'mcp.repair' : isolated ? 'mcp.reenter' : server ? 'mcp.editTitle' : 'mcp.addTitle',
+      )}
       submit={tr(repair ? 'mcp.apply' : server ? 'mcp.save' : 'mcp.add')}
       disabled={
         !online ||
@@ -253,6 +258,7 @@ export function ServerEditor({
         />
       )}
       {scope === 'project' && <p className="path">{space.root}</p>}
+      {isolated && <p className="mcp-warning">{tr('mcp.isolated')}</p>}
       <label className="field">
         {tr('mcp.name')}
         <input

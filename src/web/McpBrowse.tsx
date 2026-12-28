@@ -21,6 +21,11 @@ type Entry = { server: McpServer } & (
   | { kind: 'prompt'; item: McpPrompt }
 )
 const kinds = { resource: 'mcp.resources', template: 'mcp.templates', prompt: 'mcp.prompts' } as const
+function available(server: McpServer) {
+  return (
+    server.status === 'enabled' && !server.shadowedBy && !server.invalidDefinition && !!server.revision
+  )
+}
 function entries(server: McpServer): Entry[] {
   const catalog = server.catalog
   if (!catalog) return []
@@ -94,11 +99,9 @@ export function McpBrowse({ branch, insert }: { branch: string; insert: (text: s
     mcpView(space, signal).then(
       (view) => {
         if (signal.aborted) return
-        const available = view.servers.filter(
-          (s) => s.status === 'enabled' && !s.shadowedBy && s.revision,
-        )
-        setServers(available)
-        choose((old) => (available.some((s) => s.id === old) ? old : ''))
+        const next = view.servers.filter(available)
+        setServers(next)
+        choose((old) => (next.some((s) => s.id === old) ? old : ''))
         setLoadError('')
       },
       (e) => {
@@ -178,17 +181,10 @@ export function McpBrowse({ branch, insert }: { branch: string; insert: (text: s
     try {
       const view = await mcpView(space, controller.signal)
       if (controller.signal.aborted) return
-      if (
-        !view.servers.some(
-          (s) =>
-            s.id === preview.id &&
-            s.status === 'enabled' &&
-            !s.shadowedBy &&
-            s.revision === preview.revision,
-        )
-      ) {
+      const next = view.servers.filter(available)
+      if (!next.some((s) => s.id === preview.id && s.revision === preview.revision)) {
         setPreview(undefined)
-        setServers(view.servers.filter((s) => s.status === 'enabled' && !s.shadowedBy && s.revision))
+        setServers(next)
         throw new Fault('stale_mcp')
       }
       const source = tr('mcp.source', { server: mcpLabel(preview.server), name: mcpLabel(preview.name) })

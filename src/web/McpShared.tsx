@@ -65,6 +65,19 @@ export function ScopePicker({ value, change }: { value: McpScope; change: (scope
 
 export function Target({ server }: { server: McpConfig }) {
   const tr = useT()
+  if ('invalidDefinition' in server && server.invalidDefinition) {
+    return (
+      <div className="mcp-stack">
+        <div className="row wrap">
+          <strong className="grow">
+            <McpName name={server.name} />
+          </strong>
+          <small className="mcp-warning">{tr('mcp.invalidDefinition')}</small>
+        </div>
+        <p>{tr('mcp.isolated')}</p>
+      </div>
+    )
+  }
   const local = server.transport === 'stdio'
   const fields = Object.entries(local ? (server.env ?? {}) : (server.headers ?? {}))
   return (

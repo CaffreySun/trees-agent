@@ -1,4 +1,5 @@
 import { requireThat, TreesError } from '../core/ledger.ts'
+import { sensitiveMcpField } from '../policy/mcp.ts'
 import type { McpAuthView, McpCredentials, McpReference } from '../protocol/mcp.ts'
 import { echoGuard, validHeaders, validToken } from './mcp-http-auth.ts'
 import { login, type OAuthGrant, oauthFailure, renew, revoke, verifyGrant } from './mcp-oauth.ts'
@@ -27,17 +28,34 @@ type State = {
   busy?: boolean
 }
 
+// A switch like "0" occurs in every JSON-RPC version. Only exempt known
+// stdio settings with ordinary values, never secrets aliased to those names.
+function ordinarySetting(key: string, value: string) {
+  if (/^(?:HEADLESS|DEBUG|VERBOSE|CI|NO_COLOR|FORCE_COLOR)$/i.test(key))
+    return /^(?:0|1|true|false)$/i.test(value)
+  return (
+    /^(?:LANG|LANGUAGE|LOCALE|LC_ALL|LC_MESSAGES)$/i.test(key) &&
+    /^(?:C|POSIX|[a-z]{2,3}(?:[-_][a-z]{2})?)(?:\.UTF-?8)?$/i.test(value)
+  )
+}
+
 function fields({ config }: McpBinding, input: McpCredentials, state: State) {
   const stored = state.vault?.records.fields
   const secrets = { ...stored?.secrets, ...input.secrets }
   const declared = config.transport === 'stdio' ? config.env : config.headers
   const resolved: Record<string, string> = Object.create(null)
   const guard = echoGuard()
-  function read(ref: McpReference, value?: string) {
+  function read(ref: McpReference, value?: string, key?: string) {
     if (ref.kind === 'env')
       value = Object.hasOwn(process.env, ref.name) ? process.env[ref.name] : undefined
     requireThat(value && value.length <= 8192 && value.isWellFormed() && !value.includes('\0'), missing)
-    guard.add(value)
+    const ordinary =
+      config.transport === 'stdio' &&
+      key &&
+      ref.kind === 'env' &&
+      !sensitiveMcpField(ref.name) &&
+      ordinarySetting(key, value)
+    if (!ordinary) guard.add(value)
     return value
   }
   for (const key of Object.keys(secrets)) {
@@ -47,7 +65,7 @@ function fields({ config }: McpBinding, input: McpCredentials, state: State) {
     resolved[key] =
       ref.kind === 'literal'
         ? ref.value
-        : read(ref, Object.hasOwn(secrets, key) ? secrets[key] : undefined)
+        : read(ref, Object.hasOwn(secrets, key) ? secrets[key] : undefined, key)
   }
   const runtime: McpRuntime = { checkEcho: guard.check }
   const token = input.token ?? stored?.token

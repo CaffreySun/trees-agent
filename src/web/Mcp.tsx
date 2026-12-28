@@ -1,30 +1,34 @@
-import { Download, Globe, LoaderCircle, Pencil, Plus, RefreshCw, Terminal, Upload } from 'lucide-react'
+import { Globe, LoaderCircle, Pencil, RefreshCw, Terminal } from 'lucide-react'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { McpChange, McpServer, McpView } from '../protocol/mcp.ts'
+import type { McpServer, McpView, ProjectMcpChange } from '../protocol/mcp.ts'
 import { describe } from './client.ts'
 import { useT } from './i18n.tsx'
 import { ConfirmServer, changeTarget, OAuth } from './McpAuth.tsx'
 import { ServerEditor } from './McpEditor.tsx'
 import { McpName, mcpLabel } from './McpName.tsx'
-import { mcpPost, mcpProblem, mcpView, sourceOf, Target, transport } from './McpShared.tsx'
+import { mcpPost, mcpView } from './McpProject.ts'
+import {
+  type DefinitionForm,
+  mcpProblem,
+  ServerDialog,
+  sourceOf,
+  Target,
+  transport,
+} from './McpShared.tsx'
 import { matchTools, ToolList, ToolPolicy } from './McpTools.tsx'
-import { ExportServers, ImportServers } from './McpTransfer.tsx'
-import { Icon, lastName, useDialogs, useSite } from './ui.tsx'
+import { DefinitionToolbar } from './McpTransfer.tsx'
+import { Icon, useDialogs, useProjectSettings } from './ui.tsx'
 
-type Pending = { id: string; kind: McpChange['kind'] }
+type Pending = { id: string; kind: ProjectMcpChange['kind'] }
 
-// When an action removes its own trigger, the browser cannot restore focus
-// after the nested dialog closes. Leave any focus the user moved alone.
-function ServerDialog({ origin, children }: { origin: HTMLElement | null; children: ReactNode }) {
-  useEffect(() => {
-    const settings = origin?.closest('dialog')
-    return () => {
-      if (document.activeElement !== document.body) return
-      if (origin?.isConnected) origin.focus()
-      else settings?.querySelector<HTMLElement>('.mcp-search, .mcp-add')?.focus()
-    }
-  }, [origin])
-  return children
+function ProjectForm({ render }: { render: DefinitionForm }) {
+  const { space, online } = useProjectSettings()
+  return render({
+    scope: 'project',
+    online: online && space.trusted && !space.readOnly,
+    directory: space.root,
+    allowStdio: space.allowShell,
+  })
 }
 
 function Server({
@@ -40,13 +44,13 @@ function Server({
   servers: McpServer[]
   query: string
   pending?: Pending
-  run: (action: McpChange) => void
-  save: (action: McpChange) => Promise<void>
+  run: (action: ProjectMcpChange) => void
+  save: (action: ProjectMcpChange) => Promise<void>
   saved: (result: McpView) => void
 }) {
   const tr = useT()
   const dialogs = useDialogs()
-  const { space, online } = useSite()
+  const { space, online } = useProjectSettings()
   const local = server.transport === 'stdio'
   const busy = pending?.id === server.id && (pending.kind === 'test' || pending.kind === 'enable')
   const status = busy ? 'connecting' : server.status
@@ -58,6 +62,7 @@ function Server({
   const canChange = online && !pending && !connecting
   const denied = !!server.shadowedBy || (local && !space.allowShell)
   const { revision, id } = server
+  const shared = server.scope === 'global'
   const section = useRef<HTMLElement>(null)
   const open = (dialog: ReactNode) =>
     dialogs.open(<ServerDialog origin={section.current}>{dialog}</ServerDialog>)
@@ -69,29 +74,45 @@ function Server({
     acted.current = false
     if (document.activeElement === document.body) section.current?.focus()
   }, [pending])
-  const change = (action: McpChange) => {
+  const change = (action: ProjectMcpChange) => {
     acted.current = true
     run(action)
   }
   const prompt = (kind: Parameters<typeof ConfirmServer>[0]['kind']) =>
     open(<ConfirmServer server={server} kind={kind} run={change} save={save} />)
-  const edit = () =>
-    open(
-      <ServerEditor
-        server={server}
-        servers={servers}
-        save={(definition) => save({ kind: 'edit', id, ...definition, confirmed: true })}
-      />,
-    )
-  const remove = (
-    <button
-      type="button"
-      className="negative"
-      disabled={!canChange || authorizing}
-      onClick={() => prompt('remove')}
-    >
-      {tr('mcp.remove')}
-    </button>
+  const manage = shared ? (
+    server.invalidDefinition && <small>{tr('mcp.manageGlobal')}</small>
+  ) : (
+    <>
+      <Icon
+        label={tr(server.invalidDefinition ? 'mcp.reenter' : 'mcp.edit')}
+        disabled={!canChange || authorizing}
+        onClick={() =>
+          open(
+            <ProjectForm
+              render={(target) => (
+                <ServerEditor
+                  target={target}
+                  server={server}
+                  servers={servers}
+                  save={(definition) => save({ kind: 'edit', id, ...definition, confirmed: true })}
+                />
+              )}
+            />,
+          )
+        }
+      >
+        <Pencil />
+      </Icon>
+      <button
+        type="button"
+        className="negative"
+        disabled={!canChange || authorizing}
+        onClick={() => prompt('remove')}
+      >
+        {tr('mcp.remove')}
+      </button>
+    </>
   )
   if (server.invalidDefinition) {
     return (
@@ -105,11 +126,7 @@ function Server({
         <div className="row wrap">
           <span className="chip">{sourceOf(server)}</span>
           <span className="grow" />
-          <button type="button" className="secondary" disabled={!canChange} onClick={edit}>
-            <Pencil />
-            {tr('mcp.reenter')}
-          </button>
-          {remove}
+          {manage}
         </div>
       </section>
     )
@@ -262,10 +279,7 @@ function Server({
           </button>
         )}
         <span className="grow" />
-        <Icon label={tr('mcp.edit')} disabled={!canChange || authorizing} onClick={edit}>
-          <Pencil />
-        </Icon>
-        {remove}
+        {manage}
       </div>
     </section>
   )
@@ -273,7 +287,7 @@ function Server({
 
 export function McpSettings() {
   const tr = useT()
-  const { space, online, refresh } = useSite()
+  const { space, online, refresh } = useProjectSettings()
   const { open } = useDialogs()
   const allowed = space.trusted && !space.readOnly
   const [view, setView] = useState<McpView>()
@@ -284,7 +298,6 @@ export function McpSettings() {
   const generation = useRef(0)
   const query = search.trim().toLowerCase()
   const servers = view?.servers ?? []
-  const exportable = servers.filter((s) => !s.invalidDefinition)
   const visible = servers.filter(
     (s) => s.name.toLowerCase().includes(query) || matchTools(s, query).length,
   )
@@ -298,7 +311,7 @@ export function McpSettings() {
     setView(result)
     fail('')
   }
-  async function save(action: McpChange) {
+  async function save(action: ProjectMcpChange) {
     try {
       saved(await mcpPost(space, '/mcp', action))
     } catch (error) {
@@ -306,7 +319,7 @@ export function McpSettings() {
       throw error
     }
   }
-  async function run(action: McpChange) {
+  async function run(action: ProjectMcpChange) {
     if (!allowed || !online || !('id' in action)) return
     const start = ++generation.current
     setPending({ id: action.id, kind: action.kind })
@@ -343,68 +356,30 @@ export function McpSettings() {
   }, [allowed, online, space])
   return (
     <>
-      <div>
-        <h3>{tr('mcp.scope', { project: space.label ?? lastName(space.root) })}</h3>
-        <p className="path">{space.root}</p>
-      </div>
       {!allowed ? (
         <p className="muted">{tr('mcp.locked')}</p>
       ) : (
         <>
-          <div className="row wrap">
-            <button
-              type="button"
-              className="primary mcp-add"
-              disabled={!ready}
-              onClick={() =>
-                open(
-                  <ServerEditor
-                    servers={servers}
-                    save={(definition, scope) =>
-                      save({
-                        kind: 'add',
-                        ...definition,
-                        ...(scope === 'global' && { scope }),
-                        confirmed: true,
-                      })
-                    }
-                  />,
-                )
-              }
-            >
-              <Plus />
-              {tr('mcp.add')}
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={!ready}
-              onClick={() => open(<ImportServers servers={servers} saved={saved} />)}
-            >
-              <Upload />
-              {tr('mcp.import')}
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={!ready || !exportable.length}
-              onClick={() => open(<ExportServers servers={exportable} />)}
-            >
-              <Download />
-              {tr('mcp.export')}
-            </button>
-            <span className="grow" />
-            <Icon
-              label={tr('mcp.refresh')}
-              disabled={!online || !!pending}
-              onClick={() => {
-                fail('')
-                refresh()
-              }}
-            >
-              <RefreshCw />
-            </Icon>
-          </div>
+          <p className="muted">{tr('mcp.projectHint')}</p>
+          <DefinitionToolbar
+            servers={servers}
+            ready={ready}
+            open={(render) => open(<ProjectForm render={render} />)}
+            add={(definition) => save({ kind: 'add', ...definition, confirmed: true })}
+            preview={(text, signal) =>
+              mcpPost(space, '/mcp/preview', { scope: 'project', text }, signal)
+            }
+            apply={(items) => save({ kind: 'import', confirmed: true, scope: 'project', items })}
+            exportText={(body) => mcpPost(space, '/mcp/export', body)}
+            refresh={
+              !online || pending
+                ? undefined
+                : () => {
+                    fail('')
+                    refresh()
+                  }
+            }
+          />
           {error && (
             <p role="alert" className="negative">
               {error}

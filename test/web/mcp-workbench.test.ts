@@ -14,9 +14,14 @@ import { credentials, provider as oauthProvider } from '../support/mcp-oauth.ts'
 const dialog = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true })
 const message = (page: Page) => page.getByRole('textbox', { name: '消息', exact: true })
 async function settings(page: Page, english = false) {
-  await click(page, english ? 'Settings' : '设置')
+  await click(page, english ? 'Project settings Atlas Web' : '项目设置 Atlas Web')
   await click(page, 'MCP')
   await button(page, english ? 'Add server' : '添加服务').waitFor()
+}
+async function globalSettings(page: Page) {
+  await click(page, '设置')
+  await click(page, 'MCP')
+  await button(page, '添加服务').and(page.locator(':enabled')).waitFor()
 }
 async function submit(page: Page, title: string, label = title) {
   const box = dialog(page, title)
@@ -56,10 +61,10 @@ test('同名项目配置覆盖全局，核对后编辑，分支按用户标记�
   )
   await app.sessions.create({ name: '查阅' })
   const p = await window(1180)
-  await settings(p)
   for (const global of [true, false]) {
+    if (global) await globalSettings(p)
+    else await settings(p)
     await click(p, '添加服务')
-    if (global) await click(p, '全局')
     await p.getByLabel('服务名称').fill(args.server)
     await p.getByLabel('服务地址').fill(api.url)
     if (!global) {
@@ -67,9 +72,16 @@ test('同名项目配置覆盖全局，核对后编辑，分支按用户标记�
       await p.getByLabel(/我已核对同名/).check()
     }
     await submit(p, '添加 MCP 服务', '添加服务')
+    if (global) {
+      assert.equal(await button(p, '启用').count(), 0)
+      await p.keyboard.press('Escape')
+    }
   }
   const rows = p.getByRole('region', { name: args.server })
   const local = rows.filter({ hasText: '已覆盖同名全局' })
+  const shared = rows.filter({ hasText: '此全局服务暂不生效' })
+  await shared.waitFor()
+  assert.equal(await shared.getByRole('button').count(), 0)
   await local.getByRole('button', { name: '编辑服务' }).click()
   await p.getByLabel('服务地址').fill(api.url + '/local')
   await p.getByLabel(/我已核对同名/).check()
@@ -118,9 +130,14 @@ function server(overrides: Partial<McpServer> = {}): McpServer {
 }
 
 // Control the new protocol boundaries. Keep the real workspace, grants, dialogs and draft reducer.
-async function view(page: Page, servers: McpServer[], change?: (action: McpChange) => void) {
+async function view(
+  page: Page,
+  servers: McpServer[],
+  change?: (action: McpChange) => void,
+  path = '**/v1/mcp',
+) {
   const changes: McpChange[] = []
-  await page.route('**/v1/mcp', (route) => {
+  await page.route(path, (route) => {
     const request = route.request()
     if (request.method() === 'POST') {
       const action = request.postDataJSON() as McpChange
@@ -136,14 +153,14 @@ test('粘贴或选择文件预览仅保留规范配置，重名和缺凭据项�
   const { window, app } = await bench(t, undefined, { projectAccess: 'trusted' })
   const p = await window(1180)
   const old = server({ scope: 'global' })
-  const changes = await view(p, [old])
+  const changes = await view(p, [old], undefined, '**/v1/global/mcp')
   const token = 'sample-for-redaction'
   const source = JSON.stringify({
     mcpServers: { 文档: { url: remote.url, headers: { 'X-Key': token } } },
   })
   const normalized = { ...remote, headers: { 'X-Key': { kind: 'secret' } } }
   const previewed: string[] = []
-  await p.route('**/v1/mcp/preview', (route) => {
+  await p.route('**/v1/global/mcp/preview', (route) => {
     const { text, scope } = route.request().postDataJSON()
     previewed.push(scope + text)
     return route.fulfill({
@@ -156,11 +173,10 @@ test('粘贴或选择文件预览仅保留规范配置，重名和缺凭据项�
       },
     })
   })
-  await settings(p)
+  await globalSettings(p)
   await p.setViewportSize({ width: 320, height: 720 })
   for (const file of [false, true]) {
     await click(p, '导入配置')
-    await click(p, '全局')
     if (file)
       await p
         .locator('input[type=file]')
@@ -199,7 +215,7 @@ test('粘贴或选择文件预览仅保留规范配置，重名和缺凭据项�
   ])
   const output = '[mcp_servers.docs]\nurl = "https://example.org/mcp"\n'
   let exported: unknown
-  await p.route('**/v1/mcp/export', (route) => {
+  await p.route('**/v1/global/mcp/export', (route) => {
     exported = route.request().postDataJSON()
     return route.fulfill({ json: { text: output } })
   })
@@ -251,9 +267,9 @@ test('本地命令预览列出参数、目录、变量来源和 npx 下载风险
   await p.getByLabel('程序名或路径').fill('npx')
   await p.getByLabel('启动参数，每行一个').fill('@playwright/mcp@latest')
   await click(p, '工作目录与环境变量')
-  await p.getByLabel('工作目录', { exact: true }).fill('docs')
+  await p.getByRole('textbox', { name: '工作目录', exact: true }).fill('docs')
   await p.getByRole('alert').filter({ hasText: '绝对路径' }).waitFor()
-  await p.getByLabel('工作目录', { exact: true }).fill('/docs')
+  await p.getByRole('textbox', { name: '工作目录', exact: true }).fill('/docs')
   await click(p, '添加变量')
   await p.getByLabel('变量名').fill('DOCUMENTS')
   await p.getByLabel('值的来源').selectOption('env')
@@ -512,15 +528,25 @@ test('真实导入的敏感请求头只在连接时提供，解锁和忘记后�
   const key = 'synthetic-example-only'
   const passphrase = 'synthetic-passphrase'
   const source = { url: service.target.url, headers: { CONTEXT7_API_KEY: key } }
-  await settings(p)
+  await globalSettings(p)
   await click(p, '导入配置')
-  await click(p, '全局')
   await p.getByLabel(/粘贴配置/).fill(JSON.stringify({ mcpServers: { 资料库: source } }))
   await click(p, '预览')
   await p.getByRole('checkbox', { name: /导入.*资料库/ }).check()
   await noEcho(p, key)
   await submit(p, '导入配置', '导入 1 项')
   assert.equal(service.log.length, 0)
+  await click(p, '导出配置')
+  await click(p, '预览')
+  const output = await dialog(p, '导出配置').locator('pre').innerText()
+  assert.equal(
+    JSON.parse(output).mcpServers.资料库.headers.CONTEXT7_API_KEY,
+    '$' + '{TREES_MCP_SECRET_1}',
+  )
+  await noEcho(p, key)
+  await p.keyboard.press('Escape')
+  await p.keyboard.press('Escape')
+  await settings(p)
   await click(p, '测试连接')
   await p.getByLabel(/填写 CONTEXT7_API_KEY/).fill(key)
   await p.getByLabel(/加密记住凭据/).check()
@@ -576,7 +602,7 @@ test('隔离旧配置只允许重新填写或移除，导入替换和导出都�
   writeFileSync(file, before, { flag: 'wx', mode: 0o600 })
   const p = await window(1180)
   const hidden = () => noEcho(p, secret, command, 'hidden-old-path', unsafeName.config.name)
-  await settings(p)
+  await globalSettings(p)
   const card = p.getByRole('region', { name: '旧资料 1', exact: true })
   await card.waitFor()
   assert.equal(await card.getByRole('button').count(), 2)
@@ -584,10 +610,18 @@ test('隔离旧配置只允许重新填写或移除，导入替换和导出都�
   const http = p.getByRole('region', { name: 'MCP ' + unsafeName.id })
   assert.equal(await http.getByRole('button').count(), 2)
   await hidden()
+  await p.keyboard.press('Escape')
+  await settings(p)
+  await card.waitFor()
+  assert.equal(await card.getByRole('button').count(), 0)
+  await hidden()
   const normal = p.getByRole('region', { name: '正常资料' })
   await normal.getByRole('button', { name: '启用' }).click()
   await click(p, '确认启用')
   await normal.getByText('已启用', { exact: true }).waitFor()
+  await p.keyboard.press('Escape')
+  await globalSettings(p)
+  assert.equal(await normal.getByText('已启用', { exact: true }).count(), 0)
   await click(p, '导出配置')
   const checked = dialog(p, '导出配置').getByRole('checkbox')
   assert.equal(await checked.count(), 1)
@@ -598,7 +632,6 @@ test('隔离旧配置只允许重新填写或移除，导入替换和导出都�
   await hidden()
   await p.keyboard.press('Escape')
   await click(p, '导入配置')
-  await click(p, '全局')
   const entry = { url: service.target.url }
   const mcpServers = {
     '旧资料 1': entry,
@@ -628,13 +661,17 @@ test('隔离旧配置只允许重新填写或移除，导入替换和导出都�
   await form.getByRole('combobox').first().selectOption('http')
   await form.getByLabel('服务地址').fill(service.target.url)
   await submit(p, '重新填写', '保存更改')
-  await p.getByRole('region', { name: '已修正' }).getByRole('button', { name: '启用' }).waitFor()
+  await p.getByRole('region', { name: '已修正' }).getByRole('button', { name: '编辑服务' }).waitFor()
   await http.getByRole('button', { name: '移除' }).click()
   await hidden()
   await submit(p, '移除', '确认移除')
   const { servers } = app.mcp.view()
   assert.ok(!servers.some((s) => s.id === legacy[0].id || s.id === unsafeName.id))
   assert.equal(servers.filter((s) => s.invalidDefinition).length, 4)
+  await p.keyboard.press('Escape')
+  await p.setViewportSize({ width: 1180, height: 900 })
+  await settings(p)
+  await p.getByRole('region', { name: '已修正' }).getByRole('button', { name: '启用' }).waitFor()
   assert.ok(await normal.getByText('已启用', { exact: true }).isVisible())
   assert.deepEqual(service.methods(), ['server/discover', 'tools/list'])
 })

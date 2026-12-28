@@ -2,8 +2,9 @@ import { useState } from 'react'
 import type { McpPermission, McpPolicy, McpServer, McpView } from '../protocol/mcp.ts'
 import { useT } from './i18n.tsx'
 import { McpName } from './McpName.tsx'
-import { mcpPost, Pages, Target } from './McpShared.tsx'
-import { Modal, useSite } from './ui.tsx'
+import { mcpPost } from './McpProject.ts'
+import { Pages, Target } from './McpShared.tsx'
+import { Modal, useProjectSettings } from './ui.tsx'
 
 const permissions = {
   ask: 'mcp.ask',
@@ -53,7 +54,7 @@ function Permission({
 
 export function ToolPolicy({ server, saved }: { server: McpServer; saved: (view: McpView) => void }) {
   const tr = useT()
-  const { space, online } = useSite()
+  const { space, online } = useProjectSettings()
   const [query, search] = useState('')
   const [policy, set] = useState<McpPolicy>(server.policy ?? { default: 'ask', tools: {}, readOnly: [] })
   const list = matchTools(server, query.toLowerCase().trim())

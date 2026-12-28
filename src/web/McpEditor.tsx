@@ -23,8 +23,8 @@ import type {
 } from '../protocol/mcp.ts'
 import { useT } from './i18n.tsx'
 import { McpName } from './McpName.tsx'
-import { ScopePicker, Target } from './McpShared.tsx'
-import { Icon, Modal, useSite } from './ui.tsx'
+import { type DefinitionTarget, Destination, Target } from './McpShared.tsx'
+import { Icon, Modal } from './ui.tsx'
 
 type Field = { id: string; name: string; source: McpFields[string] }
 function fields(value?: McpFields): Field[] {
@@ -136,37 +136,40 @@ function Variables({
 }
 
 export function counterpart(servers: McpServer[], name: string, scope: McpScope) {
-  return servers.find((s) => (s.scope ?? 'project') !== scope && mcpNameKey(s.name) === mcpNameKey(name))
+  if (scope !== 'project') return
+  return servers.find((s) => s.scope === 'global' && mcpNameKey(s.name) === mcpNameKey(name))
 }
 
-export function OverrideNotice({ scope, other }: { scope: McpScope; other: McpServer }) {
+export function OverrideNotice({ other }: { other: McpServer }) {
   const tr = useT()
   return (
     <div className="mcp-stack">
-      <p className="negative">{tr(scope === 'project' ? 'mcp.overrideWarning' : 'mcp.shadowWarning')}</p>
+      <p className="negative">{tr('mcp.overrideWarning')}</p>
       <Target server={other} />
     </div>
   )
 }
 
 export function ServerEditor({
+  target,
   servers,
   server,
   repair,
   save,
 }: {
+  target: DefinitionTarget
   servers: McpServer[]
   server?: McpServer
-  repair?: { scope: McpScope; config?: McpConfig; name?: string }
-  save: (definition: McpDefinition, scope: McpScope) => Promise<void>
+  repair?: { config?: McpConfig; name?: string }
+  save: (definition: McpDefinition) => Promise<void>
 }) {
   const tr = useT()
-  const { space, online } = useSite()
+  const { scope, online } = target
+  const allowStdio = target.scope === 'global' || target.allowStdio
   const isolated = server?.invalidDefinition
   const initial = isolated ? undefined : (server ?? repair?.config)
   const stdio = initial?.transport === 'stdio' ? initial : undefined
   const http = initial?.transport === 'http' ? initial : undefined
-  const [scope, setScope] = useState<McpScope>(server?.scope ?? repair?.scope ?? 'project')
   const [name, setName] = useState(initial?.name ?? repair?.name ?? '')
   const [kind, setKind] = useState(
     isolated ? server.transport : stdio ? 'stdio' : http?.legacySse ? 'sse' : 'http',
@@ -229,35 +232,21 @@ export function ServerEditor({
       submit={tr(repair ? 'mcp.apply' : server ? 'mcp.save' : 'mcp.add')}
       disabled={
         !online ||
-        !space.trusted ||
-        space.readOnly ||
         !validName ||
         duplicate ||
-        (local && !space.allowShell) ||
+        (local && !allowStdio) ||
         invalidDirectory ||
         !validTarget ||
         invalidFields ||
         !!(other && !override)
       }
       onSubmit={async () => {
-        await save({ config, ...(other && { otherScopeId: other.id }) }, scope)
+        await save({ config, ...(other && { otherScopeId: other.id }) })
       }}
     >
-      {server || repair ? (
-        <strong>
-          {tr(scope === 'global' ? 'mcp.global' : 'mcp.project')} ·{' '}
-          <McpName name={server?.name ?? repair?.name ?? name} />
-        </strong>
-      ) : (
-        <ScopePicker
-          value={scope}
-          change={(next) => {
-            setScope(next)
-            confirm(false)
-          }}
-        />
-      )}
-      {scope === 'project' && <p className="path">{space.root}</p>}
+      <Destination target={target} />
+      {(server || repair) && <McpName name={server?.name ?? repair?.name ?? name} />}
+      {scope === 'global' && <p className="muted">{tr('mcp.globalHint')}</p>}
       {isolated && <p className="mcp-warning">{tr('mcp.isolated')}</p>}
       <label className="field">
         {tr('mcp.name')}
@@ -282,13 +271,13 @@ export function ServerEditor({
         {tr('mcp.transport')}
         <select value={kind} onChange={(e) => setKind(e.target.value)}>
           <option value="http">{tr('mcp.http')}</option>
-          <option value="stdio" disabled={!space.allowShell}>
+          <option value="stdio" disabled={!allowStdio}>
             {tr('mcp.local')}
           </option>
           <option value="sse">{tr('mcp.sse')}</option>
         </select>
       </label>
-      {!space.allowShell && <small>{tr('mcp.noShell')}</small>}
+      {!allowStdio && <small>{tr('mcp.noShell')}</small>}
       {local ? (
         <>
           <label className="field">
@@ -408,7 +397,7 @@ export function ServerEditor({
       )}
       {other && (
         <>
-          <OverrideNotice scope={scope} other={other} />
+          <OverrideNotice other={other} />
           <label className="row">
             <input type="checkbox" checked={override} onChange={(e) => confirm(e.target.checked)} />
             {tr('mcp.confirmScope')}

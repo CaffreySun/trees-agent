@@ -30,7 +30,7 @@ async function library(t: TestContext, reply: Parameters<typeof books>[1]) {
   await branchHeading(p, '查书').waitFor()
 
   async function settings(page: Page) {
-    await click(page, '设置')
+    await click(page, '项目设置 Atlas Web')
     await click(page, 'MCP')
     return page.getByRole('region', { name: args.server })
   }
@@ -220,9 +220,9 @@ test('MCP 审批分别保留服务名和工具名的第二个空格，重开窄�
     assert.ok(await summary.locator('.mcp-subject').evaluate((el) => el.scrollWidth <= el.clientWidth))
   }
   await click(p, '切换导航')
-  await click(p, '设置')
+  await click(p, '项目设置 Atlas Web')
   await click(p, 'MCP')
-  const servers = p.getByRole('dialog').getByRole('region')
+  const servers = p.getByRole('dialog').getByRole('region').and(p.locator('.mcp-server'))
   await servers.nth(1).getByText('已启用').waitFor()
   assert.deepEqual(await servers.locator('strong .mcp-name bdi').allInnerTexts(), [one, two])
   await servers.first().locator('summary').click()
@@ -248,14 +248,14 @@ async function panel(
     const servers = await reply(req.method() === 'GET' ? undefined : req.postDataJSON())
     await route.fulfill({ json: { servers } })
   })
-  await click(p, english ? 'Settings' : '设置')
+  await click(p, english ? 'Project settings Atlas Web' : '项目设置 Atlas Web')
   await click(p, 'MCP')
 }
 
 test('MCP 仅在当前项目添加，测试与启用分别确认，临时令牌只随本次测试发送', async (t) => {
   const { window, app } = await bench(t, undefined, { projectAccess: 'write' })
   const p = await window(1024)
-  const workspace = (await app.workspace()).id
+  const { id: workspace, root } = await app.workspace()
   const calls: McpAction[] = []
   const config = { name: '文档库 A', transport: 'http', url: 'https://example.org/mcp' } as const
   const token = 'synthetic-test-only'
@@ -271,7 +271,9 @@ test('MCP 仅在当前项目添加，测试与启用分别确认，临时令牌�
     const status = action.kind === 'test' ? 'tested' : action.kind === 'enable' ? 'enabled' : 'disabled'
     return [{ ...config, id: 'docs', status, tools: status === 'disabled' ? [] : tools }]
   })
-  await p.getByText('当前项目「Atlas Web」').waitFor()
+  const target = p.getByRole('region', { name: '工作目录' })
+  await target.getByText('Atlas Web', { exact: true }).waitFor()
+  await target.getByText(root, { exact: true }).waitFor()
   await click(p, '添加服务')
   const form = p.getByRole('dialog', { name: '添加 MCP 服务' })
   assert.ok(await form.locator('option[value="stdio"]').isDisabled())

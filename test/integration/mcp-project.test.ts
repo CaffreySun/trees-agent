@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import {
   mkdirSync,
   mkdtempSync,
@@ -9,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { createServer, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
@@ -957,4 +959,132 @@ test('重开项目只恢复同一目标且定义未变的工具权限，新工�
     readOnly: [],
   })
   assert.equal(api.methods().includes('tools/call'), false)
+})
+
+test('从项目启用旧式 SSE 时首先初始化，断开后不补发已送达的外部操作', async (t) => {
+  let stream: ServerResponse
+  const log: string[] = []
+  const writes: string[] = []
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET') {
+      stream = res
+      stream.writeHead(200, { 'content-type': 'text/event-stream' })
+      stream.write('event: endpoint\ndata: /messages?session_id=synthetic-session\n\n')
+      return
+    }
+    let body = ''
+    for await (const part of req) body += part
+    const rpc: Request = JSON.parse(body)
+    log.push(rpc.method)
+    const send = (data: Record<string, unknown>) =>
+      stream.write('event: message\ndata: ' + JSON.stringify(reply(rpc, data, true)) + '\n\n')
+    if (rpc.method === 'initialize')
+      send({
+        protocolVersion: '2024-11-05',
+        serverInfo: { name: 'books', version: '1' },
+        capabilities: { tools: {} },
+      })
+    if (rpc.method === 'tools/list') send({ tools: [tool] })
+    res.writeHead(202).end()
+    if (rpc.method === 'tools/call') {
+      const doc = String(rpc.params?.arguments?.doc)
+      writes.push(doc)
+      if (doc === 'lost') stream.end()
+      else send({ content: [{ type: 'text', text: 'accepted' }] })
+    }
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+  })
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const url = 'http://127.0.0.1:' + address.port + '/sse'
+  const { open } = setup(t, ({ messages }) => {
+    const last = messages.at(-1)
+    if (last?.role === 'tool') return frames('结束')
+    const doc = JSON.parse(last?.content ?? '{}').text
+    return frames('', [
+      { name: 'mcp_call_tool', args: { server: name, tool: tool.name, arguments: { doc } } },
+    ])
+  })
+  const a = await open()
+  const {
+    servers: [{ id }],
+  } = await a.mcp.change({
+    kind: 'add',
+    confirmed: true,
+    config: { name, url, transport: 'http', legacySse: true },
+  })
+  await enable(a, id)
+  assert.deepEqual(log, ['initialize', 'notifications/initialized', 'tools/list'])
+  const s = await a.sessions.create({ name: '断线' })
+  const branch = s.initialBranchId
+  for (const text of ['first', 'lost']) {
+    await s.send({ to: branch, text })
+    a.mcp.approvals.decide((await pending(t, a))[0].id, true)
+    await s.idle()
+  }
+  assert.equal(a.mcp.view().servers[0].status, 'failed')
+  await enable(a, id)
+  assert.deepEqual(writes, ['first', 'lost'])
+  assert.equal(log.includes('server/discover'), false)
+  const calls = (await s.history({ current: branch })).flatMap((x) => x.calls ?? [])
+  assert.equal(calls[0].text, 'accepted')
+  assert.equal(calls[1].state, 'error')
+})
+
+test('全局定义删除覆盖已关闭项目，停用、解锁与忘记只影响当前绑定', async (t) => {
+  const token = 'private-' + randomUUID()
+  const passphrase = 'unlock-' + randomUUID()
+  const api = await books(t, () => 'unused', token)
+  const { open, home, dataDir } = setup(t, () => frames('完成'))
+  const a = await open()
+  const other = join(home, '乙')
+  mkdirSync(other)
+  const b = await open(other)
+  const config = { transport: 'http', url: api.url, name }
+  const {
+    servers: [{ id }],
+  } = await a.mcp.change({ kind: 'add', config, scope: 'global', confirmed: true })
+  const keep = await add(b, api.url + '/keep', '其他')
+  const save = async (app: App, id: string) => {
+    const saved = await app.mcp.change({
+      kind: 'enable',
+      id,
+      confirmed: true,
+      token,
+      remember: true,
+      passphrase,
+    })
+    assert.equal(saved.servers.find((x) => x.id === id)?.status, 'enabled')
+    assert.ok(!JSON.stringify(saved).includes(token))
+  }
+  await save(a, id)
+  assert.equal(b.mcp.view().servers[0].auth?.remembered, undefined)
+  await save(b, id)
+  await save(b, keep)
+  const dir = join(dataDir, 'mcp-credentials')
+  assert.equal(readdirSync(dir).length, 3)
+  await b.close()
+  await a.mcp.change({ kind: 'disable', id, confirmed: true })
+  const locked = a.mcp.view().servers[0]
+  assert.equal(locked.auth?.remembered?.locked, true)
+  const unlock = { kind: 'unlock', id, confirmed: true, revision: locked.revision }
+  await assert.rejects(a.mcp.change({ ...unlock, passphrase: 'wrong' }), { code: 'mcp_locked' })
+  await a.mcp.change({ ...unlock, passphrase })
+  await enable(a, id)
+  const active = a.mcp.view().servers[0]
+  await a.mcp.change({ kind: 'forget', id, confirmed: true, revision: active.revision })
+  assert.equal(readdirSync(dir).length, 2)
+  await a.mcp.change({ kind: 'remove', id, confirmed: true })
+  assert.equal(readdirSync(dir).length, 1)
+  const reopened = await open(other)
+  const [retained] = reopened.mcp.view().servers
+  assert.equal(retained.id, keep)
+  await reopened.mcp.change({ ...unlock, id: keep, revision: retained.revision, passphrase })
+  await enable(reopened, keep)
+  assert.equal(api.calls.length, 0)
 })

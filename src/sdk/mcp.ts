@@ -4,12 +4,16 @@ import type { Locale } from '../i18n/types.ts'
 import { approvalQueue } from '../policy/project-access.ts'
 import type { McpConfig, McpCredentials, McpPolicy, McpServer, McpView } from '../protocol/mcp.ts'
 import { connectMcp, type McpClient } from './mcp-client.ts'
-import { mcpContent, safeCode } from './mcp-operations.ts'
+import { forgetRemovedMcpTarget, mcpCredentials } from './mcp-credentials.ts'
+import { mcpAuthorization, mcpContent, safeCode } from './mcp-operations.ts'
 import { defaultPolicy, mcpPolicies } from './mcp-policies.ts'
 import type { McpBinding } from './mcp-runtime.ts'
 import { type McpEntry, mcpSettings } from './mcp-settings.ts'
 import { type EnabledMcp, mcpSchemas, mcpTools, reviewTools } from './mcp-tools.ts'
-import { checkedAction } from './mcp-validation.ts'
+import { HttpTransport } from './mcp-transport-http.ts'
+import { SseTransport } from './mcp-transport-sse.ts'
+import { StdioTransport } from './mcp-transport-stdio.ts'
+import { checkedAction, checkedOAuth } from './mcp-validation.ts'
 
 type Status = Pick<McpServer, 'status' | 'tools' | 'error' | 'catalog' | 'preparing'>
 type Connection = {
@@ -28,7 +32,20 @@ export function projectMcp(options: {
   locale: () => Locale
 }) {
   const { notify, verify } = options
-  const settings = mcpSettings(options.data, options.identity, verify, invalidate, notify)
+  const credentials = mcpCredentials({ data: options.data, identity: options.identity, verify: list })
+  const settings = mcpSettings(
+    options.data,
+    options.identity,
+    verify,
+    invalidate,
+    notify,
+    (scope, item) =>
+      scope === 'global'
+        ? forgetRemovedMcpTarget({ data: options.data, verify: access }, item)
+        : credentials.forget(item),
+  )
+  const login = mcpAuthorization(credentials, changed, target)
+  const unlocking = new Map<string, AbortController>()
   const policies = mcpPolicies(options.data, options.identity, verify)
   const approvals = approvalQueue(notify)
   const statuses = new Map<string, Status>()
@@ -59,6 +76,7 @@ export function projectMcp(options: {
       policies.check()
       return settings.list()
     } catch (error) {
+      login.close()
       for (const id of links.keys()) void stop(id)
       throw error
     }
@@ -97,6 +115,7 @@ export function projectMcp(options: {
           overrides,
           shadowedBy,
           revision: revision(item),
+          auth: login.view(item),
           policy: links.get(id)?.enabled?.policy ?? defaultPolicy(),
           ...(statuses.get(id) ?? { status: 'disabled' as const, tools: [] }),
         }
@@ -105,10 +124,13 @@ export function projectMcp(options: {
   }
   function invalidate(item: McpBinding, removed: boolean) {
     const task = stop(item.id)
+    credentials.release(item)
     if (removed) revisions.delete(item.id)
     return task
   }
   function stop(id: string, error?: string) {
+    login.cancel(id)
+    unlocking.get(id)?.abort()
     const link = links.get(id)
     links.delete(id)
     if (error) statuses.set(id, { status: 'failed', tools: [], error })
@@ -184,15 +206,29 @@ export function projectMcp(options: {
     links.set(id, link)
     statuses.set(id, { status: 'connecting', tools: [] })
     changed(id)
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
+    let signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
+    function verifyTarget() {
+      requireThat(!controller.signal.aborted && links.get(id) === link, 'mcp_cancelled')
+      requireThat(!target(id).shadowedBy, 'stale_mcp')
+    }
     let client: McpClient | undefined
     try {
       // Reserve the attempt before waiting so disable also cancels queued attempts.
       if (closing) await closing
       signal.throwIfAborted()
-      if (!currentProject()) return
-      client = await connectMcp(config, {
-        token: input.token,
+      verifyTarget()
+      const runtime = await credentials.resolve(item, input, signal)
+      signal.throwIfAborted()
+      verifyTarget()
+      const http = { ...runtime, verify: verifyTarget }
+      const transport =
+        config.transport === 'stdio'
+          ? new StdioTransport(config.command, config.args)
+          : config.legacySse
+            ? new SseTransport(config.url, http)
+            : new HttpTransport(config.url, http)
+      signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
+      client = await connectMcp(transport, {
         signal,
         onDisconnect: () => {
           if (links.get(id) === link) void stop(id, 'mcp_disconnected')
@@ -221,6 +257,31 @@ export function projectMcp(options: {
   function checkTarget(config: McpConfig) {
     if (config.transport === 'stdio') requireThat(options.allowShell, 'shell_disabled')
   }
+  async function oauth(input: unknown) {
+    access()
+    const request = checkedOAuth(input)
+    const item = target(request.id, request.revision)
+    requireThat(!item.shadowedBy, 'mcp_unavailable')
+    requireThat(!links.has(item.id) && !unlocking.has(item.id), 'mcp_busy')
+    return login.start(item, request)
+  }
+  async function unlock(item: McpEntry, password: string) {
+    const { id } = item
+    requireThat(!login.busy(id) && !links.has(id) && !unlocking.has(id), 'mcp_busy')
+    const controller = new AbortController()
+    unlocking.set(id, controller)
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
+    try {
+      await credentials.unlock(item, password, signal)
+      signal.throwIfAborted()
+      target(id)
+      changed(id)
+    } catch (error) {
+      throw new TreesError(safeCode(error, signal, 'mcp_locked'))
+    } finally {
+      unlocking.delete(id)
+    }
+  }
   async function change(input: unknown) {
     access()
     const action = checkedAction(input)
@@ -237,15 +298,25 @@ export function projectMcp(options: {
       } else if (action.kind === 'remove') {
         await settings.remove(item)
       } else if (action.kind === 'disable') {
+        credentials.release(item)
         await stop(item.id)
+      } else if (action.kind === 'logout' || action.kind === 'forget') {
+        const closing = stop(item.id)
+        await Promise.all([
+          closing,
+          action.kind === 'forget' ? credentials.forget(item) : credentials.logout(item),
+        ])
+      } else if (action.kind === 'cancelOAuth') {
+        login.cancel(item.id, action.flowId)
       } else {
         requireThat(!item.shadowedBy, 'mcp_unavailable')
         if (action.kind === 'enable' || action.kind === 'test') {
           checkTarget(item.config)
-          requireThat(!links.has(item.id), 'mcp_busy')
+          requireThat(!links.has(item.id) && !login.busy(item.id) && !unlocking.has(item.id), 'mcp_busy')
           requireThat(!action.token || item.config.transport === 'http', 'invalid_mcp_config')
-          requireThat(!action.remember && !action.secrets, 'invalid_mcp_config')
           await track(item.id, start(item, action.kind === 'test', action))
+        } else if (action.kind === 'unlock') {
+          await unlock(item, action.passphrase)
         } else if (action.kind === 'policy') policy(item, action.policy)
         else if (action.kind === 'refresh') await refresh(item)
         else throw new TreesError('invalid_mcp_config')
@@ -263,6 +334,7 @@ export function projectMcp(options: {
   return {
     view,
     change,
+    oauth,
     async content(input: unknown) {
       access()
       return reads.content(input)
@@ -276,8 +348,11 @@ export function projectMcp(options: {
     tools: (io: Turn) => mcpTools(io, enabled(), approvals.ask, currentProject, options.locale),
     async close() {
       settings.close()
+      login.close()
+      for (const controller of unlocking.values()) controller.abort()
       approvals.close()
       for (const id of links.keys()) void stop(id)
+      await credentials.close()
       await Promise.allSettled(tasks.values())
     },
   }

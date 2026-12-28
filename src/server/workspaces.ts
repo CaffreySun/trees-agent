@@ -493,6 +493,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       try {
         if (mcp && method === 'GET') return item.app.mcp.view()
         if (mcp && method === 'POST') return await item.app.mcp.change(input)
+        if (method === 'POST' && url.pathname === '/v1/mcp/oauth') return await item.app.mcp.oauth(input)
         if (method === 'POST' && url.pathname === '/v1/mcp/content')
           return await item.app.mcp.content(input)
         if (method === 'POST' && url.pathname === '/v1/mcp/cancel') return item.app.mcp.cancel(input)

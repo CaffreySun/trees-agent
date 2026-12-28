@@ -88,7 +88,7 @@ export function mcpSettings(
   check: () => void,
   invalidate: (target: McpBinding, removed: boolean) => Promise<unknown> | undefined,
   notify: () => void,
-  erase?: (scope: McpScope, target: McpBinding) => Promise<void>,
+  erase: (scope: McpScope, target: McpBinding) => Promise<void>,
 ) {
   const files = {
     project: definitions(join(data, 'mcp-' + identity + '.json'), check),
@@ -150,7 +150,7 @@ export function mcpSettings(
   subscribers.set(data, listeners)
   listeners.add(changed)
   async function cleanup(scope: McpScope, removed: McpBinding[]) {
-    if (!erase || !removed.length) return
+    if (!removed.length) return
     try {
       for (const target of removed) await erase(scope, target)
       const file = files[scope]
@@ -175,7 +175,7 @@ export function mcpSettings(
       throw new TreesError('stale_mcp')
     }
     const removed = before.filter((row) => !next.some((entry) => entry.id === row.id))
-    const contents = file.write(next, erase ? removed : [], list)
+    const contents = file.write(next, removed, list)
     const stopping = [...listeners].flatMap((listener) => listener(scope, identity, removed, contents))
     if (stopping.length) await Promise.allSettled(stopping)
     await cleanup(scope, removed)

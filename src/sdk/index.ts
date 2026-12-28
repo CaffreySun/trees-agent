@@ -433,6 +433,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     mcp: {
       view: mcp.view,
       change: mcp.change,
+      oauth: mcp.oauth,
       content: mcp.content,
       cancel: mcp.cancel,
       approvals: mcp.approvals,

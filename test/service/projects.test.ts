@@ -25,6 +25,7 @@ import {
 import { capture, fixture, frames } from '../support/completions.ts'
 import { books } from '../support/mcp.ts'
 import { endpoint, json, reply, tool } from '../support/mcp-client-server.ts'
+import { credentials, provider } from '../support/mcp-oauth.ts'
 
 test('空工作台能先配置全局模型和外观，不能借此访问文件、会话或修改项目', async (t) => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-empty-')))
@@ -908,4 +909,67 @@ test('MCP 刷新期间撤销待批准调用，同名工具换定义后丢弃原�
     200,
   )
   assert.equal(api.methods().includes('tools/call'), false)
+})
+
+test('项目 OAuth 只接受已确认的授权方，取消和降权使待完成的回调失效', async (t) => {
+  const api = await provider()
+  t.after(() => api.close())
+  const { server, b, client } = await setup(t)
+  const call = await client()
+  const project = await server.terminal(projectPath(b), 'write')
+  const {
+    servers: [{ id }],
+  } = await (
+    await call(
+      'mcp',
+      { kind: 'add', config: { transport: 'http', name: 'Docs', url: api.url }, confirmed: true },
+      project,
+    )
+  ).json()
+  const view = async () => (await (await call('mcp', undefined, project)).json()).servers[0]
+  const request = async () => ({
+    id,
+    flowId: randomUUID(),
+    revision: (await view()).revision,
+    confirmed: true,
+  })
+  const auth = async (body: object) => call('mcp/oauth', body, project)
+  const preregistered = { clientId: credentials.client, clientSecret: credentials.secret }
+  const invalid = await auth({ ...(await request()), ...preregistered })
+  assert.deepEqual(await invalid.json(), { code: 'invalid_mcp_config' })
+  assert.equal(api.requests.length, 0)
+  const wrong = await auth({ ...(await request()), ...preregistered, issuer: api.base + '/wrong' })
+  assert.equal(wrong.ok, false)
+  assert.ok(!JSON.stringify(api.requests).includes(credentials.secret))
+  const begin = async () => {
+    const body = await request()
+    const result = await (await auth({ ...body, ...preregistered, issuer: api.issuer })).json()
+    assert.equal(result.flowId, body.flowId)
+    assert.equal((await view()).auth.oauth.status, 'pending')
+    assert.ok(!JSON.stringify(await view()).includes(result.authorizationUrl))
+    return result
+  }
+  const first = await begin()
+  const cancel = { kind: 'cancelOAuth', confirmed: true, id, flowId: first.flowId }
+  assert.equal((await call('mcp', cancel, project)).status, 200)
+  const second = await begin()
+  assert.equal((await call('mcp', cancel, project)).status, 409)
+  assert.equal((await fetch(second.authorizationUrl)).status, 200)
+  await t.waitFor(async () => assert.equal((await view()).auth.oauth.status, 'authorized'), {
+    timeout: 5000,
+  })
+  const authorized = await view()
+  assert.equal(authorized.status, 'disabled')
+  assert.equal(authorized.auth.oauth.flowId, second.flowId)
+  for (const value of Object.values(credentials)) assert.ok(!JSON.stringify(authorized).includes(value))
+  assert.equal(
+    (await call('mcp', { kind: 'logout', id, revision: authorized.revision, confirmed: true }, project))
+      .status,
+    200,
+  )
+  assert.equal((await view()).auth.oauth, undefined)
+  const last = await begin()
+  await server.terminal(projectPath(b), 'read')
+  await assert.rejects(fetch(last.authorizationUrl))
+  assert.equal(api.at('/token').length, 1)
 })

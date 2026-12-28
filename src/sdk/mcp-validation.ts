@@ -20,6 +20,7 @@ const remote = z.strictObject({
   name,
   transport: z.literal('http'),
   url: z.string().refine(mcpEndpoint),
+  legacySse: z.literal(true).optional(),
 })
 export const configSchema = z.discriminatedUnion('transport', [local, remote])
 const scope = z.enum(['project', 'global'])

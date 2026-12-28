@@ -1,5 +1,7 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import type { BranchSummary } from '../core/branches.ts'
 import {
   type Control,
   createTreesCore,
@@ -15,7 +17,7 @@ import type { Locale } from '../i18n/types.ts'
 import { createPi, type PiOptions } from '../pi/index.ts'
 import { resolveModel } from '../pi/providers.ts'
 import type { ApproveCommand } from '../policy/project-access.ts'
-import { openSessionStore, type SessionStore } from '../sqlite/index.ts'
+import { branchReader, openSessionStore, type SessionStore } from '../sqlite/index.ts'
 import { attachmentStore } from './attachments.ts'
 import { type Checked, describe, type Listing, openCatalog, type PinChange } from './catalog.ts'
 import {
@@ -101,6 +103,8 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   requireThat(realpathSync(folder) === folder, 'unsafe_data_directory')
   const catalog = openCatalog(data, workspaceId)
   const sessions = new Map<string, Promise<Live>>()
+  const stored = branchReader()
+  const summaries = new Map<string, BranchSummary[]>()
   const listeners = new Set<() => void>()
   let closed = false
   function notify() {
@@ -120,6 +124,32 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     const path = join(folder, key)
     requireThat(!existsSync(path) || realpathSync(path) === path, 'unsafe_session_directory')
     return path
+  }
+  function branches(key: string) {
+    const live = summaries.get(key)
+    if (live) return structuredClone(live)
+    try {
+      return structuredClone(stored.read(pathFor(key), key))
+    } catch {
+      // Keep other sessions browsable. Opening this one still reports the
+      // original storage error instead of initializing a replacement tree.
+      return undefined
+    }
+  }
+  function watch(key: string, tree: Tree) {
+    const initial = tree.branchSummaries()
+    const previous = stored.forget(key)
+    summaries.set(key, initial)
+    if (previous && !isDeepStrictEqual(previous, initial)) notify()
+    tree.subscribe(({ events }) => {
+      // A job may fail or be retried without any branch write. Text deltas
+      // and tool progress, on the other hand, only change records.
+      if (!events.some(({ table }) => table === 'branches' || table === 'operations')) return
+      const next = tree.branchSummaries()
+      if (isDeepStrictEqual(summaries.get(key), next)) return
+      summaries.set(key, next)
+      notify()
+    })
   }
   function verify() {
     requireThat(!closed, 'closed')
@@ -189,6 +219,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         catalog.transition(key, 'live')
         notify()
       }
+      watch(key, tree)
       return { tree, store, epoch: id() }
     } catch (error) {
       store.close()
@@ -370,6 +401,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       await tree.close()
     } finally {
       store.close()
+      summaries.delete(key)
       sessions.delete(key)
     }
   }
@@ -461,7 +493,11 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         return catalog.incomplete()
       },
       async list(options?: Listing) {
-        return catalog.list(options)
+        const page = catalog.list(options)
+        return {
+          ...page,
+          items: page.items.map((item) => ({ ...item, branches: branches(item.id) })),
+        }
       },
       async operation(key: string) {
         return catalog.operation(key)
@@ -469,13 +505,13 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       async pin(request: PinChange) {
         verify()
         if (request.branch !== undefined) {
-          const { tree } = await acquire(request.id)
-          const { branches } = await tree.snapshot()
+          // Check workspace membership before reading the lightweight index.
+          // Pinning an unopened branch must not acquire a session or recover it.
+          catalog.get(request.id)
           requireThat(
-            branches.some((b) => b.id === request.branch),
+            branches(request.id)?.some((b) => b.id === request.branch),
             'missing_branches',
           )
-          verify()
         }
         if (catalog.pin(request)) notify()
         return { id: request.id }

@@ -89,8 +89,15 @@
     opacity: 0;
   }
 }
-.nav-entry > .session-row,
+.session-line .session-toggle {
+  flex: none;
+  width: 26px;
+  height: 30px;
+  padding: 0;
+}
+.session-line > .session-row,
 .nav-entry > .branch-row {
+  position: relative;
   flex: 1;
   justify-content: flex-start;
   text-align: left;
@@ -99,28 +106,30 @@
   color: var(--fg);
   margin: 1px 0;
 }
-.nav-entry > .session-row {
+.session-line > .session-row {
+  padding-left: 4px;
   font-size: 14px;
 }
-.nav-entry > .session-row.here {
+.session-line > .session-row.here {
   font-weight: 600;
 }
-.nav-entry > .session-row svg,
-.nav-entry > .branch-row svg {
+.session-line > .session-toggle svg,
+.nav-entry > .branch-row > svg {
   width: 14px;
   color: var(--muted);
 }
-.nav-entry > .session-row.selected,
+.session-line > .session-row.selected,
 .nav-entry > .branch-row.selected,
-.nav-entry > :where(.branch-row).selected svg {
+.nav-entry > :where(.branch-row).selected > svg {
   color: var(--accent);
 }
 .nav-session .ring {
+  flex: none;
   width: 8px;
   height: 8px;
   border: 1px solid var(--line-strong);
   border-radius: 100%;
-  margin: 0 3px;
+  margin: 0 9px;
 }
 .nav-branches {
   padding-left: 18px;
@@ -130,14 +139,42 @@
   min-height: 31px;
   gap: 8px;
 }
-.nav-branches .status {
+.nav-activity {
+  flex: none;
+  position: relative;
+  display: inline-flex;
   margin-left: auto;
-  background: transparent;
-  padding: 0;
-  font-weight: 400;
+  color: var(--blue);
 }
-.nav-branches .dot {
-  display: none;
+.nav-activity .spin {
+  color: var(--accent);
+}
+.nav-activity .warning {
+  color: var(--amber);
+  stroke-width: 2;
+}
+.nav-activity svg + .warning {
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  bottom: -4px;
+  right: -5px;
+  fill: var(--warm);
+  stroke-width: 2.5;
+}
+.nav-session button[aria-description]:focus-visible::after {
+  content: attr(aria-description);
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  right: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--fg);
+  color: var(--bg);
+  white-space: normal;
+  font: 12px / 1.5 var(--system);
+  pointer-events: none;
 }
 .nav-foot {
   display: flex;

@@ -1,6 +1,7 @@
 import { translate } from '../i18n/index.ts'
 import type { Locale } from '../i18n/types.ts'
 import { allowance, exhausted, metered } from './allowance.ts'
+import { branchSummary } from './branches.ts'
 import { requestRecords, retained } from './capacity.ts'
 import { applyControl, guard, present } from './control.ts'
 import { enqueue, fork, history } from './history.ts'
@@ -54,6 +55,16 @@ export async function createTreesCore(options: Options) {
     initialBranchId,
     sessionId,
     subscribe: db.subscribe.bind(db),
+    branchSummaries() {
+      const view = db.state
+      return view.all('branches').map((b) =>
+        branchSummary(
+          b,
+          (id) => view.get('executions', id).owner,
+          (id) => view.get('operations', id).phase,
+        ),
+      )
+    },
     async grant(guard: string, operationId?: string) {
       return db.command(operationId, { kind: 'grant', guard }, (d) => {
         const entry = d.edit('session', 'main')

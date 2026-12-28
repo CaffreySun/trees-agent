@@ -117,7 +117,7 @@ export function guarded(b: Branch, cmd: Intent): CommandBody {
   if (!allowed) throw new Fault('stale_action', 409)
   return { ...cmd, branch: b.id, guard: allowed.guard }
 }
-export function lookup(s: Snapshot, key?: string) {
+export function lookup(s: { branches: Pick<Branch, 'id' | 'name'>[] }, key?: string) {
   const b = s.branches.find((x) => x.id === key)
   if (!b) return t('common.branch.unknown')
   return s.branches.some((x) => x.id !== b.id && x.name === b.name)

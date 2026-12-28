@@ -3,12 +3,14 @@ import {
   ArchiveRestore,
   ChevronDown,
   ChevronRight,
+  Clock,
   Folder,
   FolderPlus,
   GitBranch,
   GitFork,
   History,
   Layers,
+  LoaderCircle,
   MessageSquareText,
   PanelLeft,
   PanelRight,
@@ -22,21 +24,22 @@ import {
   Square,
   SquareArrowOutUpRight,
   Trash2,
+  TriangleAlert,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { memo, type ReactNode, useEffect, useState } from 'react'
+import type { BranchSummary } from '../core/branches.ts'
 import { sidebarBranchLimit } from '../policy/sidebar.ts'
-import type { Snapshot } from '../protocol/index.ts'
 import type { SessionInfo } from '../sdk/index.ts'
 import { ControlDialog } from './Controls.tsx'
 import { browserLogin, describe, request, sessionPath } from './client.ts'
 import { SearchRecords } from './Dialogs.tsx'
-import { useT } from './i18n.tsx'
+import { type Translator, useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { Access, CreateSession } from './Opening.tsx'
 import { PinButton, pinnedFirst } from './Pins.tsx'
 import { OpenProject as ManagedOpen, ProjectBadge } from './Projects.tsx'
 import { Settings } from './Settings.tsx'
-import type { Impact, Space } from './types.ts'
+import type { Impact, LocalFolder, Space } from './types.ts'
 import {
   action,
   Icon,
@@ -46,6 +49,7 @@ import {
   Mark,
   Menu,
   Modal,
+  type Site,
   Status,
   useDialogs,
   useDrawer,
@@ -233,8 +237,165 @@ export function Sidebar({
     </>
   )
 }
-export function Navigation() {
-  const { space, directory, session, snapshot: s, branch, go, online, setLeft, notify } = useSite()
+// Keep explicit choices above the dialog key and the mobile drawer. Only the
+// complete directory (including archived sessions) can tell us what was deleted.
+export function useSessionExpansion(folders?: LocalFolder[]) {
+  const [opened, setOpened] = useState(() => new Set<string>())
+  useEffect(() => {
+    if (!folders) return
+    setOpened((old) => {
+      if (!old.size) return old
+      const keep = new Set<string>()
+      for (const f of folders)
+        for (const item of [...f.active, ...f.archive]) {
+          const key = f.space.id + '/' + item.id
+          if (old.has(key)) keep.add(key)
+        }
+      return keep.size === old.size ? old : keep
+    })
+  }, [folders])
+  return { opened, setOpened }
+}
+
+type Expansion = ReturnType<typeof useSessionExpansion>
+
+function activity(tr: Translator, source: BranchSummary[] | BranchSummary) {
+  const session = Array.isArray(source)
+  let running = 0,
+    waiting = 0,
+    attention = 0
+  for (const b of session ? source : [source]) {
+    if (b.state === 'running') running++
+    else if (b.state === 'waiting' || b.pending) waiting++
+    if (b.attention) attention++
+  }
+  const labels = []
+  if (running)
+    labels.push(session ? tr('shell.nav.running', { count: running }) : tr('common.status.running'))
+  if (waiting)
+    labels.push(session ? tr('shell.nav.waiting', { count: waiting }) : tr('shell.nav.branchWaiting'))
+  if (attention)
+    labels.push(
+      session ? tr('shell.nav.attention', { count: attention }) : tr('shell.nav.branchAttention'),
+    )
+  const label = labels.length
+    ? labels.reduce((left, right) => tr('common.format.join', { left, right }))
+    : undefined
+  return { running, waiting, attention, label }
+}
+
+function Activity({ running, waiting, attention, label }: ReturnType<typeof activity>) {
+  if (!label) return null
+  return (
+    <span className="nav-activity" role="img" aria-label={label} title={label}>
+      {running ? <LoaderCircle className="spin" /> : waiting ? <Clock /> : null}
+      {attention > 0 && <TriangleAlert className="warning" />}
+    </span>
+  )
+}
+
+// Streaming the current conversation does not change the directory rows.
+const SessionItem = memo(function SessionItem({
+  item,
+  space,
+  chosen,
+  selected,
+  manual,
+  setOpened,
+  go,
+}: {
+  item: SessionInfo
+  space: Space
+  chosen: boolean
+  selected?: string
+  manual: boolean
+  setOpened: Expansion['setOpened']
+  go: Site['go']
+}) {
+  const tr = useT()
+  const [collapsed, setCollapsed] = useState(false)
+  const workspace = space.id
+  const branches = item.branches ?? []
+  const multiple = branches.length > 1
+  const expanded = multiple && (chosen ? !collapsed : manual)
+  const label = tr(expanded ? 'shell.nav.collapseSession' : 'shell.nav.expandSession', {
+    name: item.name,
+  })
+  const status = activity(tr, branches)
+  function toggle() {
+    if (chosen) setCollapsed(expanded)
+    setOpened((old) => {
+      const next = new Set(old)
+      const key = workspace + '/' + item.id
+      if (expanded) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+  return (
+    <div className="nav-session">
+      <div className="nav-entry session-line">
+        {multiple ? (
+          <button
+            type="button"
+            className="session-toggle"
+            aria-label={label}
+            title={label}
+            aria-expanded={expanded}
+            onClick={toggle}
+          >
+            {expanded ? <ChevronDown /> : <ChevronRight />}
+          </button>
+        ) : (
+          <span className="ring" />
+        )}
+        <button
+          type="button"
+          aria-label={item.name}
+          title={status.label}
+          aria-description={status.label}
+          className={'session-row' + (chosen ? ' here' : '') + (chosen && !expanded ? ' selected' : '')}
+          onClick={() => go(workspace, item.id)}
+        >
+          <span className="cut">{item.name}</span>
+          <Activity {...status} />
+        </button>
+        <PinButton space={space} item={item} />
+      </div>
+      {expanded && (
+        <div className="nav-branches">
+          {pinnedFirst([...branches].reverse(), (b) => !!item.pinnedBranches?.includes(b.id))
+            .slice(0, sidebarBranchLimit)
+            .map((b) => {
+              const name = lookup({ branches }, b.id)
+              const state = activity(tr, b)
+              return (
+                <div className="nav-entry" key={b.id}>
+                  <button
+                    type="button"
+                    aria-label={name}
+                    title={state.label}
+                    aria-description={state.label}
+                    className={'branch-row' + (selected === b.id ? ' selected' : '')}
+                    onClick={() => go(workspace, item.id, b.id)}
+                  >
+                    <GitBranch />
+                    <span className="cut">{name}</span>
+                    <Activity {...state} />
+                  </button>
+                  <PinButton space={space} item={item} branch={{ id: b.id, name }} />
+                </div>
+              )
+            })}
+          {branches.length > sidebarBranchLimit && <small>{tr('shell.nav.branchLimit')}</small>}
+        </div>
+      )}
+    </div>
+  )
+})
+
+export function Navigation({ expansion }: { expansion: Expansion }) {
+  const { space, directory, session, branch, go, online, setLeft, notify } = useSite()
   const { open } = useDialogs()
   const tr = useT()
   const [query, setQuery] = useState('')
@@ -304,9 +465,6 @@ export function Navigation() {
           const active = f.space.id === space.id
           const visible = !closed.includes(f.space.id) || !!q
           const items = (archive ? f.archive : f.active).filter((x) => x.name.toLowerCase().includes(q))
-          // Branches stay in creation order (newest first). Viewing or switching
-          // branches must not move rows in the sidebar.
-          const branches = s && active ? [...s.branches].reverse() : []
           return (
             <section key={f.space.id}>
               <div className={'project row' + (active ? ' here' : '')}>
@@ -347,54 +505,17 @@ export function Navigation() {
                 <>
                   {pinnedFirst(items, (item) => !!item.pinned).map((item) => {
                     const chosen = item.id === session && active
-                    const expanded = chosen && branches.length > 1
                     return (
-                      <div key={item.id} className="nav-session">
-                        <div className="nav-entry">
-                          <button
-                            type="button"
-                            aria-label={item.name}
-                            className={
-                              'session-row' +
-                              (chosen ? ' here' : '') +
-                              (chosen && !expanded ? ' selected' : '')
-                            }
-                            onClick={() => go(f.space.id, item.id)}
-                          >
-                            {expanded ? <ChevronDown /> : <span className="ring" />}
-                            <span className="cut">{item.name}</span>
-                          </button>
-                          <PinButton space={f.space} item={item} />
-                        </div>
-                        {expanded && (
-                          <div className="nav-branches">
-                            {pinnedFirst(branches, (b) => !!item.pinnedBranches?.includes(b.id))
-                              .slice(0, sidebarBranchLimit)
-                              .map((b) => (
-                                <div key={b.id} className="nav-entry">
-                                  <button
-                                    type="button"
-                                    aria-label={lookup(s as Snapshot, b.id)}
-                                    className={'branch-row' + (branch?.id === b.id ? ' selected' : '')}
-                                    onClick={() => go(f.space.id, session, b.id)}
-                                  >
-                                    <GitBranch />
-                                    <span className="cut">{lookup(s as Snapshot, b.id)}</span>
-                                    {b.state !== 'idle' && <Status branch={b} />}
-                                  </button>
-                                  <PinButton
-                                    space={f.space}
-                                    item={item}
-                                    branch={{ id: b.id, name: lookup(s as Snapshot, b.id) }}
-                                  />
-                                </div>
-                              ))}
-                            {branches.length > sidebarBranchLimit && (
-                              <small>{tr('shell.nav.branchLimit')}</small>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                      <SessionItem
+                        key={item.id}
+                        item={item}
+                        space={f.space}
+                        chosen={chosen}
+                        selected={chosen ? branch?.id : undefined}
+                        manual={expansion.opened.has(f.space.id + '/' + item.id)}
+                        setOpened={expansion.setOpened}
+                        go={go}
+                      />
                     )
                   })}
                   {!items.length && (

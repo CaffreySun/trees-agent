@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { BranchSummary } from '../core/branches.ts'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
 import { sidebarBranchLimit } from '../policy/sidebar.ts'
 import { checkDatabases, openDatabase } from '../sqlite/index.ts'
@@ -18,6 +19,8 @@ export interface SessionInfo {
   revision: number
   archived: boolean
   updated: number
+  /** Included in directory listings only, in creation order (oldest first). */
+  branches?: BranchSummary[]
   /** Sidebar preferences are returned by list, not part of a tree snapshot. */
   pinned?: boolean
   pinnedBranches?: string[]

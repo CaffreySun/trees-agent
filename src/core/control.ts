@@ -1,4 +1,5 @@
 import type { Locale } from '../i18n/types.ts'
+import { branchState } from './branches.ts'
 import { at, enqueue, fork, history } from './history.ts'
 import { cancelJobs, jobImpact, reviseJob, submitJob } from './jobs.ts'
 import { type Draft, fingerprint, requireThat, TreesError, type View } from './ledger.ts'
@@ -62,7 +63,7 @@ export function guard(
 }
 export function present(s: View, b: Branch, options: Options) {
   const initiator = b.active ? s.get('executions', b.active).owner : undefined
-  const state = b.stopped ? 'stopped' : !b.active ? 'idle' : initiator === b.id ? 'running' : 'waiting'
+  const state = branchState(b, initiator)
   return {
     ...b,
     modelTarget: b.modelTarget,

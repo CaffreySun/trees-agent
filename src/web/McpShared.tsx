@@ -1,8 +1,8 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { hasMessage } from '../i18n/index.ts'
-import type { McpConfig, McpServer } from '../protocol/mcp.ts'
-import { Fault } from './client.ts'
+import type { McpConfig, McpServer, McpView } from '../protocol/mcp.ts'
+import { describe, Fault } from './client.ts'
 import { useT } from './i18n.tsx'
 import { t } from './locale.ts'
 import { McpName } from './McpName.tsx'
@@ -17,6 +17,51 @@ export function mcpFault(error: unknown) {
   return error instanceof Fault && hasMessage('error.' + error.message)
     ? error
     : new Fault('mcp_connection_failed')
+}
+
+// A successful POST confirms the action, but its list can predate a refresh
+// from another window. If a GET overlapped the write, reconcile with a new
+// read. Neither request's arrival order tells us which snapshot is newer.
+export function useMcpList(enabled: boolean, read: (signal: AbortSignal) => Promise<McpView>) {
+  const [view, show] = useState<McpView>()
+  const [error, fail] = useState('')
+  const latest = useRef<{ controller: AbortController; reload: () => void } | null>(null)
+  useLayoutEffect(() => {
+    if (!enabled) return
+    function reload() {
+      latest.current?.controller.abort()
+      const controller = new AbortController()
+      latest.current = { controller, reload }
+      read(controller.signal).then(
+        (result) => {
+          if (controller.signal.aborted) return
+          show(result)
+          fail('')
+        },
+        (error) => {
+          if (!controller.signal.aborted) fail(describe(mcpFault(error)))
+        },
+      )
+    }
+    reload()
+    return () => {
+      latest.current?.controller.abort()
+      latest.current = null
+    }
+  }, [enabled, read])
+
+  function beginWrite() {
+    const before = latest.current
+    return (result: McpView) => {
+      const current = latest.current
+      if (!current) return
+      if (current !== before) return current.reload()
+      current.controller.abort()
+      show(result)
+      fail('')
+    }
+  }
+  return { view, error, beginWrite, reload: () => latest.current?.reload() }
 }
 
 export function mcpProblem(code?: string) {

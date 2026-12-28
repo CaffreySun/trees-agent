@@ -1,11 +1,11 @@
 import { Pencil } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useRef, useState } from 'react'
 import type { GlobalMcpChange, McpImportPreview, McpServer, McpView } from '../protocol/mcp.ts'
-import { describe, globalRequest } from './client.ts'
+import { globalRequest } from './client.ts'
 import { useT } from './i18n.tsx'
 import { ServerEditor } from './McpEditor.tsx'
 import { mcpLabel } from './McpName.tsx'
-import { type DefinitionForm, mcpFault, ServerDialog, Target } from './McpShared.tsx'
+import { type DefinitionForm, mcpFault, ServerDialog, Target, useMcpList } from './McpShared.tsx'
 import { DefinitionToolbar } from './McpTransfer.tsx'
 import { Modal, useDialogs, useSettings } from './ui.tsx'
 
@@ -101,40 +101,19 @@ export function GlobalMcpSettings() {
   const tr = useT()
   const { space, online } = useSettings()
   const { open } = useDialogs()
-  const [view, setView] = useState<McpView>()
-  const [error, fail] = useState('')
+  const { view, error, beginWrite, reload } = useMcpList(
+    online,
+    useCallback((signal) => globalRequest<McpView>(space, '/mcp', undefined, signal), [space]),
+  )
   const [search, setSearch] = useState('')
-  const reading = useRef<AbortController | null>(null)
   const servers = view?.servers.filter((s) => s.scope === 'global') ?? []
   const query = search.trim().toLowerCase()
   const visible = servers.filter((s) => s.name.toLowerCase().includes(query))
 
-  const reload = useCallback(() => {
-    reading.current?.abort()
-    const abort = new AbortController()
-    reading.current = abort
-    globalRequest<McpView>(space, '/mcp', undefined, abort.signal).then(
-      (result) => {
-        if (abort.signal.aborted) return
-        setView(result)
-        fail('')
-      },
-      (error) => {
-        if (!abort.signal.aborted) fail(describe(mcpFault(error)))
-      },
-    )
-  }, [space])
-  useEffect(() => {
-    if (online) reload()
-    return () => reading.current?.abort()
-  }, [online, reload])
-
   async function save(action: GlobalMcpChange) {
+    const apply = beginWrite()
     try {
-      const result = await globalRequest<McpView>(space, '/mcp', action)
-      reading.current?.abort()
-      setView(result)
-      fail('')
+      apply(await globalRequest<McpView>(space, '/mcp', action))
     } catch (error) {
       throw mcpFault(error)
     }

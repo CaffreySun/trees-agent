@@ -1,12 +1,17 @@
 // Design contract only. No Pi types or runtime implementation.
-// IDs are scoped by session. Sources, guards and cursors are opaque to the caller.
+// Tree IDs are scoped by session. Attachment IDs refer to the host workspace.
+// Sources, guards and cursors are opaque to the caller.
 type Id = string
 type Source = string
 type Model = string
 type Json = boolean | number | string | null | Json[] | { [k: string]: Json }
 type Caller = { operationId?: Id }
+export type Attachment = {
+  id: Id, name: string, mime: string, size: number, kind: 'image' | 'text' | 'binary'
+}
 type Input = {
   text: string
+  attachments?: Attachment[]
   skills?: Id[]
   mentions?: (({ kind: 'branch', branch: Id } | { kind: 'path', path: string }) &
     { span?: [number,number] })[]
@@ -37,7 +42,7 @@ type Transfer = Delivery & {
   actor: 'user' | 'agent', from?: Id, sentAt?: Route, selected?: Source
 } & (
   | { state: 'queued' | 'cancelled', receivedAt?: never }
-  | { state: 'written', receivedAt: Route }
+  | { state: 'written', receivedAt: Route, receivedAs?: 'text' | 'reference' }
 )
 type Outcome = {
   operationId: Id, version: number, phase: 'waiting' | 'running' | 'done' | 'failed' | 'cancelled',
@@ -68,10 +73,12 @@ type Control =
   | ({ kind: 'rename', name: string } & Guard)
   | ({ kind: 'model', model: Model } & Guard)
   | ({ kind: 'cancelDelivery', messageId: Id } & Guard)
+  | ({ kind: 'processPrefix', messages: Id[] } & Guard)
+  | ({ kind: 'acceptReference', messageId: Id, confirmed: true } & Guard)
   | ({ kind: 'retry' | 'cancelReplacement', targetOperationId: Id, attempt: number } & Guard)
   | ({ kind: 'replace', range: ManualRange } & Mode & Guard)
   | ({ kind: 'sendSummary', range: ManualRange, to: Id, focus?: string } & Guard)
-  | ({ kind: 'sendDirect', to: Id, text: string } & Guard)
+  | ({ kind: 'sendDirect', to: Id, text: string, attachments?: Attachment[] } & Guard)
   | ({ kind: 'forkSegment', at: { view: Source, segment: Id } | 'root',
        task?: Task, name?: string, model?: Model } & Guard)
 
@@ -83,7 +90,7 @@ export interface Tree {
   control(request: Caller & Control): Promise<Reply>
   snapshot(): Promise<Snapshot>
   read(query: Read): Promise<{ version: number, items: Json[], cursor?: string }>
-  delivery(messageId: Id): Promise<Transfer>
+  delivery(messageId: Id): Promise<Transfer & Input>
   operation(operationId: Id): Promise<Outcome | undefined>
   subscribe(receive: (change: Change) => void): () => void
   nextEvent(filter: { type: 'toolStarted', branchId: Id, tool?: string },
@@ -117,6 +124,8 @@ export type Tool = {
 }
 type Options = {
   model: Model, tools?: Tool[], instructions?: string,
+  lookupAttachment?: (id: Id) => Attachment | undefined,
+  maxBatchBytes?: (model: Model) => number | undefined,
   resolveModel?: (model: Model) => Promise<{ provider: string, model: string, baseUrl?: string, apiKey?: string }>,
   summarize?: (input: { material: Json, first: Id, last: Id, focus?: string, model: Model },
     signal: AbortSignal) => Promise<string>,

@@ -1,5 +1,7 @@
+/// <reference types="node" />
 // Proposed in-process interface. Only the host sees credential handles and filesystem roots.
-import type { Tree } from '../core/contract.ts'
+import type { Buffer } from 'node:buffer'
+import type { Attachment, Tree } from '../core/contract.ts'
 
 type Id = string
 type Scope = 'global' | 'project'
@@ -43,6 +45,10 @@ interface Sessions {
 }
 export interface App {
   workspace(): Promise<Workspace>
+  attachments: {
+    create(input: { name?: string, mime?: string, data: Buffer }): Attachment
+    content(id: Id): { info: Attachment, data: Buffer }
+  }
   settings: {
     setDefault(input: Model & { source: Scope, configurationVersion: number }): Promise<void>
     saveConnection(input: Connection): Promise<void>

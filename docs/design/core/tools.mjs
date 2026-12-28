@@ -26,6 +26,12 @@ const currentResponse = obj({response:literal('this')});
 const inputRange = one(span, obj({first:value,through:literal('this')}), currentResponse);
 const summary = obj({mode:literal('summary'),focus:value},[]);
 const operation = one(summary,obj({mode:literal('omit')}));
+const ids = {type:'array',items:{...value,maxLength:128},maxItems:20,uniqueItems:true};
+const direct = [
+  obj({text:value,attachments:ids},['text']),
+  obj({text:{type:'string'},attachments:{...ids,minItems:1}},['attachments'])
+];
+const files = 'attachments 只传当前工作区已有附件的 ID 数组，从消息头或 read_tree 取得。最多 20 个不同 ID，每个文件不超过 16 MiB。不可传路径或 base64。';
 const schema=(name,description,parameters)=>({name,description,parameters});
 export const definitions=[
   schema('list_trees_branches','查全部或指定的会话分支，含空分支与分叉来源，current 为 true 的是调用分支。',obj({branch:value},[])),
@@ -34,11 +40,11 @@ export const definitions=[
     obj({term:value,scope:one(literal('session'),path,obj({range:area})),references:{type:'boolean'}},['term','scope'])),
   schema('ask_context','仅按选区原文回答，列出依据或说明缺口。独立调用一次模型。',
     obj({question:value,range:area})),
-  schema('fork_trees_branch','从起点、指定位置或本次响应创建会话分支，可附任务。无任务不会启动。',
-    obj({from:one(obj({start:value}),point,currentResponse),name:value,task:value},['from'])),
-  schema('send_to_trees_branch','向另一会话分支直接发送，或从本分支已结束的连续记录生成摘要并发送。成功只表示已投递。',
-    obj({to:value,message:one(obj({text:value}),obj({range:area,focus:value},['range']))})),
-  schema('check_delivery','查本分支通过工具投递的消息，不查询其他分支的队列正文。',obj({messageId:value})),
+  schema('fork_trees_branch','从起点、指定位置或本次响应创建会话分支。task 可用字符串，或含 text、attachments 至少一项的对象。无任务不会启动。'+files,
+    obj({from:one(obj({start:value}),point,currentResponse),name:value,task:one(value,...direct)},['from'])),
+  schema('send_to_trees_branch','向另一会话分支发送 message.text、message.attachments 或两者。也可从本分支已结束的连续记录生成摘要发送，摘要不能附文件。成功只表示已投递。'+files,
+    obj({to:value,message:one(...direct,obj({range:area,focus:value},['range']))})),
+  schema('check_delivery','查本分支通过工具投递的消息，不查询其他分支的队列正文。receivedAs 为 reference 时正文按引用分页读取，附件仍保留。',obj({messageId:value})),
   schema('compress_context','只替换本分支所选连续记录。默认摘要，focus 只提示重点。已结束记录以本轮输入为背景。明确 omit 则直接省略。含本次响应时摘要只取选区中调用前已生成的内容，两种方式均须为最后且单独的调用，无其他调用在途。替换成功后先写回原响应再结束它，本分支下轮使用新路径，共享方仍见原响应。',
     obj({selection:inputRange,operation},['selection'])),
 ];

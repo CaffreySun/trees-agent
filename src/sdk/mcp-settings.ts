@@ -11,17 +11,20 @@ import { readRegular, replacePrivateFile } from './regular-file.ts'
 const limit = 16
 const maxBytes = 1024 * 1024
 const saved = z.array(z.strictObject({ id: z.uuidv4(), config: configSchema })).max(limit)
+// A failed erasure must be retriable after restart without restoring a removed target.
+const manifest = z.strictObject({ servers: saved, pendingRemoval: saved })
 const nameOf = (row: McpBinding) => mcpNameKey(row.config.name)
 export type McpEntry = McpBinding & { scope: McpScope; shadowedBy?: string; overrides?: string }
 
 function definitions(path: string, check: () => void) {
   let snapshot: string | undefined
   let rows: McpBinding[] | undefined
+  let pending: McpBinding[] = []
   function read() {
     check()
     try {
       return lstatSync(path, { throwIfNoEntry: false })
-        ? new TextDecoder('utf-8', { fatal: true }).decode(readRegular(path, maxBytes))
+        ? new TextDecoder('utf-8', { fatal: true }).decode(readRegular(path, 2 * maxBytes + 128))
         : '[]'
     } catch {
       throw new TreesError('invalid_mcp_config')
@@ -29,14 +32,21 @@ function definitions(path: string, check: () => void) {
   }
   function list() {
     const contents = read()
-    if (rows) {
-      requireThat(contents === snapshot, 'settings_changed')
-      return rows
-    }
+    if (snapshot !== undefined) requireThat(contents === snapshot, 'settings_changed')
+    if (rows) return rows
     // Damage to a manifest must not prevent a project from using its built-in tools.
     try {
-      const parsed = saved.parse(JSON.parse(contents))
+      const value = JSON.parse(contents)
+      const { servers: parsed, pendingRemoval } = Array.isArray(value)
+        ? { servers: saved.parse(value), pendingRemoval: [] }
+        : manifest.parse(value)
+      const ids = [...parsed, ...pendingRemoval].map((row) => row.id)
+      requireThat(
+        new Set(ids).size === ids.length && Buffer.byteLength(JSON.stringify(parsed)) < maxBytes,
+        'invalid_mcp_config',
+      )
       requireThat(new Set(parsed.map(nameOf)).size === parsed.length, 'invalid_mcp_config')
+      pending = pendingRemoval
       rows = parsed
       snapshot = contents
       return parsed
@@ -44,32 +54,41 @@ function definitions(path: string, check: () => void) {
       throw new TreesError('invalid_mcp_config')
     }
   }
-  function write(next: McpBinding[], verify: () => void) {
-    const text = JSON.stringify(next)
-    requireThat(next.length <= limit && Buffer.byteLength(text) < maxBytes, 'mcp_limit')
+  function write(next: McpBinding[], removed: McpBinding[], verify: () => void) {
+    requireThat(next.length <= limit && Buffer.byteLength(JSON.stringify(next)) < maxBytes, 'mcp_limit')
     requireThat(new Set(next.map(nameOf)).size === next.length, 'duplicate_mcp_server')
+    const text = JSON.stringify(removed.length ? { servers: next, pendingRemoval: removed } : next)
     replacePrivateFile(path, text, verify)
+    return text + '\n'
   }
   return {
     list,
     write,
-    reload: () => {
+    pending: () => pending,
+    reload: (contents: string) => {
       rows = undefined
+      snapshot = contents
     },
   }
 }
 
 // Publish committed changes synchronously within this host. A different process
 // or a manual file change still fails the snapshot check before the next effect.
-type Listener = (scope: McpScope, project: string, removed: McpBinding[]) => void
+type Listener = (
+  scope: McpScope,
+  project: string,
+  removed: McpBinding[],
+  contents: string,
+) => Promise<unknown>[]
 const subscribers = new Map<string, Set<Listener>>()
 
 export function mcpSettings(
   data: string,
   identity: string,
   check: () => void,
-  invalidate: (target: McpBinding, removed: boolean) => void,
+  invalidate: (target: McpBinding, removed: boolean) => Promise<unknown> | undefined,
   notify: () => void,
+  erase?: (scope: McpScope, target: McpBinding) => Promise<void>,
 ) {
   const files = {
     project: definitions(join(data, 'mcp-' + identity + '.json'), check),
@@ -95,12 +114,17 @@ export function mcpSettings(
     previous = rows
     return rows
   }
-  const changed: Listener = (scope, project, removed) => {
-    if (scope === 'project' && project !== identity) return
-    files[scope].reload()
+  const changed: Listener = (scope, project, removed, contents) => {
+    if (scope === 'project' && project !== identity) return []
+    files[scope].reload(contents)
+    const stopping: Promise<unknown>[] = []
+    function revoke(row: McpBinding, deleted: boolean) {
+      const task = invalidate(row, deleted)
+      if (task) stopping.push(task)
+    }
     const old = previous
     if (old) {
-      for (const row of removed) invalidate(row, true)
+      for (const row of removed) revoke(row, true)
       if (scope === 'project') {
         // A new project definition masks the old global target in this project only.
         let next: McpEntry[] = []
@@ -115,20 +139,46 @@ export function mcpSettings(
             !row.shadowedBy &&
             !next.some((current) => row.id === current.id && !current.shadowedBy)
           )
-            invalidate(row, false)
+            revoke(row, false)
         }
       }
     }
     notify()
+    return stopping
   }
   const listeners = subscribers.get(data) ?? new Set<Listener>()
   subscribers.set(data, listeners)
   listeners.add(changed)
-  function write(scope: McpScope, next: McpBinding[]) {
-    const before = files[scope].list()
-    files[scope].write(next, list)
+  async function cleanup(scope: McpScope, removed: McpBinding[]) {
+    if (!erase || !removed.length) return
+    try {
+      for (const target of removed) await erase(scope, target)
+      const file = files[scope]
+      const next = file.list()
+      if (!file.pending().length) return
+      requireThat(
+        removed.every((row, index) => row.id === file.pending()[index]?.id),
+        'settings_changed',
+      )
+      const contents = file.write(next, [], list)
+      for (const listener of listeners) listener(scope, identity, [], contents)
+    } catch {
+      throw new TreesError('mcp_storage_unavailable')
+    }
+  }
+  async function write(scope: McpScope, next: McpBinding[]) {
+    const file = files[scope]
+    const before = file.list()
+    if (file.pending().length) {
+      await cleanup(scope, file.pending())
+      // No new write based on the old cross-scope checks after yielding to storage.
+      throw new TreesError('stale_mcp')
+    }
     const removed = before.filter((row) => !next.some((entry) => entry.id === row.id))
-    for (const listener of listeners) listener(scope, identity, removed)
+    const contents = file.write(next, erase ? removed : [], list)
+    const stopping = [...listeners].flatMap((listener) => listener(scope, identity, removed, contents))
+    if (stopping.length) await Promise.allSettled(stopping)
+    await cleanup(scope, removed)
   }
   function conflicts(scope: McpScope, config: McpConfig, rows: McpEntry[]) {
     const matches = rows.filter((x) => nameOf(x) === mcpNameKey(config.name))
@@ -151,14 +201,14 @@ export function mcpSettings(
       // Rotating the id prevents an old window or saved credential from following an edit.
       next[index] = { id: id(), config: structuredClone(config) }
     }
-    write(scope, next)
+    return write(scope, next)
   }
   return {
     list,
     conflicts,
     apply,
     remove(row: McpEntry) {
-      write(
+      return write(
         row.scope,
         files[row.scope].list().filter((x) => x.id !== row.id),
       )

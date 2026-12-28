@@ -36,7 +36,7 @@ const secret = z
 const passphrase = z.string().min(1).max(1024)
 const permission = z.enum(['ask', 'allow', 'deny', 'ask-write'])
 const key = visible.min(1).max(128)
-const policy = z.strictObject({
+export const policySchema = z.strictObject({
   default: permission,
   tools: z.record(key, permission),
   readOnly: z.array(key).max(256),
@@ -70,7 +70,7 @@ const change = z.union([
   z.strictObject({ ...connect, ...temporary }),
   z.strictObject({ ...connect, ...remember }),
   z.strictObject({ kind: z.enum(['disable', 'remove']), id, confirmed, revision: revision.optional() }),
-  z.strictObject({ kind: z.literal('policy'), ...target, policy }),
+  z.strictObject({ kind: z.literal('policy'), ...target, policy: policySchema }),
   z.strictObject({ kind: z.enum(['refresh', 'logout', 'forget']), ...target }),
   z.strictObject({ kind: z.literal('unlock'), ...target, passphrase }),
   z.strictObject({ kind: z.literal('cancelOAuth'), id, flowId: id, confirmed }),

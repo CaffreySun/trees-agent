@@ -907,3 +907,54 @@ test('按服务和关键词筛选后再分页，禁用工具不进入清单', as
     ],
   )
 })
+
+test('重开项目只恢复同一目标且定义未变的工具权限，新工具不能继承旧服务的允许', async (t) => {
+  let tools = ['keep', 'replace', 'denied'].map((name) => ({ ...tool, name }))
+  const api = await endpoint(t, (request, res) => {
+    if (request.method !== 'tools/list') return false
+    json(res, reply(request, { ttlMs: 0, cacheScope: 'private', tools }))
+    return true
+  })
+  const { open, home } = setup(t, () => frames('done'))
+  const a = await open()
+  const {
+    servers: [{ id }],
+  } = await a.mcp.change({
+    kind: 'add',
+    scope: 'global',
+    confirmed: true,
+    config: { ...api.target, name },
+  })
+  await enable(a, id)
+  const policy = {
+    default: 'allow',
+    tools: { replace: 'ask-write', denied: 'deny' },
+    readOnly: ['replace'],
+  }
+  await a.mcp.change({
+    id,
+    kind: 'policy',
+    confirmed: true,
+    revision: a.mcp.view().servers[0].revision,
+    policy,
+  })
+  await a.close()
+  const other = join(home, '乙')
+  mkdirSync(other)
+  const b = await open(other)
+  await enable(b, id)
+  assert.equal(b.mcp.view().servers[0].policy?.default, 'ask')
+  const next = await open()
+  assert.equal(next.mcp.view().servers[0].status, 'disabled')
+  await enable(next, id)
+  assert.deepEqual(next.mcp.view().servers[0].policy, policy)
+  await next.mcp.change({ id, kind: 'disable', confirmed: true })
+  tools = [tools[0], { ...tools[1], description: 'changed' }, tools[2], { ...tool, name: 'additional' }]
+  await enable(next, id)
+  assert.deepEqual(next.mcp.view().servers[0].policy, {
+    default: 'allow',
+    tools: { replace: 'ask', denied: 'deny', additional: 'ask' },
+    readOnly: [],
+  })
+  assert.equal(api.methods().includes('tools/call'), false)
+})

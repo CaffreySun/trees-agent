@@ -4,6 +4,8 @@ import type { Locale } from '../i18n/types.ts'
 import { approvalQueue } from '../policy/project-access.ts'
 import type { McpConfig, McpCredentials, McpPolicy, McpServer, McpView } from '../protocol/mcp.ts'
 import { connectMcp, type McpClient } from './mcp-client.ts'
+import { safeCode } from './mcp-operations.ts'
+import { defaultPolicy, mcpPolicies } from './mcp-policies.ts'
 import type { McpBinding } from './mcp-runtime.ts'
 import { type McpEntry, mcpSettings } from './mcp-settings.ts'
 import { type EnabledMcp, mcpSchemas, mcpTools, reviewTools } from './mcp-tools.ts'
@@ -15,33 +17,6 @@ type Connection = {
   generation: AbortController
   enabled?: EnabledMcp
 }
-const errors = new Set([
-  'mcp_timeout',
-  'mcp_connection_failed',
-  'mcp_disconnected',
-  'mcp_cancelled',
-  'mcp_invalid_response',
-  'mcp_auth_failed',
-  'mcp_call_failed',
-  'mcp_limit',
-  'mcp_secret_required',
-  'mcp_locked',
-  'mcp_storage_unavailable',
-  'mcp_oauth_failed',
-  'mcp_unsupported_content',
-  'mcp_invalid_arguments',
-  'mcp_content_too_large',
-  'stale_mcp',
-  'invalid_mcp_config',
-  'settings_changed',
-  'closed',
-])
-function safeCode(error: unknown, signal: AbortSignal, fallback: string) {
-  if (signal.aborted) return signal.reason?.name === 'TimeoutError' ? 'mcp_timeout' : 'mcp_cancelled'
-  return error instanceof TreesError && errors.has(error.code) ? error.code : fallback
-}
-const defaultPolicy = (): McpPolicy => ({ default: 'ask', tools: {}, readOnly: [] })
-
 export function projectMcp(options: {
   data: string
   identity: string
@@ -53,6 +28,7 @@ export function projectMcp(options: {
 }) {
   const { notify, verify } = options
   const settings = mcpSettings(options.data, options.identity, verify, invalidate, notify)
+  const policies = mcpPolicies(options.data, options.identity, verify)
   const approvals = approvalQueue(notify)
   const statuses = new Map<string, Status>()
   const revisions = new Map<string, string>()
@@ -73,6 +49,7 @@ export function projectMcp(options: {
   function list() {
     try {
       access()
+      policies.check()
       return settings.list()
     } catch (error) {
       for (const id of links.keys()) void stop(id)
@@ -120,8 +97,9 @@ export function projectMcp(options: {
     })
   }
   function invalidate(item: McpBinding, removed: boolean) {
-    void stop(item.id)
+    const task = stop(item.id)
     if (removed) revisions.delete(item.id)
+    return task
   }
   function stop(id: string, error?: string) {
     const link = links.get(id)
@@ -164,6 +142,7 @@ export function projectMcp(options: {
       [...Object.keys(next.tools), ...next.readOnly].every((name) => known.has(name)),
       'stale_mcp',
     )
+    policies.save(item, link.enabled.client.tools, next, list())
     activate(item, link, link.enabled.client, next)
   }
   async function start(item: McpEntry, test: boolean, input: McpCredentials) {
@@ -202,7 +181,7 @@ export function projectMcp(options: {
         changed(id)
       } else {
         statuses.set(id, { status: 'enabled', tools })
-        activate(item, link, client, defaultPolicy())
+        activate(item, link, client, policies.restore(item, client.tools, list()))
       }
     } catch (error) {
       if (links.get(id) === link) void stop(id, safeCode(error, signal, 'mcp_connection_failed'))
@@ -220,15 +199,14 @@ export function projectMcp(options: {
       const items = action.kind === 'add' ? [action] : action.items
       for (const item of items) checkTarget(item.config)
       list()
-      settings.apply(action.scope ?? 'project', items)
+      await settings.apply(action.scope ?? 'project', items)
     } else {
       const item = target(action.id, 'revision' in action ? action.revision : undefined)
       if (action.kind === 'edit') {
         checkTarget(action.config)
-        settings.apply(item.scope, [action], item.id)
+        await settings.apply(item.scope, [action], item.id)
       } else if (action.kind === 'remove') {
-        settings.remove(item)
-        await tasks.get(item.id)
+        await settings.remove(item)
       } else if (action.kind === 'disable') {
         await stop(item.id)
       } else {

@@ -63,7 +63,8 @@ export function reviewTools(server: string, tools: (McpTool & McpToolSummary)[])
   const summary = tools.map((tool) => {
     const { name, description } = tool
     requireThat(
-      name === name.trim() &&
+      name !== '__proto__' &&
+        name === name.trim() &&
         !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(name),
       'mcp_invalid_response',
     )

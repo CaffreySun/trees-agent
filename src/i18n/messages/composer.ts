@@ -61,6 +61,10 @@ const en = {
   'composer.menu.skill.global': 'Global',
 
   // Attachments.
+  'composer.attachments.add': 'Add files',
+  'composer.attachments.hint': 'You can also paste or drop files here.',
+  'composer.attachments.download': 'Download {name}',
+  'composer.attachments.count': { one: '{count} attachment', other: '{count} attachments' },
   'composer.attachments.viewOriginal': 'View original image {name}',
   'composer.attachments.previewFailed': 'Couldn’t preview the image',
   'composer.attachments.previewLoading': 'Loading image',
@@ -97,6 +101,9 @@ const en = {
     'Continue runs one turn with the earlier instructions first. To read the additions first, resume the queue.',
   'composer.queue.overflow':
     'The first message exceeds the budget. Cancel your message or switch models.',
+  'composer.queue.attachmentOverflow':
+    'The first message and its attachments exceed the input limit. They remain queued together. Try a model with a larger limit.',
+  'composer.queue.attachmentResend': 'You can also cancel this message and send smaller batches.',
   'composer.queue.drain': 'Resume processing the queue',
   'composer.queue.resume': 'Clear stop',
   'composer.queue.acceptReference': 'Accept quoted original',
@@ -125,7 +132,7 @@ const en = {
     other: 'Process the first {count} messages',
   },
   'composer.queue.budget': '“{branch}” · {budget} {input} / {limit} {unit}',
-  'composer.queue.budget.body': 'Message body limit',
+  'composer.queue.budget.body': 'Message size limit',
   'composer.queue.budget.serialized': 'Local serialized input budget',
   'composer.queue.budget.model': 'Model input limit',
   'composer.queue.unit.bytes': 'bytes',
@@ -202,7 +209,7 @@ const en = {
     'Delivered to “{branch}”. Check where it was written in branch relations.',
   'composer.controls.direct.hint':
     'Delivered straight from “{branch}”. No model request starts in the sending branch.',
-  'composer.controls.direct.placeholder': 'Enter the request for the other branch',
+  'composer.controls.direct.placeholder': 'Enter a request or send files on their own',
   'composer.controls.rename': 'Rename branch',
   'composer.controls.pause': 'Stop all branches',
   'composer.controls.grant': 'Add model calls',
@@ -264,7 +271,8 @@ const en = {
   'composer.edit.sendSummaryHint':
     'Pins the selected text as it is and delivers it from the current end {id}.',
   'composer.edit.firstTask': 'First task (optional)',
-  'composer.edit.firstTaskPlaceholder': 'Leave blank to only create the branch',
+  'composer.edit.firstTaskPlaceholder':
+    'Leave out both text and files to create the branch without a task',
   'composer.edit.omitNotice':
     'Replaces the selection with an omission note and a quoted original, with no summary. The next turn won’t expand the original automatically.',
   'composer.edit.focus': 'Summary focus (optional)',
@@ -383,6 +391,7 @@ const en = {
   'composer.tool.label.to': 'Recipient branch',
   'composer.tool.label.message': 'Message',
   'composer.tool.label.messageId': 'Message ID',
+  'composer.tool.label.attachments': 'Attachments',
   'composer.tool.label.text': 'Text',
   'composer.tool.label.term': 'Keyword',
   'composer.tool.label.scope': 'Scope',
@@ -502,6 +511,10 @@ const zhCN: Record<ComposerKey, Message> = {
   'composer.menu.skill.project': '项目',
   'composer.menu.skill.global': '全局',
 
+  'composer.attachments.add': '添加附件',
+  'composer.attachments.hint': '也可在这里粘贴截图或拖入文件。',
+  'composer.attachments.download': '下载 {name}',
+  'composer.attachments.count': '{count} 个附件',
   'composer.attachments.viewOriginal': '查看原图 {name}',
   'composer.attachments.previewFailed': '无法预览图片',
   'composer.attachments.previewLoading': '正在读取图片',
@@ -525,6 +538,9 @@ const zhCN: Record<ComposerKey, Message> = {
   'composer.queue.paused': '上次退出时仍有未完成工作。发送新消息会一起处理保留的队列。',
   'composer.queue.continueHint': '点「继续」会先按旧要求执行一轮。要先看补充，请恢复处理队列。',
   'composer.queue.overflow': '队首消息超过预算，可取消自己的消息或换模型。',
+  'composer.queue.attachmentOverflow':
+    '队首消息连同附件超过输入上限，整条消息仍在排队。可换用容量更大的模型。',
+  'composer.queue.attachmentResend': '也可取消这条消息后拆分重发。',
   'composer.queue.drain': '恢复处理队列',
   'composer.queue.resume': '解除停止',
   'composer.queue.acceptReference': '接收原文引用',
@@ -550,7 +566,7 @@ const zhCN: Record<ComposerKey, Message> = {
   'composer.queue.referenceSubmit': '确认接收引用',
   'composer.queue.batchSubmit': '确认处理前 {count} 条',
   'composer.queue.budget': '「{branch}」 · {budget} {input} / {limit} {unit}',
-  'composer.queue.budget.body': '消息正文上限',
+  'composer.queue.budget.body': '消息大小上限',
   'composer.queue.budget.serialized': '本地序列化输入预算',
   'composer.queue.budget.model': '模型输入上限',
   'composer.queue.unit.bytes': '字节',
@@ -605,7 +621,7 @@ const zhCN: Record<ComposerKey, Message> = {
   'composer.controls.direct.submit': '确认投递',
   'composer.controls.direct.sent': '已投递给「{branch}」，可在分支关系中核对写入位置。',
   'composer.controls.direct.hint': '从「{branch}」直接投递，不在发送方发起模型请求。',
-  'composer.controls.direct.placeholder': '输入要交给对方的要求',
+  'composer.controls.direct.placeholder': '输入要交给对方的要求，也可以只发附件',
   'composer.controls.rename': '重命名分支',
   'composer.controls.pause': '停止全部分支',
   'composer.controls.grant': '追加调用额度',
@@ -655,7 +671,7 @@ const zhCN: Record<ComposerKey, Message> = {
   'composer.edit.runningInSelection': '选区含进行中的响应，将等待整组工具结束。',
   'composer.edit.sendSummaryHint': '固定所选原文，从当前末端 {id} 投递。',
   'composer.edit.firstTask': '首条任务（可选）',
-  'composer.edit.firstTaskPlaceholder': '留空只创建分支',
+  'composer.edit.firstTaskPlaceholder': '不填文字也不添加附件时，只创建分支',
   'composer.edit.omitNotice': '直接替换成省略提示和原文引用，不生成摘要。下一轮不会自动展开原文。',
   'composer.edit.focus': '摘要重点（可选）',
   'composer.edit.focusPlaceholder': '例如，保留失败样例和原始错误码',
@@ -764,6 +780,7 @@ const zhCN: Record<ComposerKey, Message> = {
   'composer.tool.label.to': '收件分支',
   'composer.tool.label.message': '消息',
   'composer.tool.label.messageId': '消息编号',
+  'composer.tool.label.attachments': '附件',
   'composer.tool.label.text': '正文',
   'composer.tool.label.term': '关键词',
   'composer.tool.label.scope': '范围',

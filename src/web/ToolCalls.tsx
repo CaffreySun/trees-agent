@@ -79,6 +79,7 @@ const labels = new Map<string, MessageKey>(
     message: 'composer.tool.label.message',
     messageId: 'composer.tool.label.messageId',
     text: 'composer.tool.label.text',
+    attachments: 'composer.tool.label.attachments',
     term: 'composer.tool.label.term',
     scope: 'composer.tool.label.scope',
     references: 'composer.tool.label.references',
@@ -238,7 +239,8 @@ function Detail({ c, record }: { c: Call; record: string }) {
   const command = c.name === 'bash' && typeof c.args.command === 'string' ? c.args.command : undefined
   const message = c.name === 'send_to_trees_branch' ? field(c.args.message, 'text') : undefined
   let parameters = ''
-  if (typeof message === 'string') parameters = message
+  if (typeof message === 'string' && field(c.args.message, 'attachments') === undefined)
+    parameters = message
   else if (c.name === 'send_to_trees_branch' && typeof c.args.to === 'string')
     parameters = describe({ ...c.args, to: lookup(snapshot, c.args.to) })
   else if (c.name === 'list_trees_branches' && typeof c.args.branch === 'string')

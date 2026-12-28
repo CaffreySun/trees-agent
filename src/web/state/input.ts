@@ -55,13 +55,14 @@ interface Local {
   compressions: Record<string, Compression>
 }
 export const initial: Local = { openings: {}, drafts: {}, outbox: {}, compressions: {} }
-type AttachmentEvent =
-  | { type: 'attach'; target: LocalTarget; files: LocalFile[] }
-  | { type: 'upload-failed'; target: LocalTarget; key: string; error: string }
-  | { type: 'upload-retry'; target: LocalTarget; key: string }
-  | { type: 'uploaded'; target: LocalTarget; key: string; attachment: Attachment }
-  | { type: 'remove-file'; target: LocalTarget; key: string }
-  | { type: 'remove-attachment'; target: LocalTarget; id: string }
+export type AttachmentChange =
+  | { type: 'attach'; files: LocalFile[] }
+  | { type: 'upload-failed'; key: string; error: string }
+  | { type: 'upload-retry'; key: string }
+  | { type: 'uploaded'; key: string; attachment: Attachment }
+  | { type: 'remove-file'; key: string }
+  | { type: 'remove-attachment'; id: string }
+type AttachmentEvent = AttachmentChange & { target: LocalTarget }
 type Event =
   | { type: 'prepare'; workspace: string; value: Opening }
   | { type: 'created'; workspace: string; branch: string; operationId: string; check: boolean }
@@ -97,15 +98,15 @@ type CompressionEvent =
     }
   | { type: 'compressProblem'; branch: string; operationId: string; problem: string }
   | { type: 'compressAck' | 'compressFail' | 'compressDrop'; branch: string; operationId: string }
-type Fields = { files?: LocalFile[]; attachments?: Attachment[] }
+export type AttachmentFields = { files?: LocalFile[]; attachments?: Attachment[] }
 // The wire format contains only completed attachments. While uploading, keep
 // each local file's place among them, including across retries and removals.
-export function orderedAttachments({ files, attachments }: Fields) {
+export function orderedAttachments({ files, attachments }: AttachmentFields) {
   const items: (LocalFile | Attachment)[] = [...(attachments ?? [])]
   for (const file of files ?? []) items.splice(file.position ?? items.length, 0, file)
   return items
 }
-function updateFields<T extends Fields>(draft: T, event: AttachmentEvent): T {
+export function updateAttachments<T extends AttachmentFields>(draft: T, event: AttachmentChange): T {
   const items = orderedAttachments(draft)
   if (event.type === 'attach') items.push(...event.files)
   else if (event.type === 'remove-attachment') {
@@ -143,12 +144,12 @@ function patchTarget(prev: Local, event: AttachmentEvent): Local {
     const current = prev.drafts[event.target.branch] ?? { text: '' }
     return {
       ...prev,
-      drafts: { ...prev.drafts, [event.target.branch]: updateFields(current, event) },
+      drafts: { ...prev.drafts, [event.target.branch]: updateAttachments(current, event) },
     }
   }
   const workspace = event.target.workspace
   const current = prev.openings[workspace] ?? { name: '', task: '' }
-  const opening = updateFields(current, event)
+  const opening = updateAttachments(current, event)
   return { ...prev, openings: { ...prev.openings, [workspace]: opening } }
 }
 export function outgoing(draft: Pick<Input, 'text' | 'skills' | 'mentions' | 'attachments'>): Input {
@@ -158,10 +159,10 @@ export function outgoing(draft: Pick<Input, 'text' | 'skills' | 'mentions' | 'at
   if (draft.attachments?.length) value.attachments = draft.attachments
   return value
 }
-export function hasAttachments(draft: Fields) {
+export function hasAttachments(draft: AttachmentFields) {
   return !!(draft.files?.length || draft.attachments?.length)
 }
-export function hasDraft(draft: Fields & { text?: string }) {
+export function hasDraft(draft: AttachmentFields & { text?: string }) {
   return !!draft.text?.trim() || hasAttachments(draft)
 }
 export function uploadingFiles(draft: { files?: LocalFile[] }) {

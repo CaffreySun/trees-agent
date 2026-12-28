@@ -1,7 +1,7 @@
 import { ChevronDown, LoaderCircle, X } from 'lucide-react'
 import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import type { Attachment, Delivery } from '../core/index.ts'
-import { AttachmentItems } from './Attachments.tsx'
+import { AttachmentItems, messageSize } from './Attachments.tsx'
 import { PendingCompression } from './Compression.tsx'
 import { describe, request, uncertain } from './client.ts'
 import { useT } from './i18n.tsx'
@@ -35,7 +35,10 @@ function fileNames(attachments?: Attachment[]) {
     : ''
 }
 function previewText(value: { text: string; attachments?: Attachment[] }) {
-  return value.text || fileNames(value.attachments)
+  return value.text.trim() ? value.text : fileNames(value.attachments)
+}
+function queuedPreview(message: Delivery) {
+  return [fileNames(message.attachments), message.text].filter(Boolean).join(' · ')
 }
 function ConfirmBatch({ target: b, items }: { target: Branch; items: Delivery[] }) {
   const tr = useT()
@@ -103,16 +106,16 @@ function ConfirmBatch({ target: b, items }: { target: Branch; items: Delivery[] 
                   index: i + 1,
                   place: tr(i < count ? 'composer.queue.placeNow' : 'composer.queue.placeLater'),
                   sender: sender(m, (id) => lookup(s, id)),
-                  chars: tr('composer.chars', { count: Array.from(m.text).length }),
+                  chars: messageSize(m),
                 })}
               </small>
-              <b className="cut">{previewText(m).slice(0, 100)}</b>
+              <b className="cut">{queuedPreview(m).slice(0, 100)}</b>
             </span>
           </summary>
           {!!m.attachments?.length && (
             <AttachmentItems attachments={m.attachments} label={tr('composer.queue.attachmentsLabel')} />
           )}
-          <p className="raw">{m.text}</p>
+          {m.text && <p className="raw">{m.text}</p>}
         </details>
       ))}
       {stale && (
@@ -171,7 +174,7 @@ function Pending({ operationId }: { operationId: string }) {
               ? tr('composer.queue.noReceipt')
               : tr('composer.queue.checking')}{' '}
         · {previewText(item.draft)}
-        {canRetry && !!item.draft.text && !!item.draft.attachments?.length && (
+        {canRetry && !!item.draft.text.trim() && !!item.draft.attachments?.length && (
           <span className="queue-files">{fileNames(item.draft.attachments)}</span>
         )}
       </span>
@@ -237,6 +240,7 @@ export function Queue() {
     (signal) => read({ kind: 'queue', branch: b.id }, signal),
   )
   const items = value?.items
+  const head = items?.[0]
   const pending = Object.keys(local.outbox).filter((key) => local.outbox[key].branch === b.id)
   const checking = Object.values(local.compressions)
     .filter((entry) => entry.branch === b.id && entry.state === 'unknown')
@@ -346,7 +350,7 @@ export function Queue() {
             <summary>
               <ChevronDown />
               {i + 1} · {sender(m, (id) => lookup(s, id))}
-              <span className="cut">{previewText(m)}</span>
+              <span className="cut">{queuedPreview(m)}</span>
             </summary>
             {!!m.attachments?.length && (
               <AttachmentItems
@@ -354,7 +358,7 @@ export function Queue() {
                 label={tr('composer.queue.attachmentsLabel')}
               />
             )}
-            <p className="raw">{m.text}</p>
+            {m.text && <p className="raw">{m.text}</p>}
             {m.from && (
               <button
                 type="button"
@@ -376,7 +380,18 @@ export function Queue() {
         </div>
       ))}
       {continuing && b.queue.length > 0 && <p className="muted">{tr('composer.queue.continueHint')}</p>}
-      {b.overflow && !decision && <p>{tr('composer.queue.overflow')}</p>}
+      {b.overflow && !decision && head && (
+        <p>
+          {head.attachments?.length ? (
+            <>
+              {tr('composer.queue.attachmentOverflow')}{' '}
+              {action(b, 'cancelDelivery', head.messageId) && tr('composer.queue.attachmentResend')}
+            </>
+          ) : (
+            tr('composer.queue.overflow')
+          )}
+        </p>
+      )}
       {(drain || resume || decision) && (
         <div className="row wrap">
           {drain && (

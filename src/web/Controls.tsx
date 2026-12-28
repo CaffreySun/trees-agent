@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react'
+import { MessageField, useDialogMessage } from './Attachments.tsx'
 import { useSubmitCompression } from './Compression.tsx'
 import { Fault, uncertain } from './client.ts'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
-import { activeCompression } from './state/input.ts'
+import { activeCompression, hasDraft } from './state/input.ts'
 import type { Branch, EditTarget, Impact, PickRange, Segment } from './types.ts'
 import {
   contextLabels,
@@ -81,27 +82,25 @@ function useDialogControl(from: Branch) {
 export function Direct({ from }: { from: Branch }) {
   const tr = useT()
   const control = useDialogControl(from)
-  const { snapshot: s, writable } = useTree(),
+  const { snapshot: s, writable, space } = useTree(),
     { notify } = useSite()
-  const [to, set] = useState(''),
-    [text, write] = useState('')
+  const [to, set] = useState('')
+  const draft = useDialogMessage(space)
   return (
     <Modal
       title={tr('composer.controls.direct.title')}
       submit={tr('composer.controls.direct.submit')}
-      disabled={!to || !text.trim() || !writable}
+      disabled={!to || !hasDraft(draft.input) || draft.blocked || !writable}
       onSubmit={async () => {
-        await control({ kind: 'sendDirect', to, text })
+        await control({ kind: 'sendDirect', to, ...draft.input })
         notify(tr('composer.controls.direct.sent', { branch: lookup(s, to) }))
       }}
     >
       <p>{tr('composer.controls.direct.hint', { branch: lookup(s, from.id) })}</p>
       <Recipient from={from} value={to} set={set} />
-      <TextArea
-        required
+      <MessageField
+        draft={draft}
         label={tr('composer.controls.message')}
-        value={text}
-        set={write}
         placeholder={tr('composer.controls.direct.placeholder')}
       />
     </Modal>
@@ -270,8 +269,8 @@ export function EditDialog({
   const live = s.branches.find((x) => x.id === from.id) ?? from
   const [name, setName] = useState(''),
     [model, choose] = useState(from.model)
-  const [task, assign] = useState(''),
-    [to, send] = useState(''),
+  const task = useDialogMessage(space)
+  const [to, send] = useState(''),
     [omit, hide] = useState(false),
     [focus, hint] = useState('')
   const { value: data, error } = useLoad<{ segments: Segment[] }>(
@@ -315,7 +314,11 @@ export function EditDialog({
         at: root ? 'root' : { view: range.source, segment: end.id },
         name: name.trim() || undefined,
         model: model === from.model ? undefined : model,
-        task: task.trim() ? task : undefined,
+        task: task.input.attachments?.length
+          ? task.input
+          : task.input.text.trim()
+            ? task.input.text
+            : undefined,
       })
       if (result.branchId) visit(result.branchId)
     } else {
@@ -372,7 +375,7 @@ export function EditDialog({
             ? tr('composer.edit.submit.sendSummary')
             : tr(omit ? 'composer.edit.submit.omit' : 'composer.edit.submit.compact')
       }
-      disabled={invalid}
+      disabled={invalid || (forking && task.blocked)}
       onSubmit={commit}
     >
       <p className="muted">
@@ -484,11 +487,10 @@ export function EditDialog({
             />
             <ManageModels />
           </div>
-          <TextArea
+          <MessageField
+            draft={task}
             label={tr('composer.edit.firstTask')}
             placeholder={tr('composer.edit.firstTaskPlaceholder')}
-            value={task}
-            set={assign}
           />
         </>
       ) : (

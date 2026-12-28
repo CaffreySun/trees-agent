@@ -69,9 +69,29 @@
 .nav-session {
   padding-left: 27px;
 }
-.nav-session > .session-row,
-.nav-branches > .branch-row {
-  width: 100%;
+.nav-entry {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.nav-entry .nav-pin {
+  color: var(--muted);
+}
+.nav-entry .nav-pin[aria-pressed="true"] {
+  color: var(--accent);
+}
+.nav-entry .nav-pin svg {
+  width: 14px;
+  height: 14px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .nav-entry:not(:hover, :focus-within) .nav-pin[aria-pressed="false"] {
+    opacity: 0;
+  }
+}
+.nav-entry > .session-row,
+.nav-entry > .branch-row {
+  flex: 1;
   justify-content: flex-start;
   text-align: left;
   min-height: 34px;
@@ -79,20 +99,20 @@
   color: var(--fg);
   margin: 1px 0;
 }
-.nav-session > .session-row {
+.nav-entry > .session-row {
   font-size: 14px;
 }
-.nav-session > .session-row.here {
+.nav-entry > .session-row.here {
   font-weight: 600;
 }
-.nav-session > .session-row svg,
-.nav-branches > .branch-row svg {
+.nav-entry > .session-row svg,
+.nav-entry > .branch-row svg {
   width: 14px;
   color: var(--muted);
 }
-.nav-session > .session-row.selected,
-.nav-branches > .branch-row.selected,
-.nav-branches > :where(.branch-row).selected svg {
+.nav-entry > .session-row.selected,
+.nav-entry > .branch-row.selected,
+.nav-entry > :where(.branch-row).selected svg {
   color: var(--accent);
 }
 .nav-session .ring {
@@ -106,7 +126,7 @@
   padding-left: 18px;
   margin: 0 0 4px;
 }
-.nav-branches > .branch-row {
+.nav-entry > .branch-row {
   min-height: 31px;
   gap: 8px;
 }

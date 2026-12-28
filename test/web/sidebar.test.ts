@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { bench, button, click } from '../support/browser.ts'
+
+test('键盘置顶跨窗口与刷新同步，不切换会话，取消后按原顺序排列', async (t) => {
+  const { app, window } = await bench(t)
+  for (const name of ['方案甲', '方案乙', '项目丙']) await app.sessions.create({ name })
+  const p = await window()
+  const q = await window()
+  const rows = q.locator('.nav .session-row')
+  await rows.first().filter({ hasText: '项目丙' }).waitFor()
+  await button(p, '置顶会话「方案乙」').press('Enter')
+  await button(q, '取消置顶会话「方案乙」').waitFor()
+  await button(p, '置顶会话「方案甲」').press('Space')
+  await button(q, '取消置顶会话「方案甲」').waitFor()
+  assert.deepEqual(await rows.allTextContents(), ['方案乙', '方案甲', '项目丙'])
+  assert.equal(await p.locator('.session-row.here').innerText(), '项目丙')
+  await q.reload()
+  await button(q, '取消置顶会话「方案乙」').waitFor()
+  assert.equal(await q.locator('.session-row.here').innerText(), '项目丙')
+  await q.getByRole('searchbox', { name: '查找会话' }).fill('方案')
+  await rows.filter({ hasText: '项目丙' }).waitFor({ state: 'hidden' })
+  await click(q, '取消置顶会话「方案乙」')
+  await rows.first().filter({ hasText: '方案甲' }).waitFor()
+  assert.deepEqual(await rows.allTextContents(), ['方案甲', '方案乙'])
+  await click(q, '取消置顶会话「方案甲」')
+  await button(p, '置顶会话「方案甲」').waitFor()
+  assert.deepEqual(await p.locator('.nav .session-row').allTextContents(), [
+    '项目丙',
+    '方案乙',
+    '方案甲',
+  ])
+})
+
+test('在分支菜单置顶第十一条分支，先分组再截断，不改变当前分支或默认入口', async (t) => {
+  const { app, window } = await bench(t)
+  const s = await app.sessions.create({ name: '设计评审' })
+  const names = Array.from({ length: 10 }, (_, i) => '备选' + i)
+  for (const name of names) await s.fork({ from: { start: s.initialBranchId }, name })
+  const p = await window()
+  const q = await window()
+  const rows = q.locator('.nav .branch-row')
+  await rows.first().waitFor()
+  assert.deepEqual(await rows.allTextContents(), [...names].reverse())
+  await click(q, '备选5')
+  const heading = q.getByRole('heading', { level: 1, name: '备选5', exact: true })
+  await heading.waitFor()
+  await click(p, '分支操作')
+  await click(p, '置顶分支「起始分支」')
+  await rows.first().filter({ hasText: '起始分支' }).waitFor()
+  assert.deepEqual(await rows.allTextContents(), ['起始分支', ...names.slice(1).reverse()])
+  assert.ok(await heading.isVisible())
+  await button(q, '取消置顶分支「起始分支」').press('Space')
+  await rows.first().filter({ hasText: '备选9' }).waitFor()
+  assert.deepEqual(await rows.allTextContents(), [...names].reverse())
+  assert.ok(await heading.isVisible())
+  await button(q, '置顶分支「备选6」').press('Enter')
+  await rows.first().filter({ hasText: '备选6' }).waitFor()
+  await q.reload()
+  await heading.waitFor()
+  await rows.first().filter({ hasText: '备选6' }).waitFor()
+})

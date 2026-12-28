@@ -78,6 +78,8 @@ const en = {
     'Session data can’t be found. Opening stopped. Check the data directory and backups.',
   'error.session_busy': 'Another service is using this session.',
   'error.missing_session': 'The session was deleted or isn’t in this workspace.',
+  'error.missing_branches': 'This branch is no longer available. Refresh the session and try again.',
+  'error.branch_pin_limit': 'All 10 sidebar slots are pinned. Unpin a branch first.',
   'error.archived': 'Archived sessions are read-only.',
   'error.invalid_workspace': 'Enter an absolute path or a path starting with ~/.',
   'error.stale_project_preview':
@@ -207,6 +209,8 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.missing_session_data': '找不到会话数据，已停止打开。请检查数据目录和备份。',
   'error.session_busy': '另一个服务正在使用这个会话。',
   'error.missing_session': '会话已删除或不在当前工作区。',
+  'error.missing_branches': '该分支不可用，请刷新会话后重试。',
+  'error.branch_pin_limit': '已置顶 10 个分支，请先取消置顶一个分支。',
   'error.archived': '已归档，只能查看。',
   'error.invalid_workspace': '请输入本机项目的绝对路径，或以 ~/ 开头的路径。',
   'error.stale_project_preview':

@@ -27,6 +27,7 @@ const customService = {
 }
 const checked = { id: key, operationId: key, revision: version }
 const change = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('pin'), ...checked, branch: key.optional(), pinned: z.boolean() }),
   z.strictObject({ kind: z.literal('archive'), ...checked, guard: key }),
   z.strictObject({ kind: z.literal('delete'), ...checked, guard: key, confirmed: z.literal(true) }),
   z.strictObject({ kind: z.literal('restore'), ...checked }),
@@ -235,6 +236,7 @@ export function router(app: App) {
     if (action === 'lifecycle' && method === 'POST') {
       const changeBody = parse(change, body)
       requireThat(changeBody.id === id, 'wrong_session')
+      if (changeBody.kind === 'pin') return sessions.pin(changeBody)
       if (changeBody.kind === 'delete') {
         const removed = await sessions.delete(changeBody)
         const previous = channels.get(id)

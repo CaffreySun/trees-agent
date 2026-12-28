@@ -24,6 +24,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
+import { sidebarBranchLimit } from '../policy/sidebar.ts'
 import type { Snapshot } from '../protocol/index.ts'
 import type { SessionInfo } from '../sdk/index.ts'
 import { ControlDialog } from './Controls.tsx'
@@ -32,6 +33,7 @@ import { SearchRecords } from './Dialogs.tsx'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { Access, CreateSession } from './Opening.tsx'
+import { PinButton, pinnedFirst } from './Pins.tsx'
 import { OpenProject as ManagedOpen, ProjectBadge } from './Projects.tsx'
 import { Settings } from './Settings.tsx'
 import type { Impact, Space } from './types.ts'
@@ -343,40 +345,53 @@ export function Navigation() {
               </div>
               {visible && (
                 <>
-                  {items.map((item) => {
+                  {pinnedFirst(items, (item) => !!item.pinned).map((item) => {
                     const chosen = item.id === session && active
                     const expanded = chosen && branches.length > 1
                     return (
                       <div key={item.id} className="nav-session">
-                        <button
-                          type="button"
-                          aria-label={item.name}
-                          className={
-                            'session-row' +
-                            (chosen ? ' here' : '') +
-                            (chosen && !expanded ? ' selected' : '')
-                          }
-                          onClick={() => go(f.space.id, item.id)}
-                        >
-                          {expanded ? <ChevronDown /> : <span className="ring" />}
-                          <span className="cut">{item.name}</span>
-                        </button>
+                        <div className="nav-entry">
+                          <button
+                            type="button"
+                            aria-label={item.name}
+                            className={
+                              'session-row' +
+                              (chosen ? ' here' : '') +
+                              (chosen && !expanded ? ' selected' : '')
+                            }
+                            onClick={() => go(f.space.id, item.id)}
+                          >
+                            {expanded ? <ChevronDown /> : <span className="ring" />}
+                            <span className="cut">{item.name}</span>
+                          </button>
+                          <PinButton space={f.space} item={item} />
+                        </div>
                         {expanded && (
                           <div className="nav-branches">
-                            {branches.slice(0, 10).map((b) => (
-                              <button
-                                type="button"
-                                key={b.id}
-                                aria-label={lookup(s as Snapshot, b.id)}
-                                className={'branch-row' + (branch?.id === b.id ? ' selected' : '')}
-                                onClick={() => go(f.space.id, session, b.id)}
-                              >
-                                <GitBranch />
-                                <span className="cut">{lookup(s as Snapshot, b.id)}</span>
-                                {b.state !== 'idle' && <Status branch={b} />}
-                              </button>
-                            ))}
-                            {branches.length > 10 && <small>{tr('shell.nav.branchLimit')}</small>}
+                            {pinnedFirst(branches, (b) => !!item.pinnedBranches?.includes(b.id))
+                              .slice(0, sidebarBranchLimit)
+                              .map((b) => (
+                                <div key={b.id} className="nav-entry">
+                                  <button
+                                    type="button"
+                                    aria-label={lookup(s as Snapshot, b.id)}
+                                    className={'branch-row' + (branch?.id === b.id ? ' selected' : '')}
+                                    onClick={() => go(f.space.id, session, b.id)}
+                                  >
+                                    <GitBranch />
+                                    <span className="cut">{lookup(s as Snapshot, b.id)}</span>
+                                    {b.state !== 'idle' && <Status branch={b} />}
+                                  </button>
+                                  <PinButton
+                                    space={f.space}
+                                    item={item}
+                                    branch={{ id: b.id, name: lookup(s as Snapshot, b.id) }}
+                                  />
+                                </div>
+                              ))}
+                            {branches.length > sidebarBranchLimit && (
+                              <small>{tr('shell.nav.branchLimit')}</small>
+                            )}
                           </div>
                         )}
                       </div>
@@ -426,11 +441,13 @@ export function Topbar({
   right: boolean
   onRight: (v: boolean) => void
 }) {
-  const { space, left, setLeft, online } = useSite()
+  const { space, left, setLeft, online, directory } = useSite()
   const { snapshot: s, branch: b, writable, inspect, edit } = useTree()
   const { open } = useDialogs()
   const tr = useT()
   const info = s.info
+  const folder = directory.folders.find((f) => f.space.id === space.id)
+  const listed = (info.archived ? folder?.archive : folder?.active)?.find((x) => x.id === info.id)
   const change = (kind: Life) => open(<SessionChange kind={kind} info={info} />)
   function search() {
     open(<SearchRecords />)
@@ -539,6 +556,9 @@ export function Topbar({
         </h1>
         <Status branch={b} />
         <Menu label={tr('shell.topbar.branchMenu')}>
+          {listed && s.branches.length > sidebarBranchLimit && (
+            <PinButton space={space} item={listed} branch={{ id: b.id, name: lookup(s, b.id) }} menu />
+          )}
           {!info.archived && (
             <>
               <button

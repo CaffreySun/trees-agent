@@ -17,7 +17,7 @@ import { resolveModel } from '../pi/providers.ts'
 import type { ApproveCommand } from '../policy/project-access.ts'
 import { openSessionStore, type SessionStore } from '../sqlite/index.ts'
 import { attachmentStore, maxAttachments } from './attachments.ts'
-import { type Checked, describe, type Listing, openCatalog } from './catalog.ts'
+import { type Checked, describe, type Listing, openCatalog, type PinChange } from './catalog.ts'
 import {
   type Configuration,
   checkSkillVersions,
@@ -476,6 +476,20 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       },
       async operation(key: string) {
         return catalog.operation(key)
+      },
+      async pin(request: PinChange) {
+        verify()
+        if (request.branch !== undefined) {
+          const { tree } = await acquire(request.id)
+          const { branches } = await tree.snapshot()
+          requireThat(
+            branches.some((b) => b.id === request.branch),
+            'missing_branches',
+          )
+          verify()
+        }
+        if (catalog.pin(request)) notify()
+        return { id: request.id }
       },
       async rename(request: Checked & { name: string }) {
         const item = catalog.rename(request)

@@ -144,6 +144,8 @@ Enter one server at a time, paste a configuration or choose a file. Trees accept
 
 Remove real credentials from the source before importing it. The preview replaces recognized secrets with placeholders, but custom fields can look like ordinary values. An imported variable name might refer to an existing secret on your machine. Review each source and destination before testing or enabling a server.
 
+If a saved entry contains a plain-text credential flag or an unsupported target, Trees disables that entry, hides the original URL, program and arguments, and blocks connections and exports for it. Other servers remain available. The old values stay in the configuration file until you explicitly edit or remove the entry. Rotate any potentially exposed credentials with the provider, enter a safe configuration and enable and authorize the repaired service again.
+
 | Transport | What to check |
 | --- | --- |
 | Local process (`stdio`) | Allow commands in the project. Enter a program name or absolute path, such as `node`, and one argument per line, such as the absolute path to a reviewed script. The default working directory is temporary. You may select a different one. On Windows, preparing an `npx` package may require network access. You can cancel preparation. |

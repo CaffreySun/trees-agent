@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react'
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import { type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import { mcpEndpoint, mcpNpx } from '../policy/mcp.ts'
 import type { McpChange, McpRemember, McpServer, McpView } from '../protocol/mcp.ts'
 import { describe, Fault } from './client.ts'
@@ -186,12 +186,13 @@ export function OAuth({ server, saved }: { server: McpServer; saved: (view: McpV
   const [working, setWorking] = useState(false)
   const [error, fail] = useState('')
   const [origin, show] = useState('')
+  const [revision, setRevision] = useState(server.revision)
   const address = useRef<URL | null>(null)
   const active = useRef<AbortController | null>(null)
   const valid = (!issuer || mcpEndpoint(issuer)) && (!hasSecret || !!(issuer && clientId.trim()))
-  useEffect(() => () => active.current?.abort(), [])
+  useLayoutEffect(() => () => active.current?.abort(), [])
   async function start() {
-    if (!server.revision || !valid || active.current) return
+    if (!revision || !valid || active.current) return
     if (phrase.current && !phrase.current.reportValidity()) return
     const controller = new AbortController()
     const { signal } = controller
@@ -212,12 +213,21 @@ export function OAuth({ server, saved }: { server: McpServer; saved: (view: McpV
       setWorking(false)
       show('')
     }
+    function statusOf(result: McpView) {
+      const latest = result.servers.find((s) => s.id === id)
+      const status = latest?.auth?.oauth
+      if (!status || status.flowId !== flowId) return
+      // Discovery and callback failures both advance the revision. Only the
+      // same failed flow can supply a new revision for an explicit retry.
+      if (status.status === 'failed') setRevision(latest?.revision)
+      return status
+    }
     async function check() {
       try {
         const result = await mcpView(space, signal)
         if (signal.aborted) return
-        const status = result.servers.find((s) => s.id === id)?.auth?.oauth
-        if (!status || status.flowId !== flowId) {
+        const status = statusOf(result)
+        if (!status) {
           finish()
           fail(tr('error.stale_mcp'))
         } else if (status.status === 'pending') {
@@ -246,7 +256,7 @@ export function OAuth({ server, saved }: { server: McpServer; saved: (view: McpV
         '/mcp/oauth',
         {
           id,
-          revision: server.revision,
+          revision,
           confirmed: true,
           flowId,
           ...(clientId.trim() && { clientId: clientId.trim() }),
@@ -264,7 +274,14 @@ export function OAuth({ server, saved }: { server: McpServer; saved: (view: McpV
       void check()
     } catch (e) {
       if (signal.aborted) return
-      controller.abort()
+      if (e instanceof Fault && e.status) {
+        const result = await mcpView(space, signal).catch(() => undefined)
+        if (signal.aborted) return
+        if (result) {
+          statusOf(result)
+          saved(result)
+        }
+      } else controller.abort()
       finish()
       fail(describe(mcpFault(e)))
     }
@@ -277,7 +294,13 @@ export function OAuth({ server, saved }: { server: McpServer; saved: (view: McpV
         working ? (
           <span role="status">{tr('mcp.oauthPending')}</span>
         ) : (
-          <button type="button" className="primary" disabled={!online || !valid} onClick={start}>
+          <button
+            type="button"
+            className="primary"
+            disabled={!online || !valid || !revision}
+            onClick={start}
+            ref={error ? focusStep : undefined}
+          >
             {tr('mcp.startOAuth')}
           </button>
         )
@@ -311,7 +334,7 @@ export function OAuth({ server, saved }: { server: McpServer; saved: (view: McpV
       ) : (
         <>
           <p>{tr('mcp.oauthHelp')}</p>
-          <details>
+          <details open={!!(clientId || issuer || scopes)}>
             <summary>{tr('mcp.registered')}</summary>
             <div className="mcp-stack">
               <label className="field">

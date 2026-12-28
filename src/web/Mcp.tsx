@@ -1,17 +1,32 @@
 import { Download, Globe, LoaderCircle, Pencil, Plus, RefreshCw, Terminal, Upload } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { McpChange, McpServer, McpView } from '../protocol/mcp.ts'
 import { describe } from './client.ts'
 import { useT } from './i18n.tsx'
 import { ConfirmServer, changeTarget, OAuth } from './McpAuth.tsx'
 import { ServerEditor } from './McpEditor.tsx'
 import { McpName, mcpLabel } from './McpName.tsx'
-import { mcpPost, mcpProblem, mcpView, sourceOf, transport } from './McpShared.tsx'
+import { mcpPost, mcpProblem, mcpView, sourceOf, Target, transport } from './McpShared.tsx'
 import { matchTools, ToolList, ToolPolicy } from './McpTools.tsx'
 import { ExportServers, ImportServers } from './McpTransfer.tsx'
 import { Icon, lastName, useDialogs, useSite } from './ui.tsx'
 
 type Pending = { id: string; kind: McpChange['kind'] }
+
+// When an action removes its own trigger, the browser cannot restore focus
+// after the nested dialog closes. Leave any focus the user moved alone.
+function ServerDialog({ origin, children }: { origin: HTMLElement | null; children: ReactNode }) {
+  useEffect(() => {
+    const settings = origin?.closest('dialog')
+    return () => {
+      if (document.activeElement !== document.body) return
+      if (origin?.isConnected) origin.focus()
+      else settings?.querySelector<HTMLElement>('.mcp-search, .mcp-add')?.focus()
+    }
+  }, [origin])
+  return children
+}
+
 function Server({
   server,
   servers,
@@ -30,7 +45,7 @@ function Server({
   saved: (result: McpView) => void
 }) {
   const tr = useT()
-  const { open } = useDialogs()
+  const dialogs = useDialogs()
   const { space, online } = useSite()
   const local = server.transport === 'stdio'
   const busy = pending?.id === server.id && (pending.kind === 'test' || pending.kind === 'enable')
@@ -44,6 +59,8 @@ function Server({
   const denied = !!server.shadowedBy || (local && !space.allowShell)
   const { revision, id } = server
   const section = useRef<HTMLElement>(null)
+  const open = (dialog: ReactNode) =>
+    dialogs.open(<ServerDialog origin={section.current}>{dialog}</ServerDialog>)
   const acted = useRef(false)
   // Testing replaces the button that opened the dialog. Keep keyboard navigation
   // on the same server unless the user has already moved elsewhere.
@@ -58,6 +75,45 @@ function Server({
   }
   const prompt = (kind: Parameters<typeof ConfirmServer>[0]['kind']) =>
     open(<ConfirmServer server={server} kind={kind} run={change} save={save} />)
+  const edit = () =>
+    open(
+      <ServerEditor
+        server={server}
+        servers={servers}
+        save={(definition) => save({ kind: 'edit', id, ...definition, confirmed: true })}
+      />,
+    )
+  const remove = (
+    <button
+      type="button"
+      className="negative"
+      disabled={!canChange || authorizing}
+      onClick={() => prompt('remove')}
+    >
+      {tr('mcp.remove')}
+    </button>
+  )
+  if (server.invalidDefinition) {
+    return (
+      <section
+        className="setting mcp-server"
+        aria-label={mcpLabel(server.name)}
+        ref={section}
+        tabIndex={-1}
+      >
+        <Target server={server} />
+        <div className="row wrap">
+          <span className="chip">{sourceOf(server)}</span>
+          <span className="grow" />
+          <button type="button" className="secondary" disabled={!canChange} onClick={edit}>
+            <Pencil />
+            {tr('mcp.reenter')}
+          </button>
+          {remove}
+        </div>
+      </section>
+    )
+  }
   return (
     <section
       className="setting mcp-server"
@@ -206,29 +262,10 @@ function Server({
           </button>
         )}
         <span className="grow" />
-        <Icon
-          label={tr('mcp.edit')}
-          disabled={!canChange || authorizing}
-          onClick={() =>
-            open(
-              <ServerEditor
-                server={server}
-                servers={servers}
-                save={(definition) => save({ kind: 'edit', id, ...definition, confirmed: true })}
-              />,
-            )
-          }
-        >
+        <Icon label={tr('mcp.edit')} disabled={!canChange || authorizing} onClick={edit}>
           <Pencil />
         </Icon>
-        <button
-          type="button"
-          className="negative"
-          disabled={!canChange || authorizing}
-          onClick={() => prompt('remove')}
-        >
-          {tr('mcp.remove')}
-        </button>
+        {remove}
       </div>
     </section>
   )
@@ -243,13 +280,19 @@ export function McpSettings() {
   const [pending, setPending] = useState<Pending>()
   const [error, fail] = useState('')
   const [search, setSearch] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
   const generation = useRef(0)
   const query = search.trim().toLowerCase()
   const servers = view?.servers ?? []
+  const exportable = servers.filter((s) => !s.invalidDefinition)
   const visible = servers.filter(
     (s) => s.name.toLowerCase().includes(query) || matchTools(s, query).length,
   )
   const ready = online && !!view && !pending
+  // Disabling a service can remove the only matching tool and its focused card.
+  useLayoutEffect(() => {
+    if (!pending && query && document.activeElement === document.body) searchInput.current?.focus()
+  }, [pending, query])
   function saved(result: McpView) {
     generation.current++
     setView(result)
@@ -311,7 +354,7 @@ export function McpSettings() {
           <div className="row wrap">
             <button
               type="button"
-              className="primary"
+              className="primary mcp-add"
               disabled={!ready}
               onClick={() =>
                 open(
@@ -344,8 +387,8 @@ export function McpSettings() {
             <button
               type="button"
               className="secondary"
-              disabled={!ready || !servers.length}
-              onClick={() => open(<ExportServers servers={servers} />)}
+              disabled={!ready || !exportable.length}
+              onClick={() => open(<ExportServers servers={exportable} />)}
             >
               <Download />
               {tr('mcp.export')}
@@ -371,6 +414,7 @@ export function McpSettings() {
           {view && !servers.length && <p className="muted">{tr('mcp.empty')}</p>}
           {!!servers.length && (
             <input
+              ref={searchInput}
               className="mcp-search"
               type="search"
               autoComplete="off"

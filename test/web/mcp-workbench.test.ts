@@ -6,6 +6,8 @@ import type { McpChange, McpContentRequest, McpOAuthRequest, McpServer } from '.
 import { bench, branchHeading, button, click } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 import { books } from '../support/mcp.ts'
+import { endpoint } from '../support/mcp-client-server.ts'
+import { credentials, provider as oauthProvider } from '../support/mcp-oauth.ts'
 
 const dialog = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true })
 const message = (page: Page) => page.getByRole('textbox', { name: '消息', exact: true })
@@ -454,6 +456,175 @@ test('OAuth 预注册密钥需绑定完整 issuer，开始响应前可取消，�
     changes.map((x) => x.kind),
     ['cancelOAuth', 'logout'],
   )
+})
+
+test('OAuth 发现和回调失败后可在同一弹窗显式重试，退出后焦点回到服务', async (t) => {
+  const oauth = await oauthProvider()
+  t.after(oauth.close)
+  const { window, app } = await bench(t, undefined, { projectAccess: 'trusted' })
+  const p = await window(1180)
+  await settings(p)
+  await click(p, '添加服务')
+  await p.getByLabel('服务名称').fill('示例图书馆')
+  await p.getByLabel('服务地址').fill(oauth.url)
+  await submit(p, '添加 MCP 服务', '添加服务')
+  await p.setViewportSize({ width: 360, height: 750 })
+  await click(p, 'OAuth 授权')
+  const modal = dialog(p, 'OAuth 授权')
+  const issuerError = modal.getByRole('alert').filter({ hasText: 'OAuth 授权失败' })
+  oauth.options.pkce = false
+  await click(p, '开始授权')
+  await issuerError.waitFor()
+  assert.equal(oauth.at('/token').length, 0)
+  oauth.options.pkce = true
+  for (const redirect of [true, false]) {
+    oauth.options.redirect = redirect
+    const started = p.waitForResponse('**/v1/mcp/oauth')
+    await click(p, '开始授权')
+    assert.equal((await started).status(), 200)
+    await button(p, '打开授权页').waitFor()
+    await fits(p)
+    const popup = p.context().waitForEvent('page')
+    await click(p, '打开授权页')
+    const auth = await popup
+    await auth.waitForLoadState()
+    assert.equal(await auth.evaluate(() => !globalThis.opener && !document.referrer), true)
+    await auth.close()
+    if (redirect) await issuerError.waitFor()
+  }
+  await modal.waitFor({ state: 'detached' })
+  await p.getByText('已通过 OAuth 授权').waitFor()
+  assert.equal(oauth.at('/token').length, 2)
+  assert.equal(app.mcp.view().servers[0].status, 'disabled')
+  await noEcho(p, credentials.code, credentials.token, credentials.refresh)
+  await click(p, '退出 OAuth')
+  await submit(p, '退出 OAuth')
+  assert.equal(app.mcp.view().servers[0].auth?.oauth, undefined)
+  assert.ok(await p.getByRole('region', { name: '示例图书馆' }).evaluate((el) => el.matches(':focus')))
+})
+
+test('真实导入的敏感请求头只在连接时提供，解锁和忘记后焦点回到服务', async (t) => {
+  const service = await endpoint(t)
+  const { window, app } = await bench(t, undefined, { projectAccess: 'trusted' })
+  const p = await window(1180)
+  const key = 'synthetic-example-only'
+  const passphrase = 'synthetic-passphrase'
+  const source = { url: service.target.url, headers: { CONTEXT7_API_KEY: key } }
+  await settings(p)
+  await click(p, '导入配置')
+  await click(p, '全局')
+  await p.getByLabel(/粘贴配置/).fill(JSON.stringify({ mcpServers: { 资料库: source } }))
+  await click(p, '预览')
+  await p.getByRole('checkbox', { name: /导入.*资料库/ }).check()
+  await noEcho(p, key)
+  await submit(p, '导入配置', '导入 1 项')
+  assert.equal(service.log.length, 0)
+  await click(p, '测试连接')
+  await p.getByLabel(/填写 CONTEXT7_API_KEY/).fill(key)
+  await p.getByLabel(/加密记住凭据/).check()
+  await p.getByLabel(/加密口令/).fill(passphrase)
+  await click(p, '确认测试')
+  await p.getByText('已测试 · 未启用').waitFor()
+  await click(p, '启用')
+  await click(p, '确认启用')
+  await p.getByText('已启用', { exact: true }).waitFor()
+  assert.deepEqual(service.methods(), ['server/discover', 'tools/list', 'server/discover', 'tools/list'])
+  assert.ok(service.log.every((r) => r.headers.context7_api_key === key))
+  await p.setViewportSize({ width: 320, height: 710 })
+  const search = p.getByRole('searchbox', { name: '搜索服务或工具' })
+  await search.fill('readDoc')
+  await click(p, '停用')
+  await p.getByText('没有匹配项').waitFor()
+  assert.ok(await search.evaluate((el) => el.matches(':focus')))
+  await search.fill('')
+  await click(p, '解锁凭据')
+  await p.getByLabel(/加密口令/).fill(passphrase)
+  await submit(p, '解锁凭据')
+  const card = p.getByRole('region', { name: '资料库' })
+  await card.getByText('凭据已解锁').waitFor()
+  assert.ok(await card.evaluate((el) => el.matches(':focus')))
+  await click(p, '忘记凭据')
+  await submit(p, '忘记凭据')
+  assert.equal(app.mcp.view().servers[0].auth?.remembered, undefined)
+  assert.ok(await card.evaluate((el) => el.matches(':focus')))
+  await noEcho(p, key, passphrase)
+})
+
+test('隔离旧配置只允许重新填写或移除，导入替换和导出都不包含原条目', async (t) => {
+  const { window } = await bench(t, undefined, { projectAccess: 'trusted' })
+  const p = await window(1180)
+  const old: McpServer = {
+    name: '早期示例',
+    transport: 'stdio',
+    command: '',
+    args: [],
+    id: 'old',
+    revision: 'v1',
+    scope: 'project',
+    status: 'disabled',
+    invalidDefinition: true,
+    tools: [],
+  }
+  const second = server({ name: '旧地址', id: 'old-http', invalidDefinition: true, url: '' })
+  const servers = [old, second, server()]
+  const changes = await view(p, servers, (change) => {
+    if (change.kind === 'remove' || change.kind === 'edit') {
+      servers.splice(
+        servers.findIndex((s) => s.id === change.id),
+        1,
+      )
+      if (change.kind === 'edit') servers.push(server({ ...change.config, id: 'edited' }))
+    }
+  })
+  const replacement = { ...remote, name: old.name }
+  await p.route('**/v1/mcp/preview', (route) =>
+    route.fulfill({
+      json: {
+        format: 'claude',
+        items: [
+          { config: replacement, issues: [], conflictId: old.id },
+          { config: { ...remote, name: '新资料' }, issues: [] },
+        ],
+      },
+    }),
+  )
+  await settings(p)
+  await p.setViewportSize({ width: 340, height: 740 })
+  const card = p.getByRole('region', { name: old.name })
+  await card.waitFor()
+  assert.equal(await card.getByRole('button').count(), 2)
+  await card.getByText('旧配置待重新填写').waitFor()
+  await fits(p)
+  const http = p.getByRole('region', { name: second.name })
+  assert.equal(await http.getByRole('button').count(), 2)
+  await click(p, '导出配置')
+  const checked = dialog(p, '导出配置').getByRole('checkbox')
+  assert.equal(await checked.count(), 1)
+  assert.ok(await checked.isChecked())
+  await p.keyboard.press('Escape')
+  await click(p, '导入配置')
+  await p.getByLabel(/粘贴配置/).fill(JSON.stringify({ mcpServers: { 早期示例: { url: remote.url } } }))
+  await click(p, '预览')
+  assert.ok(await p.getByRole('checkbox', { name: /早期示例/ }).isDisabled())
+  assert.ok(await button(p, '导入 1 项').isEnabled())
+  await p.keyboard.press('Escape')
+  await http.getByRole('button', { name: '移除' }).click()
+  await submit(p, '移除', '确认移除')
+  await card.getByRole('button', { name: '重新填写' }).click()
+  const form = dialog(p, '重新填写')
+  assert.equal(await form.getByLabel('服务名称').inputValue(), '')
+  assert.equal(await form.locator('textarea').inputValue(), '')
+  assert.ok(await button(p, '保存更改').isDisabled())
+  await form.getByLabel('服务名称').fill('已修正')
+  await form.getByRole('combobox').first().selectOption('http')
+  await form.getByLabel('服务地址').fill(remote.url)
+  await submit(p, '重新填写', '保存更改')
+  assert.deepEqual(changes, [
+    { kind: 'remove', id: second.id, revision: second.revision, confirmed: true },
+    { kind: 'edit', id: old.id, config: { ...remote, name: '已修正' }, confirmed: true },
+  ])
+  await p.getByRole('region', { name: '已修正' }).getByRole('button', { name: '启用' }).waitFor()
+  await p.getByRole('region', { name: '文档' }).getByRole('button', { name: '启用' }).waitFor()
 })
 
 function library() {

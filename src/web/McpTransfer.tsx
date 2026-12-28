@@ -43,19 +43,21 @@ export function ImportServers({
   const operation = useRef<AbortController | null>(null)
   useEffect(() => () => operation.current?.abort(), [])
   const items = rows.flatMap(({ selected, config, conflictId, otherScopeId }) =>
-    selected && config ? [{ config, replaceId: conflictId, otherScopeId }] : [],
+    selected && config && !existing(config.name)?.invalidDefinition
+      ? [{ config, replaceId: conflictId, otherScopeId }]
+      : [],
   )
   const duplicate = repeated(items.map((item) => item.config.name))
   function update(row: Row, patch: Partial<Row>) {
     setRows((current) => current.map((x) => (x.key === row.key ? { ...x, ...patch } : x)))
   }
-  function conflict(name: string) {
+  function existing(name: string) {
     return servers.find(
       (s) => (s.scope ?? 'project') === scope && mcpNameKey(s.name) === mcpNameKey(name),
-    )?.id
+    )
   }
   function correct(row: Row, { config, otherScopeId }: McpDefinition) {
-    const conflictId = conflict(config.name)
+    const conflictId = existing(config.name)?.id
     update(row, { config, name: config.name, issues: [], conflictId, otherScopeId, selected: false })
   }
   async function preview() {
@@ -83,8 +85,9 @@ export function ImportServers({
       for (const { config, conflictId, otherScopeId } of result.items) {
         if (!config) continue
         if (!isMcpConfig(config)) throw new Fault('invalid_mcp_config')
+        if (existing(config.name)?.invalidDefinition) continue
         if (
-          conflict(config.name) !== conflictId ||
+          existing(config.name)?.id !== conflictId ||
           counterpart(servers, config.name, scope)?.id !== otherScopeId
         )
           throw new Fault('stale_mcp')
@@ -95,6 +98,7 @@ export function ImportServers({
           key: crypto.randomUUID(),
           selected:
             !!item.config &&
+            !existing(item.config.name)?.invalidDefinition &&
             (item.config.transport !== 'stdio' || space.allowShell) &&
             !item.conflictId &&
             !item.otherScopeId &&
@@ -204,7 +208,8 @@ export function ImportServers({
           {rows.map((row, index) => {
             const denied = row.config?.transport === 'stdio' && !space.allowShell
             const other = row.config && counterpart(servers, row.config.name, scope)
-            const conflict = servers.find((s) => s.id === row.conflictId)
+            const conflict = row.config && existing(row.config.name)
+            const blocked = conflict?.invalidDefinition
             const name = row.config?.name ?? row.name ?? tr('mcp.item', { index: index + 1 })
             return (
               <div className="setting mcp-stack" key={row.key}>
@@ -213,10 +218,16 @@ export function ImportServers({
                     <input
                       type="checkbox"
                       checked={row.selected}
-                      disabled={!row.config || denied}
+                      disabled={!row.config || denied || blocked}
                       onChange={(e) => update(row, { selected: e.target.checked })}
                     />
-                    {tr(row.conflictId ? 'mcp.replace' : row.config ? 'mcp.include' : 'mcp.fixFirst')}
+                    {tr(
+                      !row.config || blocked
+                        ? 'mcp.fixFirst'
+                        : row.conflictId
+                          ? 'mcp.replace'
+                          : 'mcp.include',
+                    )}
                     <McpName name={name} />
                   </label>
                   <button
@@ -251,7 +262,13 @@ export function ImportServers({
                 {conflict && (
                   <>
                     <p className="negative">
-                      {tr(scope === 'global' ? 'mcp.changeGlobal' : 'mcp.changeProject')}
+                      {tr(
+                        blocked
+                          ? 'mcp.blockedReplace'
+                          : scope === 'global'
+                            ? 'mcp.changeGlobal'
+                            : 'mcp.changeProject',
+                      )}
                     </p>
                     <Target server={conflict} />
                   </>

@@ -21,7 +21,7 @@ test('PR, candidate, main, manual and release checks require both settings gates
   assert.deepEqual(checks.permissions, { contents: 'read' })
   const { suite, verify } = checks.jobs
   assert.equal(suite.if, undefined)
-  assert.equal(suite.permissions, undefined)
+  assert.deepEqual(suite.permissions, { contents: 'read' })
   assert.equal(suite['continue-on-error'], undefined)
   const install = suite.steps.findIndex((s) => s.run?.startsWith('npm ci '))
   assert(install >= 0)
@@ -82,7 +82,7 @@ test('only a fully verified version dispatch reports a commit status on its own 
   assert.deepEqual(report.needs, ['suite', 'verify'])
   assert.equal(
     report.if,
-    "needs.suite.result == 'success' && needs.verify.result == 'success' && needs.verify.outputs.version_branch == 'true'",
+    "github.run_attempt == 1 && needs.suite.result == 'success' && needs.verify.result == 'success' && needs.verify.outputs.version_branch == 'true'",
   )
   assert.deepEqual(report.permissions, { statuses: 'write' })
   assert.equal(report.steps.length, 1)
@@ -155,6 +155,8 @@ test('rehearsal dispatches the same gate, removes the leased branch and cannot p
   const { checks: source, candidate, publish, release: record } = release.jobs
   assert.equal(release.on.workflow_dispatch.inputs.dry_run.default, true)
   assert.equal(source.uses, './.github/workflows/checks.yml')
+  assert.deepEqual(source.permissions, { contents: 'read', statuses: 'write' })
+  assert.equal(source.steps, undefined)
   assert.ok(candidate && publish.needs.includes('candidate'), 'Missing version check before npm publish')
   assert.deepEqual(candidate.needs, ['checks', 'install'])
   assert.equal(candidate.if, source.if)
@@ -166,18 +168,36 @@ test('rehearsal dispatches the same gate, removes the leased branch and cannot p
   assert.equal(candidate.permissions.contents, 'write')
   assert.equal(candidate.steps[0].with.ref, '$' + '{{ github.sha }}')
   const commands = (job) => job.steps.filter((step) => step.run)
-  const [commit, push, dispatch, cleanup, confirm] = commands(candidate)
+  const [commit, push, dispatch, prove, removeProof, cleanup, confirm] = commands(candidate)
   assert.equal(commit.run, 'node scripts/release/candidate.mjs prepare')
-  assert.match(push.run, /--force-with-lease="refs\/heads\/\$BRANCH:"/)
+  assert.equal(push.run, 'node scripts/release/proof.mjs open')
   assert.equal(dispatch.run, 'node scripts/release/check-run.mjs dispatch')
-  assert.equal(cleanup.if, "always() && steps.push.outcome == 'success'")
+  assert.equal(prove.run, 'node scripts/release/proof.mjs prove')
+  assert.equal(prove.id, 'proof')
+  assert.equal(prove.env.CHECKED_SHA, dispatch.env.CHECKED_SHA)
+  assert.equal(prove.env.CHECKED_SHA, '$' + '{{ steps.commit.outputs.sha }}')
+  assert.equal(candidate.outputs.sha, '$' + '{{ steps.proof.outputs.proven }}')
+  assert.equal(confirm.env.CHECKED_SHA, candidate.outputs.sha)
+  assert.equal(candidate.outputs.status, '$' + '{{ steps.check.outputs.status }}')
+  assert.equal(confirm.env.CHECK_STATUS, candidate.outputs.status)
+  assert.equal(removeProof.if, 'always() && steps.proof.outputs.created')
+  assert.equal(
+    removeProof.env.SHA,
+    '$' + '{{ steps.proof.outputs.advanced || steps.proof.outputs.created }}',
+  )
+  assert.match(
+    removeProof.run,
+    /--force-with-lease="refs\/heads\/\$PROOF:\$SHA" origin ":refs\/heads\/\$PROOF"/,
+  )
+  assert.equal(cleanup.if, 'always() && steps.push.outputs.created')
+  assert.equal(cleanup.env.SHA, '$' + '{{ steps.push.outputs.created }}')
   assert.match(
     cleanup.run,
     /--force-with-lease="refs\/heads\/\$BRANCH:\$SHA" origin ":refs\/heads\/\$BRANCH"/,
   )
   assert.equal(confirm.run, 'node scripts/release/check-run.mjs confirm')
-  assert.equal(commands(candidate).length, 5)
-  for (const step of [commit, push, dispatch, confirm]) {
+  assert.equal(commands(candidate).length, 7)
+  for (const step of [commit, push, dispatch, prove, confirm]) {
     assert.equal(step.if, undefined)
     assert.equal(step['continue-on-error'], undefined)
   }
@@ -195,9 +215,12 @@ test('rehearsal dispatches the same gate, removes the leased branch and cannot p
     assert.equal(verify['continue-on-error'], undefined)
     assert.equal((job.env ?? verify.env).CHECKED_SHA, '$' + '{{ needs.candidate.outputs.sha }}')
     assert.equal((job.env ?? verify.env).CHECK_RUN, '$' + '{{ needs.candidate.outputs.run }}')
+    assert.equal((job.env ?? verify.env).CHECK_STATUS, '$' + '{{ needs.candidate.outputs.status }}')
     assert.match(change.run, job === publish ? /npm publish \.\/package.tgz/ : /candidate\.mjs record/)
   }
   for (const job of Object.values(release.jobs)) {
+    if (job !== source) assert.notEqual(job.permissions?.statuses, 'write')
+    if ([candidate, publish, record].includes(job)) assert.equal(job.permissions.statuses, 'read')
     if (job !== publish) assert.equal(job.permissions?.['id-token'], undefined)
     if (job !== candidate && job !== record) assert.notEqual(job.permissions?.contents, 'write')
   }

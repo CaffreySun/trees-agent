@@ -33,6 +33,10 @@ concurrency:
 jobs:
   checks:
     if: github.ref == 'refs/heads/main' && github.repository == 'CaffreySun/trees-agent'
+    # Caller ceiling only. The reusable suite explicitly drops status access.
+    permissions:
+      contents: read
+      statuses: write
     uses: ./.github/workflows/checks.yml
     with:
       channel: ${{ inputs.channel }}
@@ -85,13 +89,16 @@ jobs:
       contents: write
       actions: write
       checks: read
+      statuses: read
     env:
       BRANCH: release-checks/${{ github.run_id }}-${{ github.run_attempt }}
+      PROOF: release-proof/${{ github.run_id }}-${{ github.run_attempt }}
     outputs:
-      sha: ${{ steps.commit.outputs.sha }}
+      sha: ${{ steps.proof.outputs.proven }}
       time: ${{ steps.commit.outputs.time }}
       branch: ${{ env.BRANCH }}
       run: ${{ steps.check.outputs.run }}
+      status: ${{ steps.check.outputs.status }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -114,25 +121,37 @@ jobs:
       - name: Create a new temporary branch for this attempt
         id: push
         env:
-          SHA: ${{ steps.commit.outputs.sha }}
-        run: git push --force-with-lease="refs/heads/$BRANCH:" origin "$SHA:refs/heads/$BRANCH"
-      - name: Dispatch read-only checks and verify the version commit
+          CHECKED_SHA: ${{ steps.commit.outputs.sha }}
+        run: node scripts/release/proof.mjs open
+      - name: Dispatch checks and verify the resulting commit status
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
           CHECKED_SHA: ${{ steps.commit.outputs.sha }}
           COMMIT_TIME: ${{ steps.commit.outputs.time }}
         run: node scripts/release/check-run.mjs dispatch
-      - name: Remove only our temporary branch, including on rehearsal or failure
-        if: always() && steps.push.outcome == 'success'
-        env:
-          SHA: ${{ steps.commit.outputs.sha }}
-        run: git push --force-with-lease="refs/heads/$BRANCH:$SHA" origin ":refs/heads/$BRANCH"
-      - name: Confirm evidence remains available without the branch
+      - name: Require a protected fast-forward to the exact version commit
+        id: proof
         env:
           GH_TOKEN: ${{ github.token }}
           CHECKED_SHA: ${{ steps.commit.outputs.sha }}
+        run: node scripts/release/proof.mjs prove
+      - name: Remove our proof branch only at the tip we wrote
+        if: always() && steps.proof.outputs.created
+        env:
+          SHA: ${{ steps.proof.outputs.advanced || steps.proof.outputs.created }}
+        run: git push --force-with-lease="refs/heads/$PROOF:$SHA" origin ":refs/heads/$PROOF"
+      - name: Remove our check branch only at the tip we wrote
+        if: always() && steps.push.outputs.created
+        env:
+          SHA: ${{ steps.push.outputs.created }}
+        run: git push --force-with-lease="refs/heads/$BRANCH:$SHA" origin ":refs/heads/$BRANCH"
+      - name: Confirm evidence remains available without temporary branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKED_SHA: ${{ steps.proof.outputs.proven }}
           CHECK_RUN: ${{ steps.check.outputs.run }}
+          CHECK_STATUS: ${{ steps.check.outputs.status }}
         run: node scripts/release/check-run.mjs confirm
 
   publish:
@@ -145,6 +164,7 @@ jobs:
       contents: read
       actions: read
       checks: read
+      statuses: read
       id-token: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -165,6 +185,7 @@ jobs:
           CHECKED_SHA: ${{ needs.candidate.outputs.sha }}
           BRANCH: ${{ needs.candidate.outputs.branch }}
           CHECK_RUN: ${{ needs.candidate.outputs.run }}
+          CHECK_STATUS: ${{ needs.candidate.outputs.status }}
         run: node scripts/release/check-run.mjs confirm
       - name: Publish using npm trusted publishing
         working-directory: candidate
@@ -222,10 +243,12 @@ jobs:
       contents: write
       actions: read
       checks: read
+      statuses: read
     env:
       CHECKED_SHA: ${{ needs.candidate.outputs.sha }}
       BRANCH: ${{ needs.candidate.outputs.branch }}
       CHECK_RUN: ${{ needs.candidate.outputs.run }}
+      CHECK_STATUS: ${{ needs.candidate.outputs.status }}
       VERSION: ${{ needs.checks.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

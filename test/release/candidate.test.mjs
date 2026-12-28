@@ -4,6 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { checkProtection } from '../../scripts/release/check-run.mjs'
+import { temporaryBranch } from '../../scripts/release/proof.mjs'
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'trees-release-'))
@@ -76,8 +78,109 @@ function fixture(t) {
   )
   env.CHECKED_SHA = sha
   env.COMMIT_TIME = time
-  return { run, git, sha, base, patch, write, tag: 'refs/tags/v' + env.VERSION }
+  return { run, git, env, cwd, sha, base, patch, write, tag: 'refs/tags/v' + env.VERSION }
 }
+
+const branch = 'release-checks/123-1'
+const proof = 'release-proof/123-1'
+const proofPath = '/rules/branches/release-proof%2F123-1'
+const mainPath = '/rules/branches/main'
+const rule = {
+  ruleset_id: 30709248,
+  type: 'required_status_checks',
+  parameters: {
+    strict_required_status_checks_policy: true,
+    do_not_enforce_on_create: false,
+    required_status_checks: [{ context: 'verify', integration_id: 15368 }],
+  },
+}
+
+test('require the active strict verify rule and its source on both main and the exact proof branch', async () => {
+  const seen = []
+  await checkProtection(proof, (path) => {
+    seen.push(path)
+    return [rule]
+  })
+  assert.deepEqual(seen, [mainPath, proofPath])
+  await assert.rejects(
+    checkProtection('main', () => [rule]),
+    /Unexpected proof branch/,
+  )
+  for (const path of [mainPath, proofPath]) {
+    for (const invalid of [
+      [],
+      [{ ...rule, ruleset_id: 1 }],
+      [{ ...rule, type: 'other' }],
+      ...[
+        { strict_required_status_checks_policy: false },
+        { do_not_enforce_on_create: true },
+        { required_status_checks: [{ context: 'verify-version', integration_id: 15368 }] },
+        { required_status_checks: [{ context: 'verify', integration_id: 1 }] },
+      ].map((change) => [{ ...rule, parameters: { ...rule.parameters, ...change } }]),
+    ]) {
+      await assert.rejects(
+        checkProtection(proof, (name) => (name === path ? invalid : [rule])),
+        /Missing strict/,
+      )
+    }
+  }
+})
+
+test('prove an actual fast-forward and never claim an existing temporary branch for cleanup', async (t) => {
+  const { cwd, git, env, base, sha } = fixture(t)
+  Object.assign(env, {
+    GITHUB_RUN_ID: '123',
+    GITHUB_RUN_ATTEMPT: '1',
+    BRANCH: branch,
+    PROOF: proof,
+    GITHUB_STEP_SUMMARY: join(cwd, 'summary'),
+  })
+  const run = (action, get = () => [rule], extra = {}) => {
+    writeFileSync(env.GITHUB_OUTPUT, '')
+    return temporaryBranch(action, { ...env, ...extra }, get, cwd)
+  }
+  const output = () => readFileSync(env.GITHUB_OUTPUT, 'utf8')
+  const tip = (ref) => git('ls-remote', '--refs', 'origin', 'refs/heads/' + ref).split('\t')[0]
+  await assert.rejects(run('prove', undefined, { PROOF: 'release-proof/124-1' }), /Unexpected temporary/)
+  await assert.rejects(
+    run('prove', () => []),
+    /Missing strict/,
+  )
+  assert.equal(output(), '')
+  assert.equal(tip(proof), '')
+  await run('open')
+  assert.equal(tip(branch), sha)
+  assert.equal(output(), 'created=' + sha + '\n')
+  await assert.rejects(run('open'), /Unexpected remote tip/)
+  assert.equal(output(), '')
+  await run('prove')
+  assert.equal(output(), 'created=' + base + '\nadvanced=' + sha + '\nproven=' + sha + '\n')
+  assert.equal(tip(proof), sha)
+  assert.equal(tip('main'), base)
+  await assert.rejects(run('prove'), /Unexpected remote tip/)
+  assert.equal(output(), '')
+  assert.equal(tip(proof), sha)
+  const remove = (name, expected) =>
+    git(
+      'push',
+      '--force-with-lease=refs/heads/' + name + ':' + expected,
+      'origin',
+      ':refs/heads/' + name,
+    )
+  assert.throws(() => remove(proof, base))
+  assert.equal(tip(proof), sha)
+  remove(proof, sha)
+  remove(branch, sha)
+  assert.equal(tip(proof), '')
+  assert.equal(tip(branch), '')
+  let reads = 0
+  await assert.rejects(
+    run('prove', () => (++reads <= 2 ? [rule] : [])),
+    /Missing strict/,
+  )
+  assert.equal(output(), 'created=' + base + '\nadvanced=' + sha + '\n')
+  remove(proof, sha)
+})
 
 test('rebuild, publish atomically to a disposable remote and retry only the same checked commit', (t) => {
   const { git, run, sha, base, tag } = fixture(t)

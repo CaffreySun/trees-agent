@@ -2,7 +2,70 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.13 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.13`
+
+- 补充 OAuth 解锁状态与双窗口撤销回归记录（#11）
+- 解锁原 OAuth 授权后清除同一目标的过期失败提示（#11）
+- test(web): exercise legacy MCP isolation with real settings and import routes (#11)
+- 记录 MCP 凭据、旧配置、工具权限与授权重试的旧版对照（#11）
+- docs(mcp): describe legacy entry repair and credential rotation (#11)
+- fix(web): isolate unsafe legacy MCP entries for explicit repair (#11)
+- fix(mcp): quarantine unsafe saved targets and verify expired approvals (#11)
+- 拒绝将 MCP 命令行凭据写入配置、预览和导出（#11）
+- fix(web): retry failed MCP OAuth flows and restore focus after credential changes (#11)
+- feat(protocol): identify unsafe legacy MCP entries for explicit repair (#11)
+- fix(mcp): recheck full tool definitions before restoring grants (#11)
+- docs(mcp): explain shared definitions, project grants and Edge setup (#11)
+- test(sdk): cover MCP policy fingerprints across catalog refreshes
+- fix(sdk): fingerprint the full MCP tool definition for policy checks
+- feat(mcp): integrate safe imports, headers and isolated npx preparation (#11)
+- feat(web): manage MCP services and preview content in branch drafts (#11)
+- fix(sdk): distinguish ordinary MCP switches and locales from secret echoes
+- fix(mcp): bundle static JSONC imports in the standalone CLI (#11)
+- fix(mcp): accept underscored API headers and reject reserved names on import (#11)
+- 联通项目凭据、OAuth 和旧式 SSE，清理关闭项目的失效凭据（#11）
+- fix(sdk): preview text children of explicit MCP directories
+- feat(mcp): import portable configurations and launch npm servers safely (#11)
+- 按分支读取 MCP 资源与提示，刷新时中止旧审批和预览（#11）
+- feat(sdk): secure MCP credentials and authorize remote HTTP and SSE sessions
+- fix(sdk): initialize explicit legacy MCP SSE connections without probing
+- 按目标与工具定义保存策略，管理 MCP 授权、读取和清理操作（#11）
+- test(sdk): cover MCP content headers and Bearer echoes
+- feat(sdk): discover, refresh and preview MCP resources and prompts
+- 允许宿主指定 MCP 的 npm 下载缓存目录（#11）
+- 按项目启用全局 MCP 定义，核验工具策略并记录每次决定（#11）
+- 在 MCP 预注册授权请求中声明授权方地址（#11）
+- 定义 MCP 配置、授权、能力预览和运行时接口（#11）
+- docs: record MCP approval rendering and refresh regressions
+- fix(web): hide reviewed approvals until the directory catches up (#10)
+- fix(web): distinguish MCP names in approvals, settings and history (#10)
+- docs: record repeatable MCP client regression cases
+- fix(mcp): distinguish external tool errors from unsent requests
+- fix(web): sync MCP validation, connection status and call notices (#10)
+- feat(mcp): integrate project settings and per-call approval with branch tools
+- fix(sdk): reject ambiguous MCP identifiers and lossy parameter headers
+- fix(sdk): reject ambiguous MCP tool names and report unsupported results
+- feat(sdk): connect MCP tools over stdio and Streamable HTTP
+- feat(web): manage project MCP servers and review tool calls (#10)
+- feat(mcp): define project settings and per-call approval contracts
+- docs: record the acceptance findings and clarify clean Windows checkouts
+- test(web): verify both click targets when compression controls move
+- fix: reject ordinary errors carrying assertion codes during regression replay
+- docs: assign issue ownership, independent acceptance and retrospectives
+- test(web): verify the active branch before downloading a reloaded delivery
+- test(web): match native paths in file suggestions and mentions
+- fix: preserve JSX configuration when replaying a Web regression
+- test(sdk): isolate session reordering after agent tool calls (#8)
+- test: replay the same regression on two commits and reject unrelated failures
+- test(web): verify attachment downloads from paged messages and delivery details (#7)
+- test(web): target the current branch heading when switching branches
+- chore: preserve LF in code and tests on Windows checkouts
+- test(sidebar): check long titles, activity icons and pin hit targets (#5, #6, #9)
+- test(attachments): isolate cross-branch forwarding replay (#7)
+
+### Changes for users · 用户可见的变化
 
 - Import and export MCP definitions, reuse them across projects, sign in with OAuth and set tool permissions per project. Preview resources and prompts in the current branch before sending. [Guide](./docs/guide/en.md#mcp-tools) · [#11](https://github.com/CaffreySun/trees-agent/issues/11)
 - 支持导入导出和跨项目复用 MCP 配置，按项目登录、设置工具权限，在当前分支预览资源和提示模板后再发送。[使用说明](./docs/guide/zh-CN.md#mcp-工具) · [#11](https://github.com/CaffreySun/trees-agent/issues/11)

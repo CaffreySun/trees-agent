@@ -16,6 +16,8 @@ Use made-up projects and conversations. Remove names, addresses, credentials and
 
 ## Maintainer workflow
 
+Follow the [issue workflow](./docs/standards/Issue协作流程.md). Use separate worktrees for parallel changes. Show the same test failing before a fix and passing afterward. An independent reviewer verifies the combined commit. The project manager coordinates releases. A separate retrospective turns recurring failures into automated checks.
+
 1. Create a short-lived branch from `main` for every change; do not commit directly to `main`. Merge it back once checks pass. Keep each commit focused on one independently verifiable change. Include a regression test for a fix when possible. Review generated changes as carefully as handwritten code.
 2. Run `npm ci --ignore-scripts`, `npm run check` and `npm run test:design`. Run the [affected suites](./docs/guide/en.md#development), including service, browser or package tests when those boundaries change. Use disposable workspaces and controlled responses. Live models need separate authorization and may incur charges.
 3. Review `git diff --cached` and `git diff --cached --check`. Check names, email addresses, file paths, fixtures and screenshots. Keep private projects, credentials, raw session logs and development archives out of Git. Use the [GitHub noreply address](https://github.com/settings/emails) for private commit email. Check both author and committer before pushing.
@@ -23,6 +25,8 @@ Use made-up projects and conversations. Remove names, addresses, credentials and
 5. Update both guides when behavior changes. Add user-visible changes to the [changelog](./CHANGELOG.md). Check CI before releasing. Respect the [project license](./LICENSE) and preserve upstream notices.
 
 ## 中文
+
+维护者按 [Issue 协作流程](./docs/standards/Issue协作流程.md)分派任务、对照修复前后结果、独立验收和复盘，由项目经理统一交付。
 
 Trees 目前由维护者主导开发，欢迎用中文或英文[提交 Issue](https://github.com/CaffreySun/trees-agent/issues/new/choose)。暂时只接受受邀协作者的 PR。动手改代码之前，建议先说说你遇到的问题。
 

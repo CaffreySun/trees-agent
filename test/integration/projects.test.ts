@@ -33,7 +33,9 @@ async function setup(t: TestContext, provider?: ReturnType<typeof capture>) {
     alias = join(home, 'link'),
     data = join(home, '.trees')
   for (const dir of [a, b, c, data]) mkdirSync(dir)
-  symlinkSync(b, alias)
+  // A directory junction exercises the same project alias without requiring
+  // the Windows privilege for creating symbolic links.
+  symlinkSync(b, alias, process.platform === 'win32' ? 'junction' : 'dir')
   const recent = recentProjects(data, () => {})
   const opener = () =>
     createWorkspaceOpener({

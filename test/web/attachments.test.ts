@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Locator } from 'playwright-core'
@@ -79,6 +79,11 @@ test('分支发消息弹窗可粘贴、移除、拖入并仅发送附件，接�
   assert.deepEqual(await session.history({ current: session.initialBranchId }), [])
   await click(page, '复核')
   await page.locator('.attachment-item').filter({ hasText: '复核.txt' }).waitFor()
+  const downloading = page.waitForEvent('download')
+  await click(page, '下载 复核.txt')
+  const saved = await downloading
+  assert.equal(saved.suggestedFilename(), '复核.txt')
+  assert.deepEqual(readFileSync(await saved.path()), Buffer.from('合成样本 E417'))
 })
 
 test('新建分支可只带图，分叉可附文字和文件，继承记录与首条任务各自保留附件', async (t) => {

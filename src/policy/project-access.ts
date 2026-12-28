@@ -1,4 +1,5 @@
 import { id, requireThat } from '../core/ledger.ts'
+import type { McpApproval } from '../protocol/mcp.ts'
 
 export type Access = 'read' | 'locked' | 'write' | 'shell' | 'trusted'
 export function permission(source: 'terminal' | 'web', current?: Access, next?: Access): Access {
@@ -13,7 +14,7 @@ export function permission(source: 'terminal' | 'web', current?: Access, next?: 
   }
   return next
 }
-export type CommandRequest = { sessionId?: string; branch: string; command: string }
+export type CommandRequest = { sessionId?: string; branch: string; command: string; mcp?: McpApproval }
 export type PendingCommand = CommandRequest & { id: string; expires: number }
 export type ApproveCommand = (input: CommandRequest, signal?: AbortSignal) => Promise<boolean>
 
@@ -37,6 +38,7 @@ export function approvalQueue(changed: () => void, lifetime = 5 * 60_000) {
       sessionId: input.sessionId,
       branch,
       command,
+      ...(input.mcp && { mcp: input.mcp }),
       expires: Date.now() + lifetime,
     }
     return new Promise<boolean>((resolve) => {

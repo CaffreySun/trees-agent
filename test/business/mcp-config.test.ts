@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isMcpConfig } from '../../src/policy/mcp.ts'
+import { isMcpConfig, mcpHeaderName } from '../../src/policy/mcp.ts'
 
 const local = {
   name: 'Local',
@@ -94,12 +94,23 @@ test('环境及头只允许受控字段，拦截大小写冲突、保留项、�
     'mcp-param-X',
     'Proxy-Authorization',
     'X-Forwarded-Host',
+    'Cookie',
+    'VIA',
+    'Set-Cookie',
+    'ACCESS-Control-Allow-Origin',
+    'Content_Length',
+    'mcp_session_id',
     'X:bad',
     '__proto__',
     'constructor',
-  ])
+  ]) {
+    assert.equal(mcpHeaderName(key), false, key)
     assert.equal(isMcpConfig({ ...http, headers: { [key]: secret } }), false, key)
+  }
+  assert.equal(mcpHeaderName('CONTEXT7_API_KEY'), true)
+  assert.equal(isMcpConfig({ ...http, headers: { CONTEXT7_API_KEY: secret } }), true)
   for (const key of [
+    'CONTEXT7_API_KEY',
     'API_KEY',
     'AccessToken',
     'SECRET',

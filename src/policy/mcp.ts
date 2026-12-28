@@ -99,13 +99,15 @@ export function mcpEnvKey(key: string) {
   )
 }
 
-function header(key: string) {
+export function mcpHeaderName(key: string): boolean {
+  if (!/^[a-z0-9][a-z0-9_-]{0,126}$/i.test(key) || unsafeMcpKey(key)) return false
+  // Keep the original spelling on the wire, but account for intermediaries
+  // that treat an underscore as a dash when checking reserved headers.
+  const name = key.replaceAll('_', '-')
   return (
-    /^[a-z0-9][a-z0-9-]{0,126}$/i.test(key) &&
-    !/^(?:authorization|accept|accept-encoding|host|connection|content-length|content-type|transfer-encoding|upgrade|te|trailer|expect|keep-alive|origin|referer|forwarded|last-event-id|set-cookie)$/i.test(
-      key,
-    ) &&
-    !/^(?:mcp-|proxy-|sec-|x-forwarded-)/i.test(key)
+    !/^(?:authorization|accept|accept-encoding|host|connection|content-length|content-type|cookie|transfer-encoding|upgrade|te|trailer|expect|keep-alive|origin|referer|forwarded|last-event-id|set-cookie|via)$/i.test(
+      name,
+    ) && !/^(?:mcp-|proxy-|sec-|access-control-|x-forwarded-)/i.test(name)
   )
 }
 
@@ -129,7 +131,7 @@ function fields(input: unknown, http: boolean) {
   const keys = Object.keys(input)
   if (keys.length > 32 || new Set(keys.map((k) => k.toLowerCase())).size !== keys.length) return false
   return keys.every((key) => {
-    if (!(http ? header(key) : mcpEnvKey(key))) return false
+    if (!(http ? mcpHeaderName(key) : mcpEnvKey(key))) return false
     const field = input[key]
     return (
       reference(field) ||

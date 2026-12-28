@@ -310,11 +310,14 @@ export function McpSettings() {
   const visible = servers.filter(
     (s) => s.name.toLowerCase().includes(query) || matchTools(s, query).length,
   )
+  const noMatches = !!servers.length && !visible.length
   const ready = online && !!view && !pending
-  // Disabling a service can remove the only matching tool and its focused card.
+  // A refresh can remove the last matching card before or after the disable
+  // reply. Restore lost focus as soon as the empty result is rendered.
   useLayoutEffect(() => {
-    if (!pending && query && document.activeElement === document.body) searchInput.current?.focus()
-  }, [pending, query])
+    if (query && (noMatches || !pending) && document.activeElement === document.body)
+      searchInput.current?.focus()
+  }, [noMatches, pending, query])
   async function save(action: ProjectMcpChange) {
     const apply = beginWrite()
     try {
@@ -391,7 +394,7 @@ export function McpSettings() {
               onChange={(e) => setSearch(e.target.value)}
             />
           )}
-          {!!servers.length && !visible.length && <p role="status">{tr('mcp.noResults')}</p>}
+          {noMatches && <p role="status">{tr('mcp.noResults')}</p>}
           {visible.map((server) => (
             <Server
               key={server.id}

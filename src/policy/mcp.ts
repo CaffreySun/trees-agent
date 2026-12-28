@@ -31,21 +31,27 @@ export function mcpNameKey(value: string): string {
   return value.normalize().toLowerCase()
 }
 
-// Names and arguments are stored in plain text. Catch explicit credential flags,
-// assignments, headers and URL userinfo without rejecting filenames or token counts.
+// Match whole credential names or suffixes, not filenames or token counts.
+// Check the original spelling too so mixed case never hides a known name.
+const credentialName =
+  /(?:^|[.-])(?:auth|authorization|cookie|bearer|(?:access-?)?token|(?:client-?)?secret|(?:api|private|secret|(?:secret-?)?access)-?key|pass-?(?:word|phrase|wd)|pwd)$/i
+
+function credentialOption(name: string) {
+  const key = name.replaceAll('_', '-')
+  return credentialName.test(key) || credentialName.test(key.replace(/([a-z0-9])([A-Z])/g, '$1-$2'))
+}
+
+// A standalone flag can put its value in the next argv entry. Reject the
+// definition itself before storing, previewing or exporting either entry.
 export function sensitiveArgument(value: string): boolean {
+  for (const [, flag] of value.matchAll(/(?:^|[\s"'=])--?([\w.-]+)(?=$|[\s"'=:])/g)) {
+    if (/^key$/i.test(flag) || credentialOption(flag)) return true
+  }
+  for (const [, key] of value.matchAll(/(?:^|[^\w.-])([\w.-]+)(?=["']?\s*[:=])/g)) {
+    if (credentialOption(key)) return true
+  }
   return (
-    /(?:^|[\s"'=])--?(?:[a-z0-9]+[-_])*(?:authorization|(?:access)?token|api[-_]?key|password|secret)(?=$|[\s"'=:])/i.test(
-      value,
-    ) ||
-    /(?:^|[\s"'=?&_-])(?:authorization|(?:access)?token|api[-_]?key|password|secret)["']?\s*[:=]/i.test(
-      value,
-    ) ||
     /(?:^|[\s"'=])authorization(?:$|\s)|\bbearer\s+\S|:\/\/[^\s/]*@/i.test(value) ||
-    /(?:^|[\s"'=])--?(?:auth|cookie|key|accessToken|clientSecret|privateKey|passphrase|pwd)(?=$|[\s"'=:])/i.test(
-      value,
-    ) ||
-    /(?:^|[\s"'=?&_-])(?:auth|cookie|clientSecret|privateKey|passphrase|pwd)["']?\s*[:=]/i.test(value) ||
     /\b(?:gh[pousr]_[\w]{16,}|github_pat_[\w]{16,}|sk-[\w-]{16,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b/.test(
       value,
     )

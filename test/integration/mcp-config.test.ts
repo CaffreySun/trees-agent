@@ -6,6 +6,7 @@ import { build } from 'esbuild'
 import { TreesError } from '../../src/core/ledger.ts'
 import type { McpConfig } from '../../src/protocol/mcp.ts'
 import { exportMcpConfigs, parseMcpImport } from '../../src/sdk/mcp-config.ts'
+import { checkedAction } from '../../src/sdk/mcp-validation.ts'
 
 const privateValue = 'synthetic-no-export-91'
 const local = {
@@ -195,6 +196,23 @@ test('三种格式脱敏导出后再导入，保留远程秘密槽和变量名',
   assert.throws(() => exportMcpConfigs([remote, { ...remote, name: remote.name }], 'codex'), {
     code: 'duplicate_mcp_server',
   })
+})
+
+test('命令行凭据值不进导入预览，直接保存、批量导入和三种导出均拒绝', () => {
+  const args = ['service.mjs', '--secret-access-key', privateValue]
+  const item = only({ command: local.command, args })
+  assert.ok(!JSON.stringify(item).includes(privateValue))
+  assert.equal(item.config, undefined)
+  assert.deepEqual(item.issues, [{ code: 'invalid' }])
+  const config = { ...local, args }
+  assert.throws(() => checkedAction({ kind: 'add', confirmed: true, config }), invalid)
+  assert.throws(
+    () => checkedAction({ kind: 'import', confirmed: true, scope: 'project', items: [{ config }] }),
+    invalid,
+  )
+  for (const format of ['claude', 'vscode', 'codex'] as const) {
+    assert.throws(() => exportMcpConfigs([config], format), invalid)
+  }
 })
 
 test('原始凭据和损坏的配置不能通过预览、报错或导出泄漏', () => {

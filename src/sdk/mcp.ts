@@ -4,7 +4,7 @@ import type { Locale } from '../i18n/types.ts'
 import { approvalQueue } from '../policy/project-access.ts'
 import type { McpConfig, McpCredentials, McpPolicy, McpServer, McpView } from '../protocol/mcp.ts'
 import { connectMcp, type McpClient } from './mcp-client.ts'
-import { safeCode } from './mcp-operations.ts'
+import { mcpContent, safeCode } from './mcp-operations.ts'
 import { defaultPolicy, mcpPolicies } from './mcp-policies.ts'
 import type { McpBinding } from './mcp-runtime.ts'
 import { type McpEntry, mcpSettings } from './mcp-settings.ts'
@@ -24,6 +24,7 @@ export function projectMcp(options: {
   allowShell: boolean
   verify: () => void
   notify: () => void
+  checkBranch: (session: string, branch: string) => void
   locale: () => Locale
 }) {
   const { notify, verify } = options
@@ -33,6 +34,12 @@ export function projectMcp(options: {
   const statuses = new Map<string, Status>()
   const revisions = new Map<string, string>()
   const links = new Map<string, Connection>()
+  const reads = mcpContent((id, expected) => {
+    target(id, expected)
+    const source = links.get(id)?.enabled
+    requireThat(source && !source.signal.aborted, 'stale_mcp')
+    return { name: source.name, signal: source.signal, read: source.client.read, failed: source.failed }
+  }, options.checkBranch)
   // Keep a server busy through shutdown, including cancelled discovery.
   const tasks = new Map<string, Promise<void>>()
   function track(id: string, operation: Promise<void>) {
@@ -136,7 +143,7 @@ export function projectMcp(options: {
   }
   function policy(item: McpEntry, next: McpPolicy) {
     const link = links.get(item.id)
-    requireThat(link?.enabled, 'mcp_unavailable')
+    requireThat(link?.enabled && !link.generation.signal.aborted, 'mcp_unavailable')
     const known = new Set(link.enabled.client.tools.map((tool) => tool.name))
     requireThat(
       [...Object.keys(next.tools), ...next.readOnly].every((name) => known.has(name)),
@@ -144,6 +151,30 @@ export function projectMcp(options: {
     )
     policies.save(item, link.enabled.client.tools, next, list())
     activate(item, link, link.enabled.client, next)
+  }
+  function publish(item: McpEntry, link: Connection, client: McpClient) {
+    const definitions = client.tools
+    const tools = reviewTools(item.config.name, definitions)
+    const policy = policies.restore(item, definitions, list())
+    statuses.set(item.id, { status: 'enabled', tools, catalog: client.catalog })
+    activate(item, link, client, policy)
+  }
+  async function refresh(item: McpEntry) {
+    const { id } = item
+    const link = links.get(id)
+    requireThat(link?.enabled && !link.generation.signal.aborted, 'mcp_unavailable')
+    const client = link.enabled.client
+    link.generation.abort()
+    statuses.set(id, { status: 'connecting', tools: [] })
+    changed(id)
+    const signal = AbortSignal.any([link.controller.signal, AbortSignal.timeout(20_000)])
+    try {
+      await client.refresh(signal)
+      signal.throwIfAborted()
+      publish(item, link, client)
+    } catch (error) {
+      if (links.get(id) === link) await stop(id, safeCode(error, signal, 'mcp_connection_failed'))
+    }
   }
   async function start(item: McpEntry, test: boolean, input: McpCredentials) {
     const { id, config } = item
@@ -168,20 +199,18 @@ export function projectMcp(options: {
         },
       })
       signal.throwIfAborted()
-      const tools = reviewTools(config.name, client.tools)
       if (test) {
+        const tools = reviewTools(config.name, client.tools)
+        const catalog = client.catalog
         await client.close()
         client = undefined
         signal.throwIfAborted()
-      }
-      if (!currentProject()) return
-      if (!client) {
+        if (!currentProject()) return
         links.delete(id)
-        statuses.set(id, { status: 'tested', tools })
+        statuses.set(id, { status: 'tested', tools, catalog })
         changed(id)
       } else {
-        statuses.set(id, { status: 'enabled', tools })
-        activate(item, link, client, policies.restore(item, client.tools, list()))
+        publish(item, link, client)
       }
     } catch (error) {
       if (links.get(id) === link) void stop(id, safeCode(error, signal, 'mcp_connection_failed'))
@@ -218,17 +247,30 @@ export function projectMcp(options: {
           requireThat(!action.remember && !action.secrets, 'invalid_mcp_config')
           await track(item.id, start(item, action.kind === 'test', action))
         } else if (action.kind === 'policy') policy(item, action.policy)
+        else if (action.kind === 'refresh') await refresh(item)
         else throw new TreesError('invalid_mcp_config')
       }
     }
     return view()
   }
   function enabled() {
-    return [...links.values()].flatMap((link) => (link.enabled ? [link.enabled] : []))
+    return [...links.values()].flatMap((link) =>
+      link.enabled && !link.enabled.signal.aborted && statuses.get(link.enabled.id)?.tools.length
+        ? [link.enabled]
+        : [],
+    )
   }
   return {
     view,
     change,
+    async content(input: unknown) {
+      access()
+      return reads.content(input)
+    },
+    cancel(input: unknown) {
+      access()
+      return reads.cancel(input)
+    },
     approvals: { list: () => structuredClone(approvals.list()), decide: approvals.decide },
     schemas: () => (enabled().length ? mcpSchemas : []),
     tools: (io: Turn) => mcpTools(io, enabled(), approvals.ask, currentProject, options.locale),

@@ -162,6 +162,12 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const mcp = projectMcp({
     data,
     identity: files.identity,
+    checkBranch(session, branch) {
+      requireThat(
+        catalog.get(session).phase === 'live' && branches(session)?.some((row) => row.id === branch),
+        'stale_mcp',
+      )
+    },
     // An embedder's file/command allow-list does not grant access to new external effects.
     readOnly: config.readOnly || !!options.allowEffect,
     allowShell: config.allowShell,
@@ -424,7 +430,13 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const life = lifecycle({ catalog, acquire, dispose, pathFor, notify })
   await life.recover()
   return {
-    mcp: { view: mcp.view, change: mcp.change, approvals: mcp.approvals },
+    mcp: {
+      view: mcp.view,
+      change: mcp.change,
+      content: mcp.content,
+      cancel: mcp.cancel,
+      approvals: mcp.approvals,
+    },
     async workspace() {
       requireThat(!closed, 'closed')
       files.checkRoot()

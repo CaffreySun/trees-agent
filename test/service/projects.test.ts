@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -23,6 +24,7 @@ import {
 } from '../../src/server/projects.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
 import { books } from '../support/mcp.ts'
+import { endpoint, json, reply, tool } from '../support/mcp-client-server.ts'
 
 test('空工作台能先配置全局模型和外观，不能借此访问文件、会话或修改项目', async (t) => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-empty-')))
@@ -676,4 +678,234 @@ test('MCP 审批绑定项目、会话和分支，项目降权撤销正在等待�
   const restored = await server.terminal(projectPath(b), 'write')
   assert.equal((await (await call('mcp', undefined, restored)).json()).servers[0].status, 'disabled')
   assert.deepEqual(api.calls, [])
+})
+
+test('MCP 资源按项目、分支和请求返回，逆序、取消、刷新与降权不接受迟到内容', async (t) => {
+  const uri = 'docs://library/index'
+  const uriTemplate = 'docs://library/{id}'
+  const held: (() => void)[] = []
+  const api = await endpoint(t, (r, res) => {
+    const cache = { ttlMs: 0, cacheScope: 'private' }
+    const respond = (value: object) => json(res, reply(r, { ...cache, ...value }))
+    switch (r.method) {
+      case 'server/discover':
+        json(
+          res,
+          reply(r, { capabilities: { resources: {}, prompts: {} }, supportedVersions: ['2026-07-28'] }),
+        )
+        return true
+      case 'resources/list':
+        respond({ resources: [{ name: '目录', uri }] })
+        return true
+      case 'resources/templates/list':
+        respond({ resourceTemplates: [{ name: '资料', uriTemplate }] })
+        return true
+      case 'prompts/list':
+        respond({ prompts: [{ name: '摘要', arguments: [{ name: 'topic', required: true }] }] })
+        return true
+      case 'resources/read': {
+        const actual = Reflect.get(r.params ?? {}, 'uri')
+        held.push(() => respond({ contents: [{ uri: actual, text: '正文 ' + actual }] }))
+        return true
+      }
+      case 'prompts/get': {
+        const topic = Reflect.get(r.params?.arguments ?? {}, 'topic')
+        json(
+          res,
+          reply(r, { messages: [{ role: 'user', content: { type: 'text', text: '整理 ' + topic } }] }),
+        )
+        return true
+      }
+    }
+    return false
+  })
+  const { client, server, b } = await setup(t)
+  const call = await client()
+  const [locked] = (await server.desktop()).spaces
+  const project = await server.terminal(projectPath(b), 'write')
+  const session = await (await call('sessions', { name: '收集', operationId: 'new' }, project)).json()
+  const { sessionId, initialBranchId, epoch } = session
+  const guard = session.branches[0].actions.find(
+    (action: { kind: string }) => action.kind === 'forkSegment',
+  )?.guard
+  const command = await call(
+    'sessions/' + sessionId + '/commands',
+    {
+      sessionId,
+      epoch,
+      operationId: 'branch',
+      body: { kind: 'forkSegment', branch: initialBranchId, at: 'root', guard, name: '对照' },
+    },
+    project,
+  )
+  const second = (await command.json()).branchId
+  assert.ok(second)
+  const {
+    servers: [{ id }],
+  } = await (
+    await call(
+      'mcp',
+      { kind: 'add', config: { name: '资料库', ...api.target }, confirmed: true },
+      project,
+    )
+  ).json()
+  const {
+    servers: [entry],
+  } = await (await call('mcp', { kind: 'enable', id, confirmed: true }, project)).json()
+  assert.equal(entry.status, 'enabled')
+  assert.equal(entry.tools.length, 0)
+  assert.equal(entry.catalog.templates[0].uriTemplate, uriTemplate)
+  const request = (branch: string, selection: object = { kind: 'resource', uri }) => ({
+    id,
+    sessionId,
+    branch,
+    selection,
+    requestId: randomUUID(),
+    revision: entry.revision,
+    confirmed: true,
+  })
+  const read = (body: object) => call('mcp/content', body, project)
+  const first = request(initialBranchId)
+  assert.equal((await call('mcp/content', first, { ...project, grant: locked.grant })).status, 409)
+  assert.deepEqual(await (await call('mcp/content', first, locked)).json(), { code: 'read_only' })
+  assert.equal((await read(request(randomUUID()))).status, 409)
+  const a = read(first)
+  await t.waitFor(() => assert.equal(held.length, 1))
+  const next = request(second, { kind: 'template', uriTemplate, arguments: { id: 'B' } })
+  const other = read(next)
+  await t.waitFor(() => assert.equal(held.length, 2))
+  held[1]()
+  const preview = await (await other).json()
+  assert.deepEqual(
+    [preview.requestId, preview.branch, preview.text],
+    [next.requestId, second, '正文 docs://library/B'],
+  )
+  held[0]()
+  const original = await (await a).json()
+  assert.deepEqual(
+    [original.requestId, original.branch, original.text],
+    [first.requestId, initialBranchId, '正文 ' + uri],
+  )
+  const prompt = await (
+    await read(request(second, { kind: 'prompt', name: '摘要', arguments: { topic: '甲' } }))
+  ).json()
+  assert.equal(prompt.text, '整理 甲')
+  for (const branch of [initialBranchId, second]) {
+    const history = await (
+      await call(
+        'sessions/' + sessionId + '/read',
+        { kind: 'history', selection: { current: branch } },
+        project,
+      )
+    ).json()
+    assert.deepEqual(history.lines, [])
+  }
+  const cancel = request(second)
+  const cancelled = read(cancel)
+  await t.waitFor(() => assert.equal(held.length, 3))
+  const abort = { id, requestId: cancel.requestId }
+  assert.equal((await call('mcp/cancel', abort, project)).status, 200)
+  assert.deepEqual(await (await cancelled).json(), { code: 'mcp_cancelled' })
+  held[2]()
+  const old = read(request(initialBranchId))
+  await t.waitFor(() => assert.equal(held.length, 4))
+  const {
+    servers: [fresh],
+  } = await (
+    await call('mcp', { kind: 'refresh', id, revision: entry.revision, confirmed: true }, project)
+  ).json()
+  assert.notEqual(fresh.revision, entry.revision)
+  assert.equal(fresh.status, 'enabled')
+  assert.deepEqual(await (await old).json(), { code: 'mcp_cancelled' })
+  assert.equal((await read(first)).status, 409)
+  held[3]()
+  const revoked = read({ ...request(second), revision: fresh.revision })
+  await t.waitFor(() => assert.equal(held.length, 5))
+  await server.terminal(projectPath(b), 'read')
+  assert.deepEqual(await (await revoked).json(), { code: 'mcp_cancelled' })
+  held[4]()
+  assert.equal(api.methods().filter((x) => x === 'resources/read').length, 5)
+  assert.equal(api.methods().includes('tools/call'), false)
+})
+
+test('MCP 刷新期间撤销待批准调用，同名工具换定义后丢弃原免询许可', async (t) => {
+  let description = 'before'
+  const api = await endpoint(t, (r, res) => {
+    if (r.method !== 'tools/list') return false
+    json(
+      res,
+      reply(r, {
+        ttlMs: 0,
+        cacheScope: 'private',
+        tools: [{ ...tool, description, annotations: { readOnlyHint: true } }],
+      }),
+    )
+    return true
+  })
+  const model = capture(({ messages }) =>
+    messages.at(-1)?.role === 'tool'
+      ? frames('结束')
+      : frames('', [
+          {
+            name: 'mcp_call_tool',
+            args: { server: 'Docs', tool: tool.name, arguments: { doc: 'guide' } },
+          },
+        ]),
+  )
+  const { client, server, b } = await setup(t, undefined, model.fetch)
+  const call = await client()
+  const project = await server.terminal(projectPath(b), 'write')
+  const act = async (body: object) =>
+    (await (await call('mcp', { confirmed: true, ...body }, project)).json()).servers[0]
+  const { id } = await act({ kind: 'add', config: { ...api.target, name: 'Docs' } })
+  let row = await act({ kind: 'enable', id })
+  const policy = { default: 'ask-write', tools: {}, readOnly: [] as string[] }
+  row = await act({ kind: 'policy', id, revision: row.revision, policy })
+  const {
+    sessionId,
+    epoch,
+    initialBranchId: to,
+  } = await (await call('sessions', { name: '复核', operationId: 'create' }, project)).json()
+  const send = async (text: string) => {
+    const res = await call(
+      'sessions/' + sessionId + '/commands',
+      { sessionId, epoch, operationId: text, body: { kind: 'send', to, text } },
+      project,
+    )
+    assert.ok((await res.json()).messageId)
+  }
+  const pending = () =>
+    t.waitFor(
+      async () => {
+        const current = (await server.desktop()).spaces.find((x) => x.id === project.id)
+        const ref = current?.approvals?.[0]
+        assert.ok(ref)
+        return (await call('approvals/' + ref, undefined, project)).json()
+      },
+      { timeout: 5000 },
+    )
+  await send('before')
+  const previous = await pending()
+  row = await act({ kind: 'refresh', id, revision: row.revision })
+  assert.equal(
+    (await call('approvals', { id: previous.id, allow: true, confirmed: true }, project)).status,
+    409,
+  )
+  row = await act({
+    kind: 'policy',
+    id,
+    revision: row.revision,
+    policy: { ...policy, readOnly: [tool.name] },
+  })
+  description = 'after'
+  row = await act({ kind: 'refresh', id, revision: row.revision })
+  assert.deepEqual(row.policy.readOnly, [])
+  await send('after')
+  const fresh = await pending()
+  assert.notEqual(fresh.id, previous.id)
+  assert.equal(
+    (await call('approvals', { id: fresh.id, allow: false, confirmed: true }, project)).status,
+    200,
+  )
+  assert.equal(api.methods().includes('tools/call'), false)
 })

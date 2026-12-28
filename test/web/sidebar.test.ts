@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import type { Locator } from 'playwright-core'
 import { bench, button, click } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 
@@ -124,6 +125,103 @@ test('未选中会话同时提示执行和异常，包含隐藏分支，完成�
   assert.equal(await current.getByRole('img').count(), 0)
   await b.send({ to: branch, text: '排队' })
   await current.getByRole('img', { name: '1 个分支等待中', exact: true }).waitFor()
+})
+
+test('未选中会话和分支的长标题、活动图标与置顶按钮互不遮挡', async (t) => {
+  const hold = Promise.withResolvers<Response>()
+  const { app, window } = await bench(t, (_, i) =>
+    i === 0 ? new Response('bad', { status: 400 }) : hold.promise,
+  )
+  const name = '次日出行安排与沿线餐厅筛选及候选车次逐项复核记录'
+  const branch = 'ItineraryReviewForTheAutumnRailwayWeekend'
+  const session = await app.sessions.create({ name })
+  const from = { start: session.initialBranchId }
+  const { branchId } = await session.fork({ from, name: branch })
+  await app.sessions.create({ name: '当前项目' })
+  const p = await window(1024)
+  await p.emulateMedia({ reducedMotion: 'reduce' })
+  const row = button(p, name)
+  const child = button(p, branch)
+
+  async function visibleBox(part: Locator) {
+    const box = await part.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const nav = el.closest('.nav-items')?.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return {
+        left: r.left,
+        right: r.right,
+        visible:
+          r.width > 0 &&
+          r.height > 0 &&
+          el.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+        inside:
+          nav &&
+          r.left >= nav.left &&
+          r.right <= nav.right &&
+          r.top >= nav.top &&
+          r.bottom <= nav.bottom,
+        hit: el.closest('button')?.contains(hit),
+      }
+    })
+    assert.ok(box.visible && box.inside && box.hit, `${part} ${JSON.stringify(box)}`)
+    return box
+  }
+
+  async function checkLine(item: Locator, pin: Locator, count: number) {
+    const title = item.locator('.cut')
+    assert.ok(
+      await title.evaluate(
+        (el) => el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX !== 'visible',
+      ),
+    )
+    const text = await visibleBox(title)
+    const action = await visibleBox(pin)
+    await visibleBox(pin.locator('svg'))
+    const icons = item.getByRole('img').locator('svg')
+    assert.equal(await icons.count(), count)
+    // 警示三角叠在执行图标右下角，可能超出状态容器。
+    for (const icon of await icons.all()) {
+      const glyph = await visibleBox(icon)
+      assert.ok(text.right <= glyph.left, `${item} 标题遮挡活动图标`)
+      assert.ok(glyph.right <= action.left, `${icon} 与置顶按钮重叠 ${glyph.right - action.left}px`)
+    }
+    assert.ok((await visibleBox(item)).right <= action.left, `${item} 与置顶按钮的点击区域重叠`)
+  }
+
+  await row.waitFor()
+  await session.send({ to: from.start, text: '模拟失败' })
+  await session.idle()
+  try {
+    await session.send({ to: branchId, text: '等待回复' })
+    await row.getByRole('img', { name: '1 个分支执行中 · 1 个分支需要处理', exact: true }).waitFor()
+    await button(p, `展开会话「${name}」的分支`).press('Enter')
+    await child.getByRole('img', { name: '执行中', exact: true }).waitFor()
+    await p.keyboard.press('Tab')
+    assert.ok(await row.evaluate((el) => el === document.activeElement))
+    await p.keyboard.press('Tab')
+    const pin = button(p, `置顶会话「${name}」`)
+    assert.ok(await pin.evaluate((el) => el === document.activeElement))
+    await checkLine(row, pin, 2)
+    await p.keyboard.press('Space')
+    const pinned = button(p, `取消置顶会话「${name}」`)
+    await pinned.waitFor()
+    await child.hover()
+    const pinBranch = button(p, `置顶分支「${branch}」`)
+    await checkLine(child, pinBranch, 1)
+    await pinBranch.click()
+    const pinnedBranch = button(p, `取消置顶分支「${branch}」`)
+    await pinnedBranch.waitFor()
+
+    await p.setViewportSize({ width: 1440, height: 900 })
+    await p.getByRole('searchbox', { name: '查找会话' }).click()
+    await checkLine(row, pinned, 2)
+    await checkLine(child, pinnedBranch, 1)
+    assert.equal(await p.locator('.session-row.here').innerText(), '当前项目')
+  } finally {
+    hold.resolve(frames('完成'))
+    await session.idle()
+  }
 })
 
 test('未选中会话的手动压缩从等待转为失败，重试成功后清除会话警示', async (t) => {

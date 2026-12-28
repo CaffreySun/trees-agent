@@ -32,6 +32,11 @@ test('项目同名时显示足以区分的上级目录，普通项目仍显示�
     'server/app',
   ])
   assert.deepEqual(projectLabels(['/app', '/else/app']), ['/app', 'else/app'])
+  assert.deepEqual(projectLabels(['C:\\team\\red\\app', 'D:\\team\\blue\\app', 'D:\\Atlas Web']), [
+    'red/app',
+    'blue/app',
+    'Atlas Web',
+  ])
 })
 
 test('草稿基于分支隔离，发送后继续写下一条。断线只查回执，迟到的结果不会清除新草稿', () => {

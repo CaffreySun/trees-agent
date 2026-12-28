@@ -641,6 +641,45 @@ test('排序只随创建、发送、分叉、压缩、改名、归档和恢复�
   assert.equal(f.packets.length, 1)
 })
 
+test('目录重开后只读分支摘要，查看和置顶不占用会话，也不泄露队列正文', async (t) => {
+  const options = env(t)
+  let app = await openTrees(options)
+  t.after(() => app.close())
+  const a = await app.sessions.create({ name: '多线验证' })
+  const branch = a.initialBranchId
+  const { branchId } = await a.fork({ from: { start: branch }, name: '复核' })
+  await a.control({ kind: 'stop', branch, guard: await a.guard(branch, 'stop') })
+  await a.send({ to: branch, text: '队列中的正文仅在会话内可见' })
+  const live = (await app.sessions.list()).items[0]
+  assert.equal(live.branches?.[0].state, 'stopped')
+  assert.equal(live.branches?.[0].pending, true)
+  assert.equal(live.branches?.[0].attention, false)
+  assert.equal(live.branches?.[1].name, '复核')
+  assert.doesNotMatch(JSON.stringify(live), /队列中的正文/)
+  await app.close()
+  app = await openTrees(options)
+  const read = async () => (await app.sessions.list()).items[0]
+  const cold = await read()
+  assert.deepEqual(cold.branches, live.branches)
+  await app.sessions.pin({ id: a.id, revision: cold.revision, branch: branchId, pinned: true })
+  assert.deepEqual((await read()).pinnedBranches, [branchId])
+  const other = await openTrees(options)
+  try {
+    const opened = await other.sessions.open(a.id)
+    await opened.control({
+      kind: 'rename',
+      branch: branchId,
+      name: '复核完成',
+      guard: await opened.guard(branchId, 'rename'),
+    })
+    assert.equal((await read()).branches?.[1].name, '复核完成')
+    await assert.rejects(app.sessions.open(a.id), /session_busy/)
+  } finally {
+    await other.close()
+  }
+  assert.equal((await read()).branches?.[1].name, '复核完成')
+})
+
 test('置顶是目录偏好，重开和归档后保留，不改变活动时间、会话内容或请求重放结果', async (t) => {
   const options = env(t)
   let app = await openTrees(options)

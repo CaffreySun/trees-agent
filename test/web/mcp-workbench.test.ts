@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { type TestContext, test } from 'node:test'
 import type { Page } from 'playwright-core'
 import type { McpChange, McpContentRequest, McpOAuthRequest, McpServer } from '../../src/protocol/mcp.ts'
 import { bench, branchHeading, button, click } from '../support/browser.ts'
@@ -866,3 +866,71 @@ test('撤销资源请求后切换分支，迟到结果、错误目标和过期�
   assert.equal(await message(p).inputValue(), '保留甲')
   assert.equal(provider.packets.length, 0)
 })
+
+async function disableFiltered(t: TestContext, first: 'GET' | 'POST', moved: boolean) {
+  const service = await endpoint(t)
+  const { window, app } = await bench(t, undefined, { projectAccess: 'trusted' })
+  const {
+    servers: [server],
+  } = await app.mcp.change({
+    kind: 'add',
+    scope: 'global',
+    confirmed: true,
+    config: { name: '资料库', ...service.target },
+  })
+  await app.mcp.change({ kind: 'enable', id: server.id, confirmed: true })
+  const p = await window(1180)
+  await settings(p)
+  await button(p, '停用').waitFor()
+  await p.setViewportSize({ width: 320, height: 710 })
+  const search = p.getByRole('searchbox', { name: '搜索服务或工具' })
+  await search.fill('readDoc')
+  const tab = button(p, 'MCP')
+  const ready = button(p, '添加服务').and(p.locator(':enabled'))
+  const empty = p.getByText('没有匹配项')
+  const reading = Promise.withResolvers<void>()
+  const disabled = Promise.withResolvers<number>()
+  const read = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<void>()
+  // The host commits the disable and notifies the page. Hold both the reply
+  // and the resulting reads until the two requests actually overlap.
+  await p.route('**/v1/mcp', async (route) => {
+    if (route.request().method() === 'GET') {
+      reading.resolve()
+      await read.promise
+      return route.continue()
+    }
+    const response = await route.fetch()
+    disabled.resolve(response.status())
+    await reply.promise
+    await route.fulfill({ response })
+  })
+  const target = moved ? tab : search
+  try {
+    await click(p, '停用')
+    assert.equal(await disabled.promise, 200)
+    await reading.promise
+    assert.equal(app.mcp.view().servers[0].status, 'disabled')
+    if (first === 'POST') {
+      reply.resolve()
+      await ready.waitFor()
+      assert.equal(await empty.count(), 0)
+    }
+    if (moved) await tab.focus()
+    read.resolve()
+    await empty.waitFor()
+    assert.ok(await target.evaluate((el) => el.matches(':focus')))
+  } finally {
+    read.resolve()
+    reply.resolve()
+  }
+  await ready.waitFor()
+  assert.ok(await target.evaluate((el) => el.matches(':focus')))
+  assert.deepEqual(service.methods(), ['server/discover', 'tools/list'])
+}
+
+for (const first of ['GET', 'POST'] as const) {
+  test(`停用后筛选结果消失时搜索框立即获焦（${first} 先返回）`, (t) => disableFiltered(t, first, false))
+  test(`停用后筛选结果消失时保留用户移到页签的焦点（${first} 先返回）`, (t) =>
+    disableFiltered(t, first, true))
+}

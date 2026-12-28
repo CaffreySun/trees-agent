@@ -861,7 +861,9 @@ test('策略按项目和工具核对，未知操作逐次询问，策略变更�
       ['ask', 'denied'],
     ],
   )
-  assert.equal(reopened.mcp.view().servers[0].policy?.default, 'ask')
+  const [inactive] = reopened.mcp.view().servers
+  assert.equal(inactive.status, 'disabled')
+  assert.equal(inactive.policy?.default, 'deny')
 })
 
 test('按服务和关键词筛选后再分页，禁用工具不进入清单', async (t) => {
@@ -958,6 +960,14 @@ test('重开项目只恢复同一目标且定义未变的工具权限，新工�
     tools: { replace: 'ask', denied: 'deny', additional: 'ask' },
     readOnly: [],
   })
+  await next.mcp.change({ id, kind: 'disable', confirmed: true })
+  const [keep] = tools
+  tools[0] = { ...keep, description: 'changed during test' }
+  const tested = await next.mcp.change({ id, kind: 'test', confirmed: true })
+  assert.equal(tested.servers[0].policy?.tools.keep, 'ask')
+  tools[0] = keep
+  await enable(next, id)
+  assert.equal(next.mcp.view().servers[0].policy?.tools.keep, 'ask')
   assert.equal(api.methods().includes('tools/call'), false)
 })
 
@@ -1087,4 +1097,102 @@ test('全局定义删除覆盖已关闭项目，停用、解锁与忘记只影�
   await reopened.mcp.change({ ...unlock, id: keep, revision: retained.revision, passphrase })
   await enable(reopened, keep)
   assert.equal(api.calls.length, 0)
+})
+
+test('读取原版项目清单后逐项编辑，保留旧定义并向本地进程传递选定目录和环境', async (t) => {
+  const api = await books(t, () => 'ok')
+  const { open, workspace, dataDir, provider } = setup(t, (_message, i) =>
+    i
+      ? frames('完成')
+      : frames('', [
+          {
+            name: 'mcp_call_tool',
+            args: { server: 'local', tool: 'readDoc', arguments: { doc: 'env' } },
+          },
+        ]),
+  )
+  const first = await open()
+  await add(first, api.url)
+  await first.close()
+  const filename = readdirSync(dataDir).find((file) => /^mcp-.*\.json$/.test(file))
+  assert.ok(filename)
+  const path = join(dataDir, filename)
+  const old = { id: randomUUID(), config: { name, transport: 'http', url: api.url } }
+  const script = fileURLToPath(new URL('../support/mcp-client-server.ts', import.meta.url))
+  const local = {
+    id: randomUUID(),
+    config: {
+      name: 'local',
+      transport: 'stdio',
+      command: process.execPath,
+      args: [script, 'trace.json'],
+    },
+  }
+  writeFileSync(path, JSON.stringify([old, local]))
+  const a = await open(workspace, true)
+  assert.deepEqual(
+    a.mcp.view().servers.map((s) => [s.id, s.scope, s.status]),
+    [
+      [old.id, 'project', 'disabled'],
+      [local.id, 'project', 'disabled'],
+    ],
+  )
+  assert.deepEqual(api.methods, [])
+  await enable(a, old.id)
+  const variable = (value: string) => {
+    const name = 'TREES_' + randomUUID().replaceAll('-', '')
+    process.env[name] = value
+    t.after(() => {
+      delete process.env[name]
+    })
+    return { kind: 'env', name }
+  }
+  const env = {
+    EXAMPLE_KEY: { kind: 'secret' },
+    EXAMPLE_OPTION: { kind: 'literal', value: 'plain' },
+    HEADLESS: variable('1'),
+    LANG: variable('en'),
+  }
+  const {
+    servers: [unchanged, updated],
+  } = await a.mcp.change({
+    kind: 'edit',
+    id: local.id,
+    confirmed: true,
+    config: { ...local.config, cwd: workspace, env },
+  })
+  assert.equal(unchanged.id, old.id)
+  assert.equal(unchanged.status, 'enabled')
+  assert.notEqual(updated.id, local.id)
+  // A secret matching the JSON-RPC version must block even the discovery reply.
+  const rejected = await a.mcp.change({
+    kind: 'test',
+    id: updated.id,
+    confirmed: true,
+    secrets: { EXAMPLE_KEY: '0' },
+  })
+  assert.equal(rejected.servers[1].error, 'mcp_invalid_response')
+  const secret = 'synthetic-' + randomUUID()
+  const started = await a.mcp.change({
+    kind: 'enable',
+    id: updated.id,
+    confirmed: true,
+    secrets: { EXAMPLE_KEY: secret },
+  })
+  assert.equal(started.servers[1].status, 'enabled')
+  const session = await a.sessions.create({ name: '环境' })
+  const branch = session.initialBranchId
+  await session.send({ to: branch, text: '查询' })
+  const [ask] = await pending(t, a)
+  a.mcp.approvals.decide(ask.id, true)
+  await session.idle()
+  const history = await session.history({ current: branch })
+  const [call] = history.flatMap((row) => row.calls ?? [])
+  assert.equal(call.state, 'done')
+  assert.ok(call.text)
+  const result = JSON.parse(call.text)
+  assert.equal(result.cwd, workspace)
+  for (const key of Object.keys(env)) assert.ok(result.keys.includes(key))
+  assert.ok(!readFileSync(path, 'utf8').includes(secret))
+  assert.ok(!JSON.stringify([started, history, provider.packets]).includes(secret))
 })

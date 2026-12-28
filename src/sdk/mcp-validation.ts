@@ -1,28 +1,12 @@
-import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import { requireThat } from '../core/ledger.ts'
-import { mcpEndpoint, mcpName, sensitiveArgument } from '../policy/mcp.ts'
-import type { McpChange, McpOAuthRequest } from '../protocol/mcp.ts'
+import { isMcpConfig, mcpEndpoint } from '../policy/mcp.ts'
+import type { McpChange, McpConfig, McpOAuthRequest } from '../protocol/mcp.ts'
 
-const name = z.string().refine(mcpName)
 const visible = z.string().regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]*$/u)
-const argument = visible.refine((text) => !sensitiveArgument(text))
-const local = z.strictObject({
-  name,
-  transport: z.literal('stdio'),
-  command: argument
-    .min(1)
-    .max(1024)
-    .refine((text) => text === text.trim() && (isAbsolute(text) || /^[\w][\w.+-]*$/.test(text))),
-  args: z.array(argument.max(2048)).max(64),
-})
-const remote = z.strictObject({
-  name,
-  transport: z.literal('http'),
-  url: z.string().refine(mcpEndpoint),
-  legacySse: z.literal(true).optional(),
-})
-export const configSchema = z.discriminatedUnion('transport', [local, remote])
+export const configSchema = z
+  .custom<McpConfig>(isMcpConfig)
+  .transform((config) => structuredClone(config))
 const scope = z.enum(['project', 'global'])
 const id = z.uuidv4()
 const confirmed = z.literal(true)

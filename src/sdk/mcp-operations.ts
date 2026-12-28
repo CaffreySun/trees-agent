@@ -10,6 +10,7 @@ import type { McpBinding, McpCredentialStore } from './mcp-runtime.ts'
 import { cancelRequest, checked, contentRequest } from './mcp-validation.ts'
 
 const errors = new Set([
+  'mcp_busy',
   'mcp_timeout',
   'mcp_connection_failed',
   'mcp_disconnected',

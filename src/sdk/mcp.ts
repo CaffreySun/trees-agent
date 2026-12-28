@@ -1,19 +1,22 @@
+import { join } from 'node:path'
 import type { Turn } from '../core/index.ts'
 import { fingerprint, id as newId, requireThat, TreesError } from '../core/ledger.ts'
 import type { Locale } from '../i18n/types.ts'
 import { approvalQueue } from '../policy/project-access.ts'
 import type { McpConfig, McpCredentials, McpPolicy, McpServer, McpView } from '../protocol/mcp.ts'
 import { connectMcp, type McpClient } from './mcp-client.ts'
+import { exportMcpConfigs, parseMcpImport } from './mcp-config.ts'
 import { forgetRemovedMcpTarget, mcpCredentials } from './mcp-credentials.ts'
 import { mcpAuthorization, mcpContent, safeCode } from './mcp-operations.ts'
 import { defaultPolicy, mcpPolicies } from './mcp-policies.ts'
 import type { McpBinding } from './mcp-runtime.ts'
 import { type McpEntry, mcpSettings } from './mcp-settings.ts'
 import { type EnabledMcp, mcpSchemas, mcpTools, reviewTools } from './mcp-tools.ts'
+import type { McpTransport } from './mcp-transport.ts'
 import { HttpTransport } from './mcp-transport-http.ts'
 import { SseTransport } from './mcp-transport-sse.ts'
-import { StdioTransport } from './mcp-transport-stdio.ts'
-import { checkedAction, checkedOAuth } from './mcp-validation.ts'
+import { isMcpNpx, prepareMcpStdio } from './mcp-transport-stdio.ts'
+import { checked, checkedAction, checkedOAuth, exportRequest, importRequest } from './mcp-validation.ts'
 
 type Status = Pick<McpServer, 'status' | 'tools' | 'error' | 'catalog' | 'preparing'>
 type Connection = {
@@ -105,8 +108,10 @@ export function projectMcp(options: {
     return item
   }
   function view(): McpView {
+    const rows = list()
+    const saved = policies.check()
     return structuredClone({
-      servers: list().map((item) => {
+      servers: rows.map((item) => {
         const { id, config, scope, overrides, shadowedBy } = item
         return {
           id,
@@ -116,11 +121,31 @@ export function projectMcp(options: {
           shadowedBy,
           revision: revision(item),
           auth: login.view(item),
-          policy: links.get(id)?.enabled?.policy ?? defaultPolicy(),
+          policy:
+            links.get(id)?.enabled?.policy ?? policies.saved(item, saved)?.policy ?? defaultPolicy(),
           ...(statuses.get(id) ?? { status: 'disabled' as const, tools: [] }),
         }
       }),
     })
+  }
+  function preview(input: unknown) {
+    const rows = list()
+    const { scope, text } = checked(importRequest, input)
+    const preview = parseMcpImport(text)
+    for (const row of preview.items) {
+      if (row.config) Object.assign(row, settings.conflicts(scope, row.config, rows))
+    }
+    return preview
+  }
+  function exportDefinitions(input: unknown) {
+    const rows = list()
+    const { ids, format } = checked(exportRequest, input)
+    const configs = ids.map((id) => {
+      const row = rows.find((item) => item.id === id)
+      requireThat(row, 'mcp_unavailable')
+      return row.config
+    })
+    return { text: exportMcpConfigs(configs, format) }
   }
   function invalidate(item: McpBinding, removed: boolean) {
     const task = stop(item.id)
@@ -212,6 +237,7 @@ export function projectMcp(options: {
       requireThat(!target(id).shadowedBy, 'stale_mcp')
     }
     let client: McpClient | undefined
+    let transport: McpTransport | undefined
     try {
       // Reserve the attempt before waiting so disable also cancels queued attempts.
       if (closing) await closing
@@ -220,13 +246,38 @@ export function projectMcp(options: {
       const runtime = await credentials.resolve(item, input, signal)
       signal.throwIfAborted()
       verifyTarget()
-      const http = { ...runtime, verify: verifyTarget }
-      const transport =
-        config.transport === 'stdio'
-          ? new StdioTransport(config.command, config.args)
-          : config.legacySse
-            ? new SseTransport(config.url, http)
-            : new HttpTransport(config.url, http)
+      if (config.transport === 'stdio') {
+        const npx = isMcpNpx(config.command)
+        if (npx) {
+          statuses.set(id, { status: 'connecting', tools: [], preparing: true })
+          notify()
+        }
+        // Package installation has its own deadline. Discovery starts only after preparation.
+        signal = controller.signal
+        transport = await prepareMcpStdio(
+          config.command,
+          config.args,
+          {
+            cwd: config.cwd,
+            env: runtime.env,
+            checkEcho: runtime.checkEcho,
+            verify: verifyTarget,
+            npmCache: npx ? join(options.data, 'mcp-npm-cache') : undefined,
+          },
+          signal,
+        )
+        signal.throwIfAborted()
+        verifyTarget()
+        if (npx) {
+          statuses.set(id, { status: 'connecting', tools: [] })
+          notify()
+        }
+      } else {
+        const http = { ...runtime, verify: verifyTarget }
+        transport = config.legacySse
+          ? new SseTransport(config.url, http)
+          : new HttpTransport(config.url, http)
+      }
       signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
       client = await connectMcp(transport, {
         signal,
@@ -238,6 +289,9 @@ export function projectMcp(options: {
       if (test) {
         const tools = reviewTools(config.name, client.tools)
         const catalog = client.catalog
+        // A test can be the first discovery that sees a changed definition.
+        // A later reconnect must not revive the old automatic grant.
+        policies.restore(item, client.tools, list())
         await client.close()
         client = undefined
         signal.throwIfAborted()
@@ -251,7 +305,7 @@ export function projectMcp(options: {
     } catch (error) {
       if (links.get(id) === link) void stop(id, safeCode(error, signal, 'mcp_connection_failed'))
     } finally {
-      if (client && !link.enabled) await client.close().catch(() => {})
+      if (!link.enabled) await (client ?? transport)?.close().catch(() => {})
     }
   }
   function checkTarget(config: McpConfig) {
@@ -334,6 +388,8 @@ export function projectMcp(options: {
   return {
     view,
     change,
+    preview,
+    export: exportDefinitions,
     oauth,
     async content(input: unknown) {
       access()

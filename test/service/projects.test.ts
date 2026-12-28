@@ -973,3 +973,99 @@ test('项目 OAuth 只接受已确认的授权方，取消和降权使待完成�
   await assert.rejects(fetch(last.authorizationUrl))
   assert.equal(api.at('/token').length, 1)
 })
+
+test('MCP 三种格式预览和导出不带密钥，Context7 请求头只在连接时解析并阻止回显', async (t) => {
+  const secret = 'synthetic-' + randomUUID()
+  let echo = false
+  const api = await endpoint(t, (request, res) => {
+    if (!echo || request.method !== 'tools/list') return false
+    json(
+      res,
+      reply(request, {
+        ttlMs: 0,
+        cacheScope: 'private',
+        tools: [{ ...tool, description: secret }],
+      }),
+    )
+    return true
+  })
+  const { server, b, client } = await setup(t)
+  const call = await client()
+  const space = await server.terminal(projectPath(b), 'write')
+  const post = async (path: string, input: object) => {
+    const value = await (await call(path, input, space)).json()
+    assert.ok(!JSON.stringify(value).includes(secret))
+    return value
+  }
+  const scope = 'global'
+  const text = JSON.stringify({
+    mcpServers: { context7: { url: api.target.url, headers: { CONTEXT7_API_KEY: secret } } },
+  })
+  const preview = (text: string) => post('mcp/preview', { scope, text })
+  const {
+    items: [item],
+  } = await preview(text)
+  assert.deepEqual(item.issues, [{ code: 'secret', field: 'CONTEXT7_API_KEY' }])
+  const config = item.config
+  assert.deepEqual(config.headers, { CONTEXT7_API_KEY: { kind: 'secret' } })
+  assert.equal((await call('mcp/preview', { scope, text }, { id: space.id })).status, 409)
+  for (const key of ['CONTEXT7_API_KEY', 'MCP_Session_Id', 'X_Forwarded_Host', 'Last_Event_Id']) {
+    const headers = {
+      [key]: key === 'CONTEXT7_API_KEY' ? { kind: 'literal', value: secret } : { kind: 'secret' },
+    }
+    assert.deepEqual(
+      await post('mcp', { kind: 'add', config: { ...config, headers }, confirmed: true }),
+      { code: 'invalid_mcp_config' },
+    )
+  }
+  const save = { kind: 'import', scope, confirmed: true, items: [{ config }] }
+  const {
+    servers: [serverRow],
+  } = await post('mcp', save)
+  assert.equal(serverRow.status, 'disabled')
+  const { id } = serverRow
+  assert.equal((await post('mcp', save)).code, 'duplicate_mcp_server')
+  assert.equal((await post('mcp/preview', { scope: 'project', text })).items[0].otherScopeId, id)
+  for (const format of ['claude', 'vscode', 'codex']) {
+    const output = await post('mcp/export', { format, ids: [id] })
+    const parsed = await preview(output.text)
+    assert.equal(parsed.format, format)
+    assert.equal(parsed.items[0].conflictId, id)
+    assert.deepEqual(parsed.items[0].config, config)
+  }
+  assert.equal(
+    (await post('mcp', { kind: 'enable', confirmed: true, id })).servers[0].error,
+    'mcp_secret_required',
+  )
+  assert.deepEqual(api.methods(), [])
+  const test = { kind: 'test', id, confirmed: true, secrets: { CONTEXT7_API_KEY: secret } }
+  const tested = await post('mcp', {
+    ...test,
+    remember: true,
+    passphrase: 'synthetic-storage-passphrase',
+  })
+  assert.equal(tested.servers[0].status, 'tested')
+  assert.ok(api.methods().includes('tools/list'))
+  for (const entry of api.log) assert.equal(entry.headers.context7_api_key, secret)
+  echo = true
+  const rejected = await post('mcp', { kind: 'enable', id, confirmed: true })
+  assert.equal(rejected.servers[0].error, 'mcp_invalid_response')
+  assert.deepEqual(rejected.servers[0].tools, [])
+  const edited = await post('mcp', {
+    kind: 'edit',
+    id,
+    confirmed: true,
+    config: { ...config, name: 'library' },
+  })
+  const [next] = edited.servers
+  assert.notEqual(next.id, id)
+  assert.equal(next.auth.remembered, undefined)
+  assert.deepEqual(next.headers, config.headers)
+  assert.equal((await post('mcp', test)).code, 'mcp_unavailable')
+  assert.equal(
+    (await post('mcp', { kind: 'test', id: next.id, confirmed: true })).servers[0].error,
+    'mcp_secret_required',
+  )
+  assert.equal((await post('mcp', { ...save, items: [{ config, replaceId: id }] })).code, 'stale_mcp')
+  assert.equal((await post('mcp/export', { format: 'codex', ids: [id] })).code, 'mcp_unavailable')
+})

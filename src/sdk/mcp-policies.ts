@@ -72,9 +72,13 @@ export function mcpPolicies(data: string, identity: string, check: () => void) {
     snapshot = text + '\n'
     cached = next
   }
+  function saved(target: McpBinding, policies = list()) {
+    const row = policies.find((x) => x.id === target.id)
+    if (row?.target === fingerprint([identity, target.id, target.config])) return row
+  }
   function restore(target: McpBinding, tools: McpTool[], active: McpBinding[]) {
-    const row = list().find((x) => x.id === target.id)
-    if (!row || row.target !== fingerprint([identity, target.id, target.config])) return defaultPolicy()
+    const row = saved(target)
+    if (!row) return defaultPolicy()
     const same = new Set(
       tools.filter((tool) => row.tools[tool.name] === fingerprint(tool)).map((x) => x.name),
     )
@@ -96,5 +100,5 @@ export function mcpPolicies(data: string, identity: string, check: () => void) {
     save(target, tools, policy, active)
     return policy
   }
-  return { check: list, save, restore }
+  return { check: list, save, saved, restore }
 }

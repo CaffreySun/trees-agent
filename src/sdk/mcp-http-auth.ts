@@ -1,4 +1,5 @@
 import { requireThat, TreesError } from '../core/ledger.ts'
+import { mcpHeaderName } from '../policy/mcp.ts'
 import type { McpHttpOptions } from './mcp-runtime.ts'
 
 export function validToken(value: string) {
@@ -33,17 +34,11 @@ export function echoGuard() {
   }
 }
 
-const reserved =
-  /^(?:mcp-|proxy-|sec-|access-control-|x-forwarded-|(?:accept|accept-encoding|authorization|connection|content-length|content-type|cookie|expect|forwarded|host|keep-alive|origin|referer|te|trailer|transfer-encoding|upgrade|via)$)/i
-
 export function validHeaders(fields: Record<string, string>) {
   const used = new Set<string>()
   for (const [key, value] of Object.entries(fields)) {
     const name = key.toLowerCase()
-    requireThat(
-      /^[a-z0-9][a-z0-9_-]{0,126}$/i.test(key) && !reserved.test(key) && !used.has(name),
-      'invalid_mcp_config',
-    )
+    requireThat(mcpHeaderName(key) && !used.has(name), 'invalid_mcp_config')
     requireThat(
       typeof value === 'string' &&
         value.length <= 8192 &&

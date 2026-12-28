@@ -1,5 +1,5 @@
 import { Download, Globe, LoaderCircle, Pencil, Plus, RefreshCw, Terminal, Upload } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { McpChange, McpServer, McpView } from '../protocol/mcp.ts'
 import { describe } from './client.ts'
 import { useT } from './i18n.tsx'
@@ -12,6 +12,21 @@ import { ExportServers, ImportServers } from './McpTransfer.tsx'
 import { Icon, lastName, useDialogs, useSite } from './ui.tsx'
 
 type Pending = { id: string; kind: McpChange['kind'] }
+
+// When an action removes its own trigger, the browser cannot restore focus
+// after the nested dialog closes. Leave any focus the user moved alone.
+function ServerDialog({ origin, children }: { origin: HTMLElement | null; children: ReactNode }) {
+  useEffect(() => {
+    const settings = origin?.closest('dialog')
+    return () => {
+      if (document.activeElement !== document.body) return
+      if (origin?.isConnected) origin.focus()
+      else settings?.querySelector<HTMLElement>('.mcp-search, .mcp-add')?.focus()
+    }
+  }, [origin])
+  return children
+}
+
 function Server({
   server,
   servers,
@@ -30,7 +45,7 @@ function Server({
   saved: (result: McpView) => void
 }) {
   const tr = useT()
-  const { open } = useDialogs()
+  const dialogs = useDialogs()
   const { space, online } = useSite()
   const local = server.transport === 'stdio'
   const busy = pending?.id === server.id && (pending.kind === 'test' || pending.kind === 'enable')
@@ -44,6 +59,8 @@ function Server({
   const denied = !!server.shadowedBy || (local && !space.allowShell)
   const { revision, id } = server
   const section = useRef<HTMLElement>(null)
+  const open = (dialog: ReactNode) =>
+    dialogs.open(<ServerDialog origin={section.current}>{dialog}</ServerDialog>)
   const acted = useRef(false)
   // Testing replaces the button that opened the dialog. Keep keyboard navigation
   // on the same server unless the user has already moved elsewhere.
@@ -311,7 +328,7 @@ export function McpSettings() {
           <div className="row wrap">
             <button
               type="button"
-              className="primary"
+              className="primary mcp-add"
               disabled={!ready}
               onClick={() =>
                 open(

@@ -344,6 +344,12 @@ test('HTTP 在发现阶段拒绝会混淆审批目标的工具名', async (t) =>
     ' read',
     'read ',
     'read\u00a0',
+    'A\ud800',
+    'A\udfff',
+    'A\u034f',
+    'A\u3164',
+    'A\ufe0f',
+    'A\u{e0100}',
   ]) {
     const { target, methods } = await endpoint(t, (r, res) => {
       if (r.method !== 'tools/list') return false
@@ -353,14 +359,58 @@ test('HTTP 在发现阶段拒绝会混淆审批目标的工具名', async (t) =>
     let outcome = 'accepted'
     try {
       const client = await connectMcp(target, options())
-      await client.close()
+      try {
+        await client.call(name, {}, signal())
+      } finally {
+        await client.close()
+      }
     } catch (error) {
       assert.ok(error instanceof TreesError)
       outcome = error.code
     }
-    assert.equal(outcome, 'mcp_invalid_response')
     assert.deepEqual(methods(), ['server/discover', 'tools/list'])
+    assert.equal(outcome, 'mcp_invalid_response')
   }
+})
+
+test('HTTP 拒绝无法按原值写入参数头的字符串，中文和 emoji 在请求头与正文中一致', async (t) => {
+  const name = '查询😀'
+  const properties = {
+    ...tool.inputSchema.properties,
+    filter: { type: 'object', properties: { id: { type: 'string', 'x-mcp-header': 'id' } } },
+    other: { type: 'string' },
+  }
+  const { target, log, methods } = await endpoint(t, (r, res) => {
+    if (r.method !== 'tools/list') return false
+    const tools = [{ name, inputSchema: { type: 'object', properties } }]
+    json(res, reply(r, { ttlMs: 0, cacheScope: 'private', tools }))
+    return true
+  })
+  const client = await connectMcp(target, options())
+  t.after(() => client.close())
+  const outcomes = []
+  for (const args of [{ doc: 'X\ud800' }, { filter: { id: 'X\udfff' } }]) {
+    try {
+      await client.call(name, args, signal())
+      outcomes.push('sent')
+    } catch (error) {
+      assert.ok(error instanceof TreesError)
+      outcomes.push(error.code)
+    }
+  }
+  assert.deepEqual(methods(), ['server/discover', 'tools/list'])
+  assert.deepEqual(outcomes, ['mcp_call_failed', 'mcp_call_failed'])
+
+  const args = { doc: '资料😀', filter: { id: 'Z\u034f' }, other: 'X\ud800' }
+  assert.deepEqual(await client.call(name, args, signal()), { text: 'doc 资料😀' })
+  assert.deepEqual(methods(), ['server/discover', 'tools/list', 'tools/call'])
+  const { request, headers } = log[2]
+  assert.equal(request.params?.name, name)
+  assert.deepEqual(request.params?.arguments, args)
+  const encoded = (value: string) => '=?base64?' + Buffer.from(value).toString('base64') + '?='
+  assert.equal(headers['mcp-name'], encoded(name))
+  assert.equal(headers['mcp-param-doc'], encoded(args.doc))
+  assert.equal(headers['mcp-param-id'], encoded(args.filter.id))
 })
 
 test('HTTP 按已确认的原名和嵌套参数调用，修改公开清单不能更换工具和参数头', async (t) => {

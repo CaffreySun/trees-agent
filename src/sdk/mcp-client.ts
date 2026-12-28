@@ -56,10 +56,27 @@ function failure(error: unknown, signal: AbortSignal, source: AbortSignal, fallb
   return new TreesError(fallback)
 }
 
+// The SDK mirrors annotated properties as UTF-8 HTTP fields. A lone surrogate
+// survives JSON escaping but would become U+FFFD in the header.
+function checkHeaderValues(schema: unknown, value: unknown) {
+  if (!schema || typeof schema !== 'object') return
+  if (typeof value === 'string' && 'x-mcp-header' in schema)
+    requireThat(value.isWellFormed(), 'mcp_call_failed')
+  if (!value || typeof value !== 'object' || !('properties' in schema)) return
+  const { properties } = schema
+  if (!properties || typeof properties !== 'object') return
+  for (const [key, child] of Object.entries(properties)) {
+    if (Object.hasOwn(value, key)) checkHeaderValues(child, Reflect.get(value, key))
+  }
+}
+
 function resultText(result: Awaited<ReturnType<Client['callTool']>>) {
   const parts = result.content.flatMap((block) => (block.type === 'text' ? [block.text] : []))
   if (result.structuredContent !== undefined) parts.push(JSON.stringify(result.structuredContent))
   const text = parts.join('\n')
+  if (!text.trim() && result.content.some((block) => block.type !== 'text')) {
+    return { text: 'Trees does not support MCP results with only non-text content.', isError: true }
+  }
   const truncated = Buffer.byteLength(text) > maxTextBytes
   return {
     text: truncated
@@ -117,10 +134,16 @@ export async function connectMcp(
     if (transport.failure) throw transport.failure
     requireThat(tools.length <= 256, invalid)
     for (const { name, description, inputSchema } of tools) {
+      // Approval and execution must use the same identifier. Never normalize a server's name.
       requireThat(
-        name.trim() && name.length <= 128 && !definitions.has(name) && inputSchema.type === 'object',
+        name.length > 0 &&
+          name.length <= 128 &&
+          name === name.trim() &&
+          name.isWellFormed() &&
+          !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(name),
         invalid,
       )
+      requireThat(!definitions.has(name) && inputSchema.type === 'object', invalid)
       const tool = { name, ...(description !== undefined && { description }), inputSchema }
       definitions.set(name, tool)
     }
@@ -144,9 +167,12 @@ export async function connectMcp(
       active++
       try {
         signal.throwIfAborted()
+        const snapshot = structuredClone(args)
+        if (transport instanceof HttpTransport && sdk.getProtocolEra() === 'modern')
+          checkHeaderValues(toolDefinition.inputSchema, snapshot)
         // An explicit snapshot disables the SDK's automatic header-mismatch replay.
         const result = await sdk.callTool(
-          { name, arguments: structuredClone(args) },
+          { name, arguments: snapshot },
           { toolDefinition, signal, timeout: callTimeout },
         )
         signal.throwIfAborted()

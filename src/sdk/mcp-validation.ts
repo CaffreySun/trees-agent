@@ -4,9 +4,7 @@ import { isMcpConfig, mcpEndpoint } from '../policy/mcp.ts'
 import type { McpChange, McpConfig, McpOAuthRequest } from '../protocol/mcp.ts'
 
 const visible = z.string().regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]*$/u)
-export const configSchema = z
-  .custom<McpConfig>(isMcpConfig)
-  .transform((config) => structuredClone(config))
+const configSchema = z.custom<McpConfig>(isMcpConfig).transform((config) => structuredClone(config))
 const scope = z.enum(['project', 'global'])
 const id = z.uuidv4()
 const confirmed = z.literal(true)

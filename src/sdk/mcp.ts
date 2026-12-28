@@ -101,9 +101,10 @@ export function projectMcp(options: {
     revisions.set(id, newId())
     notify()
   }
-  function target(id: string, expected?: string) {
+  function target(id: string, expected?: string, repair = false) {
     const item = list().find((row) => row.id === id)
     requireThat(item, 'mcp_unavailable')
+    requireThat(!item.invalidDefinition || repair, 'invalid_mcp_config')
     requireThat(expected === undefined || revision(item) === expected, 'stale_mcp')
     return item
   }
@@ -113,13 +114,16 @@ export function projectMcp(options: {
     return structuredClone({
       servers: rows.map((item) => {
         const { id, config, scope, overrides, shadowedBy } = item
+        const definition = { id, ...config, scope, overrides, shadowedBy, revision: revision(item) }
+        if (item.invalidDefinition)
+          return {
+            ...definition,
+            invalidDefinition: true as const,
+            status: 'disabled' as const,
+            tools: [],
+          }
         return {
-          id,
-          ...config,
-          scope,
-          overrides,
-          shadowedBy,
-          revision: revision(item),
+          ...definition,
           auth: login.view(item),
           policy:
             links.get(id)?.enabled?.policy ?? policies.saved(item, saved)?.policy ?? defaultPolicy(),
@@ -143,6 +147,7 @@ export function projectMcp(options: {
     const configs = ids.map((id) => {
       const row = rows.find((item) => item.id === id)
       requireThat(row, 'mcp_unavailable')
+      requireThat(!row.invalidDefinition, 'invalid_mcp_config')
       return row.config
     })
     return { text: exportMcpConfigs(configs, format) }
@@ -345,7 +350,11 @@ export function projectMcp(options: {
       list()
       await settings.apply(action.scope ?? 'project', items)
     } else {
-      const item = target(action.id, 'revision' in action ? action.revision : undefined)
+      const item = target(
+        action.id,
+        'revision' in action ? action.revision : undefined,
+        action.kind === 'edit' || action.kind === 'remove',
+      )
       if (action.kind === 'edit') {
         checkTarget(action.config)
         await settings.apply(item.scope, [action], item.id)

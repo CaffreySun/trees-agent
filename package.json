@@ -49,10 +49,12 @@
     "test": "node scripts/test.mjs business",
     "test:service": "node scripts/test.mjs service",
     "test:integration": "node scripts/test.mjs integration",
+    "verify:fix": "node scripts/verify-fix.mjs",
+    "test:workflow": "node --test test/workflow/*.test.mjs",
     "test:model:web": "npm run typecheck && npm run build && node scripts/test.mjs live-web",
     "test:model": "npm run typecheck && node scripts/test.mjs model",
     "test:design": "node --test docs/verification/business.test.mjs && node docs/verification/protocol.check.ts && node docs/verification/coverage.mjs",
-    "check": "npm run typecheck && npm run lint && npm test",
+    "check": "npm run typecheck && npm run lint && npm test && npm run test:workflow",
     "prepack": "npm run build",
     "test:package": "node --test test/package/install.test.ts"
   },

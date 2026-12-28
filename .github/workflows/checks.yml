@@ -50,6 +50,7 @@ jobs:
           node-version: '24.x'
           package-manager-cache: false
       - run: node --test test/release/*.test.mjs
+      - run: npm run test:workflow
       - name: Prepare candidate before all tests
         id: plan
         if: inputs.channel

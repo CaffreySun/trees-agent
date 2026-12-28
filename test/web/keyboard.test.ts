@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { bench, button } from '../support/browser.ts'
 
@@ -120,7 +121,7 @@ test('Shift+Tab 移到候选按钮后，焦点、高亮、辅助功能和回车�
   assert.equal(await folder.getAttribute('aria-selected'), 'true')
   assert.equal(await input.getAttribute('aria-activedescendant'), await folder.getAttribute('id'))
   await page.keyboard.press('Enter')
-  await menu.getByText('src/index.ts', { exact: true }).waitFor()
+  await menu.getByText(join('src', 'index.ts'), { exact: true }).waitFor()
 })
 
 test('方向键、辅助功能树和回车选中的候选保持一致', async (t) => {

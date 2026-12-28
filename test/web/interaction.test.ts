@@ -127,6 +127,8 @@ test('草稿选中的技能超限后沿用原有标签，不显示内部标识�
   assert.equal(provider.packets.length, 0)
 })
 
+const candidatePath = join('src', 'index.ts')
+
 test('技能、文件与分支候选，输入法确认不发送，丢失回执时仅查原操作', async (t) => {
   const { app, window, provider } = await bench(t)
   const session = await app.sessions.create({ name: '输入交互' })
@@ -145,7 +147,7 @@ test('技能、文件与分支候选，输入法确认不发送，丢失回执�
   await input.pressSequentially('@')
   await shot(page, 'candidate')
   await click(page, '进入目录 src')
-  await page.getByText('src/index.ts', { exact: true }).click()
+  await page.locator('.suggestions').getByText(candidatePath, { exact: true }).click()
   await input.pressSequentially('@')
   await page.locator('.suggestions').getByText('接口约定').click()
   await input.pressSequentially('/forknone')
@@ -159,7 +161,7 @@ test('技能、文件与分支候选，输入法确认不发送，丢失回执�
   await shot(page, 'suggestions')
   await page.locator('.suggestions').getByText('新建分支', { exact: true }).click()
   await click(page, '取消')
-  assert.match(await input.inputValue(), /src\/index.ts/)
+  assert.equal(await input.inputValue(), '请复核 \n@' + candidatePath + ' @接口约定 /forknone\n')
   await click(page, '接口约定')
   assert.equal(await input.inputValue(), '')
   await click(page, '起始分支')
@@ -194,7 +196,7 @@ test('技能、文件与分支候选，输入法确认不发送，丢失回执�
   assert.equal(original.skills?.length, 1)
   assert.deepEqual(
     original.mentions?.map((x) => x.id),
-    ['src/index.ts', b],
+    [candidatePath, b],
   )
   assert.deepEqual(await session.history({ current: b }), [])
   assert.match(JSON.stringify(provider.packets[0].messages), /仅复核测试材料/)
@@ -490,16 +492,17 @@ test('加号同时提供文件、分支、命令和技能，手机也能在原�
   await search.fill('src')
   await button(page, '进入目录 src').waitFor()
   await search.press('ArrowRight')
-  await page.locator('.suggestions').getByText('src/index.ts', { exact: true }).waitFor()
+  await menu.getByText(candidatePath, { exact: true }).waitFor()
   await search.fill('index.ts')
   await shot(page, 'browse-compact')
   await search.press('Enter')
-  assert.equal(await input.inputValue(), '请@src/index.ts 检查边界。')
+  const expected = '请@' + candidatePath + ' 检查边界。'
+  assert.equal(await input.inputValue(), expected)
   await add.click()
   await search.fill('不匹配')
   await search.press('Enter')
   await search.press('Escape')
-  assert.equal(await input.inputValue(), '请@src/index.ts 检查边界。')
+  assert.equal(await input.inputValue(), expected)
   assert.equal(await input.evaluate((x) => document.activeElement === x), true)
   await add.click()
   await click(page, '命令与技能')
@@ -511,7 +514,10 @@ test('加号同时提供文件、分支、命令和技能，手机也能在原�
   await input.press('Enter')
   await page.getByText('收到，已完成复核。').waitFor()
   assert.equal(provider.packets.length, 1)
-  assert.match(JSON.stringify(provider.packets[0]), /src\/index\.ts/)
+  const user = provider.packets[0].messages.find((m) => m.role === 'user')
+  const message = JSON.parse(user?.content ?? '{}')
+  assert.equal(message.text, expected)
+  assert.equal(message.mentions?.[0]?.id, candidatePath)
   assert.match(JSON.stringify(provider.packets[0]), /仅复核测试材料/)
 })
 

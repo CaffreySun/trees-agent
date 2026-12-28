@@ -1,8 +1,9 @@
 name: Verify Trees Agent
 on:
   push:
-    branches: [main]
+    branches: [main, 'candidate/**']
   pull_request:
+  workflow_dispatch:
   workflow_call:
     inputs:
       channel:
@@ -20,22 +21,24 @@ on:
         required: true
     outputs:
       version:
-        value: ${{ jobs.verify.outputs.version }}
+        value: ${{ jobs.suite.outputs.version }}
       tag:
-        value: ${{ jobs.verify.outputs.tag }}
+        value: ${{ jobs.suite.outputs.tag }}
       latest:
-        value: ${{ jobs.verify.outputs.latest }}
+        value: ${{ jobs.suite.outputs.latest }}
       digest:
-        value: ${{ jobs.verify.outputs.digest }}
+        value: ${{ jobs.suite.outputs.digest }}
 
 permissions:
   contents: read
 
 jobs:
-  verify:
+  suite:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
+      settings: ${{ steps.settings.outcome }}
+      scope: ${{ steps.web.outputs.scope }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       latest: ${{ steps.plan.outputs.latest }}
@@ -50,7 +53,6 @@ jobs:
           node-version: '24.x'
           package-manager-cache: false
       - run: node --test test/release/*.test.mjs
-      - run: npm run test:workflow
       - name: Prepare candidate before all tests
         id: plan
         if: inputs.channel
@@ -64,12 +66,16 @@ jobs:
       - name: Test business rules without dependencies
         run: npm test
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run test:workflow
+      - id: settings
+        run: npm run check:settings
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run test:design
       - run: npm run test:integration
       - run: npm run test:service
-      - run: npm run test:web
+      - id: web
+        run: npm run test:web:required
       - run: npm run test:package
       - name: Audit dependencies included at build time
         run: npm audit --include=dev --audit-level=high
@@ -96,3 +102,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
+
+  # Keep this required context unconditional, including after a skipped suite.
+  verify:
+    needs: suite
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require successful checks and executed settings tests
+        env:
+          RESULT: ${{ needs.suite.result }}
+          SETTINGS: ${{ needs.suite.outputs.settings }}
+          SCOPE: ${{ needs.suite.outputs.scope }}
+        run: |
+          test "$RESULT" = success
+          test "$SETTINGS" = success
+          test "$SCOPE" = passed

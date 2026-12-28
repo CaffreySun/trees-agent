@@ -62,8 +62,8 @@ async function setup(t: TestContext, mode: 'empty' | 'single' | 'sdk' | 'restric
           origin,
           authorization: 'Bearer ' + token,
           'content-type': 'application/json',
-          ...(target?.grant ? { 'x-trees-grant': target.grant } : {}),
-          ...(target?.id ? { 'x-trees-workspace': target.id } : {}),
+          ...(target?.grant !== undefined ? { 'x-trees-grant': target.grant } : {}),
+          ...(target?.id !== undefined ? { 'x-trees-workspace': target.id } : {}),
         },
         body: JSON.stringify(body),
       })
@@ -368,4 +368,56 @@ test('保存全局本地命令需要确认且不执行，项目侧只读和命�
   assert.equal(now.servers.length, 1)
   assert.equal(now.servers[0].status, 'disabled')
   assert.equal(existsSync(marker), false)
+})
+
+test('旧客户端配对后可用成对空请求头枚举目录，不能借此读写默认项目或修改全局设置', async (t) => {
+  const { root, server, client } = await setup(t, 'single')
+  const project = await server.terminal(projectPath(root), 'locked')
+  const empty = { id: '', grant: '' }
+  const unpaired = await fetch(server.origin + '/v1/workspaces', {
+    headers: { 'x-trees-workspace': '', 'x-trees-grant': '' },
+  })
+  assert.equal(unpaired.status, 403)
+  const call = await client()
+  const listing = await call('workspaces', undefined, empty)
+  assert.equal(listing.status, 200)
+  const rows = await listing.json()
+  assert.equal(rows.length, 1)
+  const [space] = rows
+  assert.equal(space.id, project.id)
+  assert.equal(space.grant, project.grant)
+  assert.equal(space.root, realpathSync.native(root))
+  assert.equal(space.readOnly, true)
+  assert.equal(space.allowShell, false)
+  assert.equal(space.canOpen, false)
+  for (const invalid of [
+    { grant: '' },
+    { id: space.id, grant: '' },
+    { id: '', grant: space.grant },
+    { id: space.id, grant: randomUUID() },
+  ])
+    assert.equal((await call('workspaces', undefined, invalid)).status, 409)
+  const create = { name: '本机试用', operationId: 'new' }
+  for (const target of [empty, { id: space.id, grant: '' }]) {
+    for (const path of ['browse', 'sessions', 'mcp', 'global/mcp'])
+      assert.equal((await call(path, undefined, target)).status, 409)
+    assert.equal((await call('sessions', create, target)).status, 409)
+    assert.equal(
+      (await call('global/language', { value: 'en', revision: 0 }, target, 'PUT')).status,
+      409,
+    )
+  }
+  assert.equal((await server.desktop()).global?.language.revision, 0)
+  assert.deepEqual((await (await call('sessions', undefined, space)).json()).items, [])
+  const saved = await (await call('sessions', create, space)).json()
+  assert.ok(saved.sessionId)
+  assert.equal((await (await call('sessions', undefined, space)).json()).items[0].id, saved.sessionId)
+
+  // Opening a new project is checked separately from writes to an existing one.
+  const desktop = await setup(t, 'empty')
+  const open = await desktop.client()
+  const add = { ...projectPath(desktop.root), trust: 'remember', confirmed: true }
+  assert.equal((await open('workspaces', add, empty)).status, 409)
+  assert.deepEqual((await desktop.server.desktop()).spaces, [])
+  assert.equal((await open('workspaces', add)).status, 200)
 })

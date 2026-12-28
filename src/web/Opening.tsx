@@ -11,8 +11,7 @@ import type { Space } from './types.ts'
 import { Icon, Modal, useDialogs, useSite } from './ui.tsx'
 
 export function Access() {
-  const { space } = useSite()
-  const { open } = useDialogs()
+  const { space, projectSettings } = useSite()
   const tr = useT()
   const trusted = space.access === 'trusted'
   const title = trusted
@@ -37,7 +36,7 @@ export function Access() {
       aria-label={title}
       data-shell={space.allowShell && !trusted}
       data-access={tag}
-      onClick={() => open(<Settings initial="project" />)}
+      onClick={() => projectSettings(space)}
       title={tr('common.format.join', { left: hint, right: tr('shell.access.viewPermissions') })}
     >
       {trusted || space.readOnly ? (

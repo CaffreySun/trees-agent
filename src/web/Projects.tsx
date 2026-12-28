@@ -8,7 +8,16 @@ import { t } from './locale.ts'
 import { McpName } from './McpName.tsx'
 import { projectLabels } from './state/projects.ts'
 import type { LocalFolder, Space } from './types.ts'
-import { Icon, lastName, lookup, Modal, type Site, useDialogs, useSite } from './ui.tsx'
+import {
+  Icon,
+  lastName,
+  lookup,
+  Modal,
+  type Site,
+  useDialogs,
+  useProjectSettings,
+  useSite,
+} from './ui.tsx'
 
 export type ProjectControls = Pick<Site, 'directory' | 'go' | 'online' | 'refresh'>
 type Preview = { directory: string; identity: string; reuse?: string }
@@ -333,7 +342,7 @@ function CloseProject({
 }
 function ChangeAccess({ target, mode }: { target: Space; mode: 'read' | 'write' }) {
   const tr = useT()
-  const { online, refresh, directory, notify } = useSite()
+  const { online, refresh } = useProjectSettings()
   const increase = mode === 'write' && target.readOnly
   const kind = increase ? 'write' : mode === 'read' ? 'read' : 'off'
   const action = {
@@ -350,16 +359,10 @@ function ChangeAccess({ target, mode }: { target: Space; mode: 'read' | 'write' 
     <Modal
       title={action}
       submit={submit}
-      disabled={!online || !directory.folders.some((f) => f.space.grant === target.grant)}
+      disabled={!online}
       onSubmit={async () => {
         await request(target, '/workspaces/access', { access: mode, confirmed: true })
         refresh()
-        const name = target.label ?? lastName(target.root)
-        notify(
-          mode === 'read'
-            ? tr('models.projects.noticeRead', { name })
-            : tr('models.projects.noticeWrite', { name }),
-        )
       }}
     >
       <p className="path">{target.root}</p>
@@ -376,23 +379,6 @@ function ChangeAccess({ target, mode }: { target: Space; mode: 'read' | 'write' 
         {tr('models.projects.changeScope')}
         {target.access === 'trusted' && tr('models.projects.changeUntrust')}
       </p>
-    </Modal>
-  )
-}
-function ProjectPermissions({ id }: { id: string }) {
-  const tr = useT()
-  const { directory } = useSite()
-  const item = directory.folders.find((f) => f.space.id === id)?.space
-  return (
-    <Modal title={tr('models.projects.permissionsTitle')}>
-      {item ? (
-        <>
-          <p className="path">{item.root}</p>
-          <ProjectAccess target={item} />
-        </>
-      ) : (
-        <p>{tr('models.projects.closed')}</p>
-      )}
     </Modal>
   )
 }
@@ -426,7 +412,7 @@ export function useApprovals(folders?: LocalFolder[]): Site['approvals'] {
 export function ProjectBadge({ target }: { target: Space }) {
   const tr = useT()
   const { open } = useDialogs()
-  const { approvals } = useSite()
+  const { approvals, projectSettings } = useSite()
   const pending = approvals.pending(target)
   const count = pending.length
   if (!target.grant && !count) return null
@@ -452,9 +438,8 @@ export function ProjectBadge({ target }: { target: Space }) {
       }
       onClick={() => {
         const item = pending[0]
-        open(
-          item ? <ReviewRequest target={target} item={item} /> : <ProjectPermissions id={target.id} />,
-        )
+        if (item) open(<ReviewRequest target={target} item={item} />)
+        else projectSettings(target)
       }}
     >
       {count
@@ -469,10 +454,9 @@ export function ProjectBadge({ target }: { target: Space }) {
     </button>
   )
 }
-export function ProjectAccess({ target }: { target?: Space }) {
+export function ProjectAccess() {
   const tr = useT()
-  const { space: active, online, refresh } = useSite()
-  const space = target ?? active
+  const { space, online, refresh } = useProjectSettings()
   const { open } = useDialogs()
   const locked = space.access === 'locked'
   return (

@@ -47,28 +47,31 @@ export interface Site {
   setLeft: (show: boolean) => void
   go: (workspace: string, session?: string, branch?: string) => void
   afterDelete: (session: string) => void
+  projectSettings: (target: Space) => void
   refresh: () => void
   notify: (message: string | CompressionNotice) => void
-  preview: (value?: Appearance['value']) => void
-  applied: (appearance: Appearance) => void
-  appliedLanguage: (language: Language) => void
   local: typeof initial
   dispatch: Dispatch<Parameters<typeof input>[1]>
   lastBranch: Record<string, string>
 }
 export const SiteContext = createContext<Site | null>(null)
-type GlobalSite = Pick<
-  Site,
-  'directory' | 'online' | 'refresh' | 'preview' | 'applied' | 'appliedLanguage'
-> & {
+type GlobalSite = Pick<Site, 'online' | 'refresh'> & {
   space: GlobalSettings
+  preview: (value?: Appearance['value']) => void
+  applied: (appearance: Appearance) => void
+  appliedLanguage: (language: Language) => void
 }
 export const GlobalSettingsContext = createContext<GlobalSite | null>(null)
 export function useSettings() {
-  const project = useContext(SiteContext)
-  const global = useContext(GlobalSettingsContext)
-  const settings = project ?? global
-  if (!settings) throw Error('no settings')
+  const settings = useContext(GlobalSettingsContext)
+  if (!settings) throw Error('no global settings')
+  return settings
+}
+type ProjectSite = Pick<Site, 'space' | 'online' | 'refresh'>
+export const ProjectSettingsContext = createContext<ProjectSite | null>(null)
+export function useProjectSettings() {
+  const settings = useContext(ProjectSettingsContext)
+  if (!settings) throw Error('no project settings target')
   return settings
 }
 export function useSite() {
@@ -294,14 +297,16 @@ export function useStack() {
 export function Dialogs({
   children,
   layer,
+  onDismiss,
 }: {
   children: ReactNode
   layer?: ReturnType<typeof useStack>
+  onDismiss?: () => void
 }) {
   const local = useStack()
   const { stack, open, close, clear } = layer ?? local
   return (
-    <Stack.Provider value={{ open, close, clear }}>
+    <Stack.Provider value={{ open, close: !stack.length && onDismiss ? onDismiss : close, clear }}>
       {children}
       {stack.map((item) => (
         <div className="overlay-layer" key={item.key}>

@@ -1,6 +1,6 @@
 import { Search, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { describe, Fault, request } from './client.ts'
+import { describe, Fault, globalRequest } from './client.ts'
 import { useT } from './i18n.tsx'
 import { t } from './locale.ts'
 import { draftModel, type ModelDraft, ModelOptions, modeLabel, profile } from './ModelOptions.tsx'
@@ -37,7 +37,7 @@ export function useGatewayModels() {
     pending.current = controller
     reading(true)
     try {
-      const ids = await request<string[]>(
+      const ids = await globalRequest<string[]>(
         space,
         '/connections/models',
         {

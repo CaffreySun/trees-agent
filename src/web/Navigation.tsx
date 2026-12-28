@@ -21,6 +21,7 @@ import {
   Send,
   Settings as SettingsIcon,
   Shrink,
+  SlidersHorizontal,
   Square,
   SquareArrowOutUpRight,
   Trash2,
@@ -395,7 +396,7 @@ const SessionItem = memo(function SessionItem({
 })
 
 export function Navigation({ expansion }: { expansion: Expansion }) {
-  const { space, directory, session, branch, go, online, setLeft, notify } = useSite()
+  const { space, directory, session, branch, go, online, setLeft, notify, projectSettings } = useSite()
   const { open } = useDialogs()
   const tr = useT()
   const [query, setQuery] = useState('')
@@ -491,6 +492,15 @@ export function Navigation({ expansion }: { expansion: Expansion }) {
                   <strong className="cut">{f.space.label ?? lastName(f.space.directory)}</strong>
                 </button>
                 <ProjectBadge target={f.space} />
+                <Icon
+                  className="project-settings"
+                  label={tr('models.settings.project.open', {
+                    name: f.space.label ?? lastName(f.space.root),
+                  })}
+                  onClick={() => projectSettings(f.space)}
+                >
+                  <SlidersHorizontal />
+                </Icon>
                 {!archive && (
                   <Icon
                     label={tr('shell.session.new')}

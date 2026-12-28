@@ -13,14 +13,14 @@ import { useState } from 'react'
 import { customBaseUrl, localServices, loopback } from '../policy/local-models.ts'
 import { defaultRetry, maxInterval, maxRetries } from '../policy/retry.ts'
 import { LocalModels, Probe } from './ConnectionChecks.tsx'
-import { describe, Fault, request } from './client.ts'
+import { describe, Fault, globalRequest } from './client.ts'
 import { GatewayModels, useGatewayModels } from './GatewayModels.tsx'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { activeLocale, providerLabel } from './locale.ts'
 import { draftModel, ModelOptions, profile } from './ModelOptions.tsx'
 import { levelList, levelText, windowText } from './thinking.ts'
-import type { Connection, Provider, Space } from './types.ts'
+import type { Connection, GlobalSettings, Provider } from './types.ts'
 import { Load, Modal, useDialogs, useSettings } from './ui.tsx'
 
 const marks: Record<string, string> = {
@@ -85,7 +85,7 @@ function Privacy({
     </div>
   )
 }
-function groupNames(space: Pick<Space, 'connections'>, target: Connection) {
+function groupNames(space: Pick<GlobalSettings, 'connections'>, target: Connection) {
   return new Intl.ListFormat(activeLocale(), { type: 'conjunction', style: 'narrow' }).format(
     space.connections.filter((m) => m.group === target.group).map((m) => m.model),
   )
@@ -102,7 +102,7 @@ function Credentials({ target, forget = false }: { target: Connection; forget?: 
       submit={forget ? tr('models.credentials.clearSubmit') : tr('models.credentials.updateSubmit')}
       disabled={!online || (!forget && !apiKey.trim())}
       onSubmit={async () => {
-        await request(space, forget ? '/credentials/forget' : '/credentials', {
+        await globalRequest(space, forget ? '/credentials/forget' : '/credentials', {
           id: target.id,
           confirmed: true,
           version,
@@ -158,7 +158,7 @@ function PresetForm({ provider, done }: { provider: Provider; done: () => void }
       submit={amount ? tr('models.action.addModels', { count: amount }) : tr('models.action.addModel')}
       disabled={!online || !amount || (!current && !apiKey.trim())}
       onSubmit={async () => {
-        await request(space, '/presets', {
+        await globalRequest(space, '/presets', {
           confirmed: true,
           preset: provider.id,
           models: chosen,
@@ -265,7 +265,7 @@ function PresetForm({ provider, done }: { provider: Provider; done: () => void }
 function usePresets(enabled = true) {
   const { space } = useSettings()
   return useLoad<Provider[]>(enabled ? 'providers' : undefined, (signal) =>
-    request(space, '/presets', undefined, signal),
+    globalRequest(space, '/presets', undefined, signal),
   )
 }
 function Directory({ done }: { done: () => void }) {
@@ -400,13 +400,13 @@ function CustomForm({
           confirmed: true,
         }
         if (gateway.models) {
-          await request(space, '/connections/batch', {
+          await globalRequest(space, '/connections/batch', {
             ...common,
             version,
             models: gateway.chosen.map((item) => profile(item, catalog)),
           })
         } else {
-          await request(space, '/connections', {
+          await globalRequest(space, '/connections', {
             ...common,
             ...profile(manual, catalog),
             id: connectionId,
@@ -547,7 +547,21 @@ function CustomForm({
     </Modal>
   )
 }
-export function EditModel({
+export function EditModel({ id, focusCapacity }: { id: string; focusCapacity?: boolean }) {
+  const tr = useT()
+  const { space } = useSettings()
+  const [target] = useState(() => space.connections.find((item) => item.id === id))
+  const [version] = useState(space.version)
+  if (!target?.editable)
+    return (
+      <Modal title={tr('models.edit.title')}>
+        <p role="alert">{tr('models.edit.stale')}</p>
+      </Modal>
+    )
+  return <EditConnection target={target} version={version} focusCapacity={focusCapacity} />
+}
+
+function EditConnection({
   target,
   version,
   focusCapacity,
@@ -569,7 +583,7 @@ export function EditModel({
       submit={tr('models.action.saveSettings')}
       disabled={!online || invalid || stale}
       onSubmit={async () => {
-        await request(
+        await globalRequest(
           space,
           '/connections/model',
           {
@@ -618,7 +632,7 @@ function RetryDialog() {
       submit={tr('models.action.saveSettings')}
       disabled={!online || stale}
       onSubmit={async () => {
-        await request(
+        await globalRequest(
           space,
           '/retry',
           { count: Number(count), interval: Number(interval), version },
@@ -704,7 +718,6 @@ export function Models() {
   const tr = useT()
   const { space, online, refresh } = useSettings()
   const { open } = useDialogs()
-  const project = 'id' in space
   const [adding, add] = useState(false),
     [problem, fail] = useState(''),
     [busy, pending] = useState(false)
@@ -718,11 +731,17 @@ export function Models() {
       ),
   )
   const groups = new Set(visible.map((c) => c.group))
-  async function choose(model: string | null, source: 'global' | 'project') {
+  async function choose(model: string | null) {
     fail('')
     pending(true)
     try {
-      await request(space, '/default', { model, source, version: space.version }, undefined, 'PUT')
+      await globalRequest(
+        space,
+        '/default',
+        { model, source: 'global', version: space.version },
+        undefined,
+        'PUT',
+      )
       refresh()
     } catch (e) {
       fail(describe(e))
@@ -750,9 +769,7 @@ export function Models() {
       <header className="model-head">
         <div className="grow">
           <h3>{tr('models.list.heading')}</h3>
-          <p className="muted">
-            {project ? tr('models.list.projectNote') : tr('models.list.globalNote')}
-          </p>
+          <p className="muted">{tr('models.list.globalNote')}</p>
         </div>
         <button
           className="primary"
@@ -774,35 +791,17 @@ export function Models() {
         </p>
       )}
       {space.missingDefault && <p className="notice">{tr('models.list.missingDefault')}</p>}
-      {(space.source === 'project' || space.explicitGlobal) && (
+      {space.explicitGlobal && (
         <div className="row wrap default-row">
-          <small className="grow">
-            {!project
-              ? tr('models.list.globalDefaultSet')
-              : space.source === 'project'
-                ? tr('models.list.projectDefaultOwn')
-                : tr('models.list.projectUsesGlobal')}
-          </small>
-          {project && space.source === 'project' && (
-            <button
-              type="button"
-              disabled={busy || !online || space.readOnly}
-              title={space.readOnly ? tr('models.project.readOnly') : undefined}
-              onClick={() => choose(null, 'project')}
-            >
-              {tr('models.list.followGlobal')}
-            </button>
-          )}
-          {space.explicitGlobal && (
-            <button
-              type="button"
-              disabled={busy || !online}
-              title={tr('models.list.clearGlobalHint')}
-              onClick={() => choose(null, 'global')}
-            >
-              {tr('models.list.clearGlobal')}
-            </button>
-          )}
+          <small className="grow">{tr('models.list.globalDefaultSet')}</small>
+          <button
+            type="button"
+            disabled={busy || !online}
+            title={tr('models.list.clearGlobalHint')}
+            onClick={() => choose(null)}
+          >
+            {tr('models.list.clearGlobal')}
+          </button>
         </div>
       )}
       {space.connections.length > 5 && (
@@ -851,15 +850,10 @@ export function Models() {
                     {m.id === space.model && (
                       <span className="chip accent">
                         <Check />
-                        {space.source === 'project'
-                          ? tr('models.list.defaultProject')
-                          : space.explicitGlobal
-                            ? tr('models.list.defaultGlobal')
-                            : tr('models.list.defaultPlain')}
+                        {space.explicitGlobal
+                          ? tr('models.list.defaultGlobal')
+                          : tr('models.list.defaultPlain')}
                       </span>
-                    )}
-                    {space.source === 'project' && m.id === space.globalModel && (
-                      <span className="chip">{tr('models.list.defaultGlobal')}</span>
                     )}
                   </div>
                   <p className="muted">
@@ -885,7 +879,7 @@ export function Models() {
                         type="button"
                         className="accent"
                         disabled={!online || busy}
-                        onClick={() => open(<EditModel target={m} version={space.version} />)}
+                        onClick={() => open(<EditModel id={m.id} />)}
                       >
                         {tr('models.edit.title')}
                       </button>
@@ -910,25 +904,13 @@ export function Models() {
                     {m.temporary ? (
                       <small>{tr('models.list.temporary')}</small>
                     ) : (
-                      <>
-                        <button
-                          type="button"
-                          disabled={busy || !online || !m.available}
-                          onClick={() => choose(m.id, 'global')}
-                        >
-                          {tr('models.list.setGlobal')}
-                        </button>
-                        {project && (
-                          <button
-                            type="button"
-                            disabled={busy || !online || !m.available || space.readOnly}
-                            title={space.readOnly ? tr('models.project.writeForbidden') : undefined}
-                            onClick={() => choose(m.id, 'project')}
-                          >
-                            {tr('models.list.setProject')}
-                          </button>
-                        )}
-                      </>
+                      <button
+                        type="button"
+                        disabled={busy || !online || !m.available}
+                        onClick={() => choose(m.id)}
+                      >
+                        {tr('models.list.setGlobal')}
+                      </button>
                     )}
                   </div>
                 </div>

@@ -13,12 +13,13 @@ import { type Directory, useDirectory, useSnapshot } from './live.ts'
 import { browserLanguages, setActiveLocale } from './locale.ts'
 import { Navigation, Topbar, useSessionExpansion } from './Navigation.tsx'
 import { Access, CreateSession, QuickStart } from './Opening.tsx'
+import { ProjectSettings } from './ProjectSettings.tsx'
 import { ApprovalNotice, useApprovals } from './Projects.tsx'
 import { Relations } from './Relations.tsx'
 import { Settings } from './Settings.tsx'
 import { type CompressionNotice, compressionText } from './state/compression.ts'
 import { hasAttachments, initial, input } from './state/input.ts'
-import type { Appearance, Language, Position } from './types.ts'
+import type { Appearance, Language, Position, Space } from './types.ts'
 import {
   Dialogs,
   GlobalSettingsContext,
@@ -27,6 +28,7 @@ import {
   Load,
   lastName,
   Mark,
+  ProjectSettingsContext,
   SiteContext,
   TreeContext,
   type TreeContextValue,
@@ -333,6 +335,27 @@ export function App() {
       prev[snap.sessionId] === branch.id ? prev : { ...prev, [snap.sessionId]: branch.id },
     )
   }, [space, snap, branch])
+  const [panel, showPanel] = useState<{
+    target: Pick<Space, 'id' | 'grant' | 'root'>
+    origin: string
+  }>()
+  // A sidebar target may differ from the selected project. Never rebind a
+  // confirmation (or its child dialogs) to a replacement grant or directory.
+  const target =
+    panel && panel.origin === space?.id
+      ? dir?.folders.find(
+          ({ space: candidate }) =>
+            candidate.id === panel.target.id &&
+            candidate.root === panel.target.root &&
+            candidate.grant === panel.target.grant,
+        )?.space
+      : undefined
+  useEffect(() => {
+    if (panel && !target) {
+      showPanel(undefined)
+      say(translate(locale, 'models.settings.project.expired', { name: lastName(panel.target.root) }))
+    }
+  }, [panel, target, locale])
   const needsPair = feed.status === 'expired' || current.status === 'expired'
   const online = feed.status === 'ready' && !needsPair
   if (!auth || needsPair || !dir)
@@ -345,38 +368,7 @@ export function App() {
         />
       </LocaleProvider>
     )
-  if (!space)
-    return (
-      <LocaleProvider locale={locale}>
-        <GlobalSettingsContext.Provider
-          value={
-            dir.global
-              ? {
-                  directory: dir,
-                  space: dir.global,
-                  refresh: feed.refresh,
-                  online,
-                  preview: setPreview,
-                  applied,
-                  appliedLanguage,
-                }
-              : null
-          }
-        >
-          <Dialogs key={dir.global?.grant}>
-            <Home
-              directory={dir}
-              online={online}
-              go={go}
-              refresh={feed.refresh}
-              left={left}
-              setLeft={setLeft}
-            />
-          </Dialogs>
-        </GlobalSettingsContext.Provider>
-      </LocaleProvider>
-    )
-  const site = {
+  const site = space && {
     directory: dir,
     approvals,
     space,
@@ -390,54 +382,83 @@ export function App() {
     setLeft,
     refresh: feed.refresh,
     notify: say,
-    preview: setPreview,
-    applied,
-    appliedLanguage,
+    projectSettings: ({ id, root, grant }: Space) =>
+      showPanel({ target: { id, root, grant }, origin: space.id }),
     local,
     dispatch,
     lastBranch,
   }
+  const global = {
+    space: { ...dir.global, appearance: dir.appearance, language: dir.language },
+    refresh: feed.refresh,
+    online,
+    preview: setPreview,
+    applied,
+    appliedLanguage,
+  }
   return (
     <LocaleProvider locale={locale}>
-      <SiteContext.Provider value={site}>
-        <div className={'workbench' + (left ? ' show-nav' : '')}>
-          <Dialogs key={space.id + '/' + session + '/' + (space.grant ?? '')}>
-            {left && <Navigation expansion={expansion} />}
-            {dir.workbench?.unavailable && (
-              <div className="offline" role="alert">
-                {tr('app.workbench.locationUnavailable')}
-              </div>
-            )}
-            {!online && (
-              <div className="offline" role="alert">
-                {feed.error ?? tr('app.sync')}
-              </div>
-            )}
-            {snap && branch ? (
-              <Tree
-                key={snap.epoch}
-                ready={current.status === 'ready'}
-                refresh={current.refresh}
-                error={current.error}
-              />
-            ) : session && !current.error ? (
-              <main className="welcome">
-                <Load />
-              </main>
-            ) : (
-              <Welcome error={current.error} />
-            )}
+      <GlobalSettingsContext.Provider value={global} key={dir.global.grant}>
+        {!site || !space ? (
+          <Dialogs>
+            <Home
+              directory={dir}
+              online={online}
+              go={go}
+              refresh={feed.refresh}
+              left={left}
+              setLeft={setLeft}
+            />
           </Dialogs>
-          {toast && (
-            <div className="toast" role="status">
-              {toast}
-              <Icon label={tr('common.closeNotice')} onClick={() => say('')}>
-                <X />
-              </Icon>
+        ) : (
+          <SiteContext.Provider value={site}>
+            <div className={'workbench' + (left ? ' show-nav' : '')}>
+              <Dialogs key={space.id + '/' + session + '/' + (space.grant ?? '')}>
+                {left && <Navigation expansion={expansion} />}
+                {dir.workbench?.unavailable && (
+                  <div className="offline" role="alert">
+                    {tr('app.workbench.locationUnavailable')}
+                  </div>
+                )}
+                {!online && (
+                  <div className="offline" role="alert">
+                    {feed.error ?? tr('app.sync')}
+                  </div>
+                )}
+                {snap && branch ? (
+                  <Tree
+                    key={snap.epoch}
+                    ready={current.status === 'ready'}
+                    refresh={current.refresh}
+                    error={current.error}
+                  />
+                ) : session && !current.error ? (
+                  <main className="welcome">
+                    <Load />
+                  </main>
+                ) : (
+                  <Welcome error={current.error} />
+                )}
+              </Dialogs>
             </div>
-          )}
+          </SiteContext.Provider>
+        )}
+      </GlobalSettingsContext.Provider>
+      {target && (
+        <ProjectSettingsContext.Provider value={{ space: target, online, refresh: feed.refresh }}>
+          <Dialogs onDismiss={() => showPanel(undefined)}>
+            <ProjectSettings />
+          </Dialogs>
+        </ProjectSettingsContext.Provider>
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+          <Icon label={tr('common.closeNotice')} onClick={() => say('')}>
+            <X />
+          </Icon>
         </div>
-      </SiteContext.Provider>
+      )}
     </LocaleProvider>
   )
 }

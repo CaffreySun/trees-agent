@@ -1,12 +1,12 @@
-import { BookOpen, Languages, Palette, Plug, Settings2 } from 'lucide-react'
+import { Languages, Palette, Plug, Settings2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { type LanguagePreference, localeNames, locales, resolveLocale } from '../i18n/index.ts'
-import { browserLogin, describe, disconnect, request } from './client.ts'
+import { browserLogin, describe, disconnect, globalRequest } from './client.ts'
+import { GlobalMcpSettings } from './GlobalMcp.tsx'
 import { useT } from './i18n.tsx'
 import { browserLanguages } from './locale.ts'
-import { McpSettings } from './Mcp.tsx'
 import { Models } from './Models.tsx'
-import { ProjectAccess } from './Projects.tsx'
+import { type SettingsSection, SettingsTabs } from './SettingsTabs.tsx'
 import type { Appearance, Language } from './types.ts'
 import { Modal, useDialogs, useSettings } from './ui.tsx'
 
@@ -45,8 +45,8 @@ function available(font: string) {
 }
 function AppearanceTab() {
   const tr = useT()
-  const { directory, space, refresh, preview, applied, online } = useSettings()
-  const base = directory.appearance
+  const { space, refresh, preview, applied, online } = useSettings()
+  const base = space.appearance
   const [local, set] = useState<Style>(),
     [error, fail] = useState(''),
     [writing, busy] = useState(false)
@@ -78,7 +78,7 @@ function AppearanceTab() {
       while (next.current) {
         const value = next.current
         next.current = undefined
-        const saved = await request<Appearance>(
+        const saved = await globalRequest<Appearance>(
           space,
           '/appearance',
           { value, revision: version.current },
@@ -210,26 +210,19 @@ function AppearanceTab() {
     </fieldset>
   )
 }
-const sections = {
-  appearance: 'models.settings.tab.appearance',
-  language: 'common.language.tab',
-  models: 'models.settings.tab.models',
-  project: 'models.settings.tab.project',
-  mcp: 'mcp.tab',
-} as const
 function LanguageTab() {
-  const { directory, space, online, appliedLanguage } = useSettings()
+  const { space, online, appliedLanguage } = useSettings()
   const tr = useT()
   const [pending, setPending] = useState<LanguagePreference>()
   const [error, fail] = useState('')
-  const current = directory.language
+  const current = space.language
   const value = pending ?? current.value
   async function change(next: LanguagePreference) {
     if (pending || next === current.value) return
     setPending(next)
     fail('')
     try {
-      const saved = await request<Language>(
+      const saved = await globalRequest<Language>(
         space,
         '/language',
         { value: next, revision: current.revision },
@@ -303,99 +296,35 @@ function Disconnect() {
     </Modal>
   )
 }
-export function Settings({ initial = 'appearance' }: { initial?: keyof typeof sections }) {
+export const globalSections = {
+  appearance: {
+    scope: 'global',
+    label: 'models.settings.tab.appearance',
+    icon: Palette,
+    page: AppearanceTab,
+  },
+  language: { scope: 'global', label: 'common.language.tab', icon: Languages, page: LanguageTab },
+  models: {
+    scope: 'global',
+    label: 'models.settings.tab.models',
+    icon: Settings2,
+    page: Models,
+    medium: true,
+  },
+  mcp: { scope: 'global', label: 'mcp.tab', icon: Plug, page: GlobalMcpSettings, medium: true },
+} satisfies Record<string, SettingsSection<'global'>>
+
+export function Settings({ initial = 'appearance' }: { initial?: keyof typeof globalSections }) {
   const tr = useT()
-  const { space, online } = useSettings()
+  const { online } = useSettings()
   const { open } = useDialogs()
-  const project = 'id' in space
-  const tabs = (['appearance', 'language', 'models', 'mcp', 'project'] as const).filter(
-    (k) => project || (k !== 'project' && k !== 'mcp'),
-  )
-  const [tab, select] = useState(initial)
   return (
-    <Modal title={tr('models.settings.title')} medium={tab === 'models' || tab === 'mcp'}>
-      <div className="switches settings-tabs">
-        {tabs.map((k) => (
-          <button key={k} type="button" aria-pressed={tab === k} onClick={() => select(k)}>
-            {k === 'appearance' ? (
-              <Palette />
-            ) : k === 'language' ? (
-              <Languages />
-            ) : k === 'models' ? (
-              <Settings2 />
-            ) : k === 'mcp' ? (
-              <Plug />
-            ) : (
-              <BookOpen />
-            )}
-            {tr(sections[k])}
-          </button>
-        ))}
-      </div>
-      {tab === 'appearance' ? (
-        <AppearanceTab />
-      ) : tab === 'language' ? (
-        <LanguageTab />
-      ) : tab === 'models' ? (
-        <Models />
-      ) : tab === 'mcp' ? (
-        project && <McpSettings />
-      ) : (
-        project && (
-          <>
-            <h3>{tr('models.settings.project.workingDirectory')}</h3>
-            <p className="path">{space.root}</p>
-            {space.grant ? (
-              <ProjectAccess />
-            ) : (
-              <section className="setting">
-                <strong>{tr('models.settings.project.launchPermissions')}</strong>
-                <p>
-                  {space.readOnly
-                    ? tr('models.settings.project.readOnlySession')
-                    : tr('models.settings.project.writeSession')}
-                  {space.canOpen
-                    ? tr('models.settings.project.pairedOther')
-                    : tr('models.settings.project.currentOnly')}
-                </p>
-                {space.allowShell ? (
-                  <p className="negative">{tr('models.settings.project.shellOn')}</p>
-                ) : (
-                  <p>{tr('models.settings.project.shellOff')}</p>
-                )}
-                <p>{tr('models.settings.project.shareHint')}</p>
-                <p className="muted">{tr('models.settings.project.closeWindow')}</p>
-              </section>
-            )}
-            <h3>{tr('models.settings.project.instructions')}</h3>
-            {space.instructions.length === 0 && (
-              <p className="muted">{tr('models.settings.project.noInstructions')}</p>
-            )}
-            {space.instructions.map((x) => (
-              <p key={x.path}>
-                {x.source === 'project'
-                  ? tr('models.settings.source.project')
-                  : tr('models.settings.source.global')}{' '}
-                · {x.path}
-              </p>
-            ))}
-            <h3>{tr('models.settings.project.skills')}</h3>
-            {space.skills.length === 0 && (
-              <p className="muted">{tr('models.settings.project.noSkills')}</p>
-            )}
-            {space.skills.map((x) => (
-              <section className="setting" key={x.id}>
-                <strong>{x.name}</strong> ·{' '}
-                {x.source === 'global'
-                  ? tr('models.settings.source.global')
-                  : tr('models.settings.source.project')}
-                <p>{x.description}</p>
-              </section>
-            ))}
-          </>
-        )
-      )}
-      {(tab === 'project' || (!project && (tab === 'appearance' || tab === 'language'))) && (
+    <SettingsTabs
+      scope="global"
+      title={tr('models.settings.title')}
+      sections={globalSections}
+      initial={initial}
+      actions={
         <div className="row wrap">
           <small className="muted grow">
             {browserLogin()
@@ -411,7 +340,7 @@ export function Settings({ initial = 'appearance' }: { initial?: keyof typeof se
             {browserLogin() ? tr('models.settings.signOut') : tr('models.settings.disconnect')}
           </button>
         </div>
-      )}
-    </Modal>
+      }
+    />
   )
 }

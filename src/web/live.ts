@@ -69,7 +69,7 @@ export interface Directory {
   workbench?: { location?: Position; unavailable: boolean }
   folders: LocalFolder[]
   firstRun: boolean
-  global?: GlobalSettings
+  global: GlobalSettings
   appearance: Appearance
   language: Language
   managed: boolean
@@ -83,15 +83,7 @@ async function directory(signal: AbortSignal): Promise<Directory> {
   const { spaces, ...desktop } = await request<
     Omit<Directory, 'folders' | 'appearance' | 'language'> & { spaces: Space[] }
   >('', '/desktop', undefined, signal)
-  const appearance: Appearance = spaces.length
-    ? await request<Appearance>(spaces[0], '/appearance', undefined, signal)
-    : (desktop.global?.appearance ?? {
-        revision: 0,
-        value: { theme: 'auto', text: { font: 'system', px: 15 }, code: { font: 'monospace', px: 14 } },
-      })
-  const language: Language = spaces.length
-    ? await request<Language>(spaces[0], '/language', undefined, signal)
-    : (desktop.global?.language ?? { revision: 0, value: 'auto' })
+  const { appearance, language } = desktop.global
   async function list(id: string, archived = false) {
     const rows: Listing['items'] = []
     let cursor = ''

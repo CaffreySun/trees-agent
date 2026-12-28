@@ -83,9 +83,7 @@ export function ContextUsage({ model }: { model: Connection }) {
                     type="button"
                     className="usage-edit"
                     aria-label={tr('shell.usage.setWindowLabel')}
-                    onClick={() =>
-                      open(<EditModel target={model} version={space.version} focusCapacity />)
-                    }
+                    onClick={() => open(<EditModel id={model.id} focusCapacity />)}
                   >
                     {tr('shell.usage.setWindow')}
                   </button>

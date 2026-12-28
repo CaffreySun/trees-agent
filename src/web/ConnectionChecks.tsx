@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react'
 import { useState } from 'react'
-import { describe, request } from './client.ts'
+import { describe, globalRequest } from './client.ts'
 import { useT } from './i18n.tsx'
 import { providerLabel } from './locale.ts'
 import { levelText } from './thinking.ts'
@@ -25,7 +25,7 @@ export function LocalModels({
     reading(true)
     fail('')
     try {
-      const values = await request<string[]>(space, '/connections/local-models', {
+      const values = await globalRequest<string[]>(space, '/connections/local-models', {
         service,
         confirmed: true,
       })
@@ -90,7 +90,7 @@ export function Probe({ target }: { target: Connection }) {
         testing(true)
         passed(false)
         try {
-          const result = await request<{ ok: true }>(space, '/connections/probe', {
+          const result = await globalRequest<{ ok: true }>(space, '/connections/probe', {
             id: target.id,
             version,
             thinking,

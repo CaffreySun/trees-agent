@@ -284,7 +284,7 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
                 onClick={() => {
                   if (configure) {
                     close()
-                    dialogs.open(<EditModel target={model} version={space.version} />)
+                    dialogs.open(<EditModel id={model.id} />)
                   } else show('levels')
                 }}
               >

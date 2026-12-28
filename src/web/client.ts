@@ -1,6 +1,7 @@
 import type { Attachment } from '../core/index.ts'
 import type { Accepted, CommandBody, Snapshot } from '../protocol/index.ts'
 import { describeCode, t } from './locale.ts'
+import type { GlobalSettings } from './types.ts'
 
 type Target = string | { id: string; grant?: string } | { scope: 'global'; grant: string }
 
@@ -182,6 +183,35 @@ export async function request<T>(
   } catch {
     throw new Fault('incomplete_reply')
   }
+}
+const globalPaths = [
+  '/appearance',
+  '/language',
+  '/presets',
+  '/credentials',
+  '/credentials/forget',
+  '/connections',
+  '/connections/batch',
+  '/connections/model',
+  '/connections/local-models',
+  '/connections/models',
+  '/connections/probe',
+  '/default',
+  '/retry',
+  '/mcp',
+  '/mcp/preview',
+  '/mcp/export',
+] as const
+export async function globalRequest<T>(
+  global: Pick<GlobalSettings, 'scope' | 'grant'>,
+  path: (typeof globalPaths)[number],
+  body?: unknown,
+  signal?: AbortSignal,
+  method?: string,
+): Promise<T> {
+  if (global.scope !== 'global' || !global.grant || !globalPaths.includes(path))
+    throw new Fault('access_denied', 403)
+  return request<T>({ scope: 'global', grant: global.grant }, path, body, signal, method)
 }
 export function sessionPath(id: string) {
   return '/sessions/' + encodeURIComponent(id)

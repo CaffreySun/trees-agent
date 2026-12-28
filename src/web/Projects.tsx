@@ -5,6 +5,7 @@ import { describe, request } from './client.ts'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { t } from './locale.ts'
+import { McpName } from './McpName.tsx'
 import { projectLabels } from './state/projects.ts'
 import type { Space } from './types.ts'
 import { Icon, lastName, lookup, Modal, type Site, useDialogs, useSite } from './ui.tsx'
@@ -612,13 +613,13 @@ function ReviewRequest({ target, item: first }: { target: Space; item: string })
             <div>
               {tr('mcp.server')} ·{' '}
               <strong>
-                <bdi>{item.mcp.server}</bdi>
+                <McpName name={item.mcp.server} />
               </strong>
             </div>
             <div>
               {tr('mcp.tool')} ·{' '}
               <strong>
-                <bdi>{item.mcp.tool}</bdi>
+                <McpName name={item.mcp.tool} />
               </strong>
             </div>
           </div>

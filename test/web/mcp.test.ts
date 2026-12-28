@@ -6,6 +6,7 @@ import type { McpAction, McpServer } from '../../src/protocol/mcp.ts'
 import { bench, branchHeading, button, click } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 import { books } from '../support/mcp.ts'
+import { endpoint, json, reply, tool } from '../support/mcp-client-server.ts'
 
 // Use the workbench's real HTTP, approval and history paths. The scripted
 // model reads the returned tool receipt to construct its reply.
@@ -135,6 +136,102 @@ test('外部 MCP 服务返回与拒绝同文的错误，工作台保留原文并
   assert.match(text, /Trees 已发送执行请求.*MCP 服务/)
   assert.ok(text.includes(original))
   assert.equal(text.match(/核实/g)?.length, 1)
+})
+
+test('MCP 审批分别保留服务名和工具名的第二个空格，重开窄窗历史仍可辨认', async (t) => {
+  const one = 'Doc Hub'
+  const two = 'Doc  Hub'
+  const long = '中文📚 · find · ' + 'W'.repeat(64) + '\u00a0end'
+  const names = [one, two, long, 'Doc\\u0020\\u0020Hub']
+  const pairs = [
+    [one, one],
+    [two, one],
+    [one, two],
+    [one, long],
+  ]
+  const args = { doc: '保留  参数' }
+  const targets = pairs.map(([server, tool]) => ({ server, tool, arguments: args }))
+  const { app, window } = await bench(t, (_, i) =>
+    i % 2 ? frames('查询完成') : frames('', [{ name: 'mcp_call_tool', args: targets[i / 2] }]),
+  )
+  const received: string[][] = []
+  for (const server of [one, two]) {
+    const api = await endpoint(t, (request, res) => {
+      if (request.method === 'tools/call') received.push([server, request.params?.name ?? ''])
+      if (request.method !== 'tools/list') return false
+      const tools = names.map((name) => ({ ...tool, name }))
+      json(res, reply(request, { ttlMs: 0, cacheScope: 'private', tools }))
+      return true
+    })
+    const { servers } = await app.mcp.change({
+      kind: 'add',
+      confirmed: true,
+      config: { ...api.target, name: server },
+    })
+    const added = servers.find((s) => s.name === server)
+    assert.ok(added)
+    await app.mcp.change({ kind: 'enable', id: added.id, confirmed: true })
+  }
+  const s = await app.sessions.create({ name: '核对目标' })
+  const p = await window(1180)
+  const widths: number[][] = []
+  for (const i of targets.keys()) {
+    await s.send({ to: s.initialBranchId, text: '检查 ' + i })
+    await click(p, '检查请求')
+    const review = p.getByRole('dialog', { name: '确认 MCP 工具调用' })
+    await review.waitFor()
+    if (targets[i].tool === long) await p.setViewportSize({ width: 320, height: 780 })
+    // Measure the two rendered names independently. The raw DOM text preserved
+    // both spaces even when the browser painted identical approval rows.
+    widths.push(
+      await review
+        .locator('.setting bdi')
+        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width)),
+    )
+    assert.deepEqual(JSON.parse(await review.locator('pre').innerText()), args)
+    assert.ok(await review.locator('.modal-content').evaluate((el) => el.scrollWidth <= el.clientWidth))
+    await click(p, '仅允许这一次')
+    await s.idle()
+    await review.waitFor({ state: 'hidden' })
+    await button(p, '检查请求').waitFor({ state: 'hidden' })
+  }
+  assert.deepEqual(received, pairs)
+  const history = await s.history({ current: s.initialBranchId })
+  assert.deepEqual(
+    history.flatMap((line) => line.calls?.map((c) => c.args) ?? []),
+    targets,
+  )
+  assert.deepEqual(
+    widths.slice(1, 3).map((row) => row.map((width, i) => width > widths[0][i])),
+    [
+      [true, false],
+      [false, true],
+    ],
+  )
+
+  await p.reload()
+  const summaries = p.locator('.tools summary')
+  await summaries.nth(pairs.length - 1).waitFor()
+  for (const [i, pair] of pairs.entries()) {
+    const summary = summaries.nth(i)
+    assert.deepEqual(await summary.locator('.mcp-name bdi').allInnerTexts(), pair)
+    assert.ok(await summary.locator('.mcp-subject').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  }
+  await click(p, '切换导航')
+  await click(p, '设置')
+  await click(p, 'MCP')
+  const servers = p.getByRole('dialog').getByRole('region')
+  await servers.nth(1).getByText('已启用').waitFor()
+  assert.deepEqual(await servers.locator('strong .mcp-name bdi').allInnerTexts(), [one, two])
+  await servers.first().locator('summary').click()
+  const listed = servers.first().locator('.mcp-tool')
+  assert.deepEqual(await listed.locator('bdi').allInnerTexts(), names)
+  const escaped = await listed.locator('code').allInnerTexts()
+  assert.deepEqual(
+    escaped.map((text) => JSON.parse(text.slice('JSON '.length))),
+    names.slice(1),
+  )
+  assert.ok(escaped[1].includes('\\u00a0'))
 })
 
 // Keep the real project, settings and dialog stack. Control only the MCP replies

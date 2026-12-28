@@ -133,6 +133,23 @@
 .mcp-target pre {
   font: 13px / 1.5 var(--mono);
 }
+.mcp-name {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.mcp-name bdi {
+  font-family: var(--mono);
+  white-space: break-spaces;
+  user-select: text;
+}
+.mcp-name code {
+  display: block;
+  color: var(--muted);
+  font: 12px / 1.5 var(--mono);
+  user-select: none;
+}
 .mcp-server small {
   display: inline-flex;
   align-items: center;

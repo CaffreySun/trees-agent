@@ -6,6 +6,7 @@ import type { McpAction, McpConfig, McpServer, McpView } from '../protocol/mcp.t
 import { Fault, request } from './client.ts'
 import { useT } from './i18n.tsx'
 import { t } from './locale.ts'
+import { McpName, mcpLabel } from './McpName.tsx'
 import { Icon, lastName, Modal, useDialogs, useSite } from './ui.tsx'
 
 function problem(code: string | undefined) {
@@ -129,7 +130,7 @@ function Target({ server }: { server: McpServer }) {
   return (
     <div className="mcp-target">
       <strong>
-        <bdi>{server.name}</bdi>
+        <McpName name={server.name} />
       </strong>
       {server.transport === 'http' ? (
         <p className="path">{server.url}</p>
@@ -222,11 +223,11 @@ function Server({
   const enabled = status === 'enabled'
   const denied = local && !space.allowShell
   return (
-    <section className="setting mcp-server" aria-label={server.name}>
+    <section className="setting mcp-server" aria-label={mcpLabel(server.name)}>
       <div className="row wrap">
         {local ? <Terminal /> : <Globe />}
         <strong className="grow">
-          <bdi>{server.name}</bdi>
+          <McpName name={server.name} />
         </strong>
         <small
           role="status"
@@ -249,7 +250,7 @@ function Server({
             <summary>{tr('mcp.tools', { count: server.tools.length })}</summary>
             {server.tools.map((tool) => (
               <div key={tool.name} className="mcp-tool">
-                <bdi>{tool.name}</bdi>
+                <McpName name={tool.name} />
                 {tool.description && <p className="raw">{tool.description}</p>}
               </div>
             ))}

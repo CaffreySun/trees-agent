@@ -24,6 +24,7 @@ import type { Call, Line } from '../core/index.ts'
 import { catalogs, type MessageKey } from '../i18n/index.ts'
 import { useT } from './i18n.tsx'
 import { t } from './locale.ts'
+import { McpName, mcpLabel } from './McpName.tsx'
 import { CopyText, lookup, useTree } from './ui.tsx'
 
 // Keep the tool's identity stable through every state. The last value is
@@ -363,9 +364,17 @@ function Tool({ c, record, expanded }: { c: Call; record: string; expanded: bool
           .replace(/[\r\n][\s\S]*/, ' …')
       : undefined
   const mcp = isMcp(c)
+  const server = mcp && typeof c.args.server === 'string' && c.args.server
+  const tool = c.name === 'mcp_call_tool' && typeof c.args.tool === 'string' && c.args.tool
+  const all = c.name === 'mcp_list_tools' && !server
   const subject = mcp
-    ? [action, c.args.server, c.name === 'mcp_call_tool' ? c.args.tool : !c.args.server && fallback]
-        .filter((s) => typeof s === 'string' && s)
+    ? [
+        action,
+        all && fallback,
+        server && tr('mcp.server') + ' ' + mcpLabel(server),
+        tool && tr('mcp.tool') + ' ' + mcpLabel(tool),
+      ]
+        .filter(Boolean)
         .join(' · ')
     : preview || fallback
   const status = tr(states[c.state])
@@ -398,9 +407,28 @@ function Tool({ c, record, expanded }: { c: Call; record: string; expanded: bool
           {c.state === 'running' && <LoaderCircle className="spin" />}
           {c.state === 'pending' && <Clock3 className="tool-clock" />}
         </span>
-        <bdi className={c.name === 'bash' || c.args.path ? 'tool-code' : undefined}>
-          {open && c.name === 'bash' ? fallback : subject}
-        </bdi>
+        {mcp ? (
+          <bdi className="mcp-subject" dir="ltr">
+            {action}
+            {all && ' · ' + fallback}
+            {server && (
+              <>
+                {' '}
+                · <McpName name={server} />
+              </>
+            )}
+            {tool && (
+              <>
+                {' '}
+                · <McpName name={tool} />
+              </>
+            )}
+          </bdi>
+        ) : (
+          <bdi className={c.name === 'bash' || c.args.path ? 'tool-code' : undefined}>
+            {open && c.name === 'bash' ? fallback : subject}
+          </bdi>
+        )}
         {(problem || mcp) && <span className={problem ? 'negative' : 'muted'}>{status}</span>}
         {exit && <span className="negative">{exit}</span>}
         {c.omitted && <span>{tr('composer.tool.omittedTag')}</span>}

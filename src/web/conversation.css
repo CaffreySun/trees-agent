@@ -271,12 +271,22 @@
   background: var(--bg);
   border-radius: 50%;
 }
-.tools summary bdi {
+.tools summary > bdi {
   min-width: 0;
+  color: var(--muted);
+}
+.tools summary > bdi:not(.mcp-subject) {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  color: var(--muted);
+}
+.mcp-subject {
+  overflow-wrap: anywhere;
+}
+.mcp-subject .mcp-name {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding-inline: 4px;
 }
 .tools .tool-code {
   font-family: var(--mono);

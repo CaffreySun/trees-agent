@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { TreesError } from '../../src/core/ledger.ts'
+import type { McpReference } from '../../src/protocol/mcp.ts'
 import { forgetRemovedMcpTarget, mcpCredentials } from '../../src/sdk/mcp-credentials.ts'
 import type { McpBinding } from '../../src/sdk/mcp-runtime.ts'
 import { HttpTransport } from '../../src/sdk/mcp-transport-http.ts'
@@ -150,6 +151,57 @@ test('只在确认后解析指定环境变量，检查 HTTP 和 stdio 的敏感�
     )
   }
   assert.deepEqual(readdirSync(data), [])
+})
+
+test('普通开关和语言环境不误拦协议字段，短密钥的错误及嵌套键回显仍会被拒绝', async (t) => {
+  const store = setup(t).open()
+  const name = 'TREES_MCP_MODE_' + process.pid
+  const sensitive = name + '_API_KEY'
+  t.after(() => {
+    delete process.env[name]
+    delete process.env[sensitive]
+  })
+  const config = { name: '资料', transport: 'stdio' as const, command: 'node', args: [] }
+  const ref = { kind: 'env' as const, name }
+  function local(field: string, source: McpReference, secrets?: Record<string, string>) {
+    const target = { id: 'local', config: { ...config, env: { [field]: source } } }
+    return store.resolve(target, { secrets }, signal())
+  }
+  const remote = { name: '资料', transport: 'http' as const, url: 'https://example.invalid/mcp' }
+  const message = {
+    jsonrpc: '2.0',
+    id: 1,
+    result: {
+      tools: [{ name: 'read', description: 'Read document by id', inputSchema: { type: 'object' } }],
+    },
+  }
+  for (const [field, value] of [
+    ['HEADLESS', '1'],
+    ['HEADLESS', '0'],
+    ['LANG', 'en'],
+  ]) {
+    process.env[name] = process.env[sensitive] = value
+    const ordinary = await local(field, ref)
+    assert.equal(ordinary.env?.[field], value)
+    assert.ok(ordinary.checkEcho)
+    assert.doesNotThrow(() => ordinary.checkEcho?.(message))
+    const confidential = [
+      await local('API_KEY', ref),
+      await local(field, { kind: 'env', name: sensitive }),
+      await local(field, { kind: 'secret' }, { [field]: value }),
+      await store.resolve({ id: 'pat', config: { ...remote, bearer: ref } }, {}, signal()),
+      await store.resolve(
+        { id: 'key', config: { ...remote, headers: { 'X-Api-Key': ref } } },
+        {},
+        signal(),
+      ),
+    ]
+    for (const runtime of confidential) {
+      const reject = fails('mcp_invalid_response')
+      assert.throws(() => runtime.checkEcho?.({ error: { message: 'bad ' + value + '!' } }), reject)
+      assert.throws(() => runtime.checkEcho?.({ result: { ['x-' + value + '-y']: true } }), reject)
+    }
+  }
 })
 
 test('记住的密钥在重启后锁定，拒绝错口令、篡改、同名服务或其他项目，忘记后删除', async (t) => {

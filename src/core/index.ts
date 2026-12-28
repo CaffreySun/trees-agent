@@ -93,7 +93,7 @@ export async function createTreesCore(options: Options) {
       return db.command(operationId, { kind: 'send', ...body }, (d) => {
         if (modelGuard !== undefined)
           requireThat(guard(d, body.to, 'model', options) === modelGuard, 'model_changed')
-        return enqueue(d, body, undefined, options.selectSkills)
+        return enqueue(d, body, options)
       })
     },
     async snapshot() {

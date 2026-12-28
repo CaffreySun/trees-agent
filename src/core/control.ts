@@ -133,11 +133,11 @@ export function applyControl(d: Draft, cmd: Control, op: string, options: Option
       return {}
     case 'sendDirect':
       requireThat(cmd.to !== branch, 'same_branch')
-      return enqueue(
-        d,
-        { to: cmd.to, text: cmd.text },
-        { actor: 'user', from: branch, sentAt: at(d, b) },
-      )
+      return enqueue(d, { to: cmd.to, text: cmd.text, attachments: cmd.attachments }, options, {
+        actor: 'user',
+        from: branch,
+        sentAt: at(d, b),
+      })
     case 'cancelDelivery': {
       const msg = d.edit('deliveries', cmd.messageId)
       requireThat(msg.actor === 'user' && msg.to === branch && msg.state === 'queued', 'stale_delivery')

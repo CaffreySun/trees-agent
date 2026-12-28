@@ -1,3 +1,4 @@
+import { sameAttachments } from './attachments.ts'
 import { type Draft, fingerprint, type View } from './ledger.ts'
 import type { Call, Execution } from './types.ts'
 
@@ -12,17 +13,17 @@ function sample(d: View, e: Execution, calls: Call[]) {
   if (calls.every((c) => c.state === 'error' && !c.truncated && !c.page && c.text)) {
     return { kind: 'failure' as const, value: calls.map((c) => [c.name, c.args, c.text]) }
   }
-  // Only direct text deliveries have a stable meaning across requests. Their
+  // Only direct deliveries have a stable meaning across requests. Their
   // receipts always have fresh IDs, so compare the actual exchange instead.
   const [call] = calls
   if (calls.length !== 1 || call.name !== 'send_to_trees_branch' || call.state !== 'done') return
   const { to, message } = call.args
-  if (!message || typeof message !== 'object' || !('text' in message)) return
-  if (!e.batch.length) return { kind: 'send' as const, value: [to, message.text] }
+  if (!message || typeof message !== 'object' || 'range' in message) return
+  if (!e.batch.length) return { kind: 'send' as const, value: [to, message] }
   if (e.batch.length !== 1) return
   const m = d.get('deliveries', e.batch[0])
   if (m.actor === 'agent' && m.from === to && !m.reference && m.receivedAs === 'text')
-    return { kind: 'reply' as const, value: [to, m.text, message.text] }
+    return { kind: 'reply' as const, value: [to, m.text, m.attachments, message] }
 }
 
 // Called in the same commit as finish. Keep next and all tool results so that
@@ -45,7 +46,13 @@ export function checkRepetition(d: Draft, key: string, previous?: Streak): Strea
     if (action.kind !== 'reply' || b.queue.length !== 1) return
     const next = d.get('deliveries', b.queue[0])
     const last = d.get('deliveries', e.batch[0])
-    if (next.actor !== 'agent' || next.reference || next.from !== last.from || next.text !== last.text)
+    if (
+      next.actor !== 'agent' ||
+      next.reference ||
+      next.from !== last.from ||
+      next.text !== last.text ||
+      !sameAttachments(next.attachments, last.attachments)
+    )
       return
   }
   if (action.kind === 'failure' && e.batch.length) previous = undefined

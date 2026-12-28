@@ -1,7 +1,7 @@
 import { exhausted } from './allowance.ts'
 import { activeCall, replacementResult, writeReplacement } from './calls.ts'
 import { requestRecords, retained } from './capacity.ts'
-import { at, enqueue, fork, history, replace, restrict } from './history.ts'
+import { at, enqueue, fork, history, replace, resolveAttachments, restrict } from './history.ts'
 import { language } from './language.ts'
 import { type Draft, type Ledger, requireThat, TreesError, type View } from './ledger.ts'
 import { generate } from './material.ts'
@@ -12,6 +12,7 @@ import type {
   Area,
   Call,
   Execution,
+  Input,
   Line,
   Options,
   Outcome,
@@ -22,6 +23,13 @@ import type {
 } from './types.ts'
 
 type Effect = (d: Draft) => unknown
+type Direct = { text?: string; attachments?: string[] }
+function toolInput(message: Direct, options: Options): Input {
+  return {
+    text: message.text ?? '',
+    attachments: message.attachments && resolveAttachments(message.attachments, options),
+  }
+}
 function bound(s: View, key: string, callId: string) {
   const e = s.get('executions', key)
   requireThat(e.record && !e.finished && !e.pendingReplacement, 'inactive_execution')
@@ -72,6 +80,7 @@ async function prepare(
     }
     case 'fork_trees_branch': {
       const from = args.from as Point | { start: string } | { response: 'this' }
+      const task = args.task as string | Direct | undefined
       const selected =
         'start' in from || 'response' in from
           ? from
@@ -83,7 +92,7 @@ async function prepare(
           {
             from: 'response' in selected ? { current: b.id, record: e.record as string } : selected,
             name: args.name as string | undefined,
-            task: args.task as string | undefined,
+            task: typeof task === 'object' ? toolInput(task, options) : task,
           },
           options,
           b,
@@ -98,15 +107,14 @@ async function prepare(
     case 'send_to_trees_branch': {
       const to = String(args.to)
       requireThat(to !== e.owner && s.find('branches', to), 'invalid_target')
-      const message = args.message as { text: string } | { range: Area; focus?: string }
-      let text: string, reference: import('./types.ts').Interval | undefined
-      if ('text' in message) text = message.text
-      else {
+      const message = args.message as Direct | { range: Area; focus?: string }
+      let content: Direct, reference: import('./types.ts').Interval | undefined
+      if ('range' in message) {
         const { branch, source, lines } = area(s, message.range, scope)
         requireThat(branch === e.owner, 'not_own_history')
         requireThat(lines.length && !lines.some((r) => r.inProgress), 'unfinished_range')
         reference = { source, first: lines[0].node, last: lines[lines.length - 1].node }
-        text = await generate(
+        const text = await generate(
           options,
           {
             purpose: 'send',
@@ -119,18 +127,18 @@ async function prepare(
           },
           signal,
         )
-      }
-      const content = text,
-        selected = reference
+        content = { text }
+      } else content = message
       return (d) => {
         const b = current(d, e),
           sentAt = at(d, b)
         return {
-          ...enqueue(
-            d,
-            { to, text: content },
-            { actor: 'agent', from: e.owner, sentAt, reference: selected },
-          ),
+          ...enqueue(d, { to, ...toolInput(content, options) }, options, {
+            actor: 'agent',
+            from: e.owner,
+            sentAt,
+            reference,
+          }),
           state: 'queued',
           sentAt,
         }

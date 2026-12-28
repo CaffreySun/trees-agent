@@ -16,7 +16,7 @@ import { createPi, type PiOptions } from '../pi/index.ts'
 import { resolveModel } from '../pi/providers.ts'
 import type { ApproveCommand } from '../policy/project-access.ts'
 import { openSessionStore, type SessionStore } from '../sqlite/index.ts'
-import { attachmentStore, maxAttachments } from './attachments.ts'
+import { attachmentStore } from './attachments.ts'
 import { type Checked, describe, type Listing, openCatalog, type PinChange } from './catalog.ts'
 import {
   type Configuration,
@@ -171,6 +171,14 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         model,
         modelTarget: config.modelTarget,
         selectSkills: config.selectSkills,
+        lookupAttachment(id) {
+          verify()
+          try {
+            return uploads.lookup(id)
+          } catch {
+            return undefined
+          }
+        },
         thinking: creating?.thinking,
         maxCalls: options.maxCalls,
         pageChars: options.pageChars,
@@ -215,31 +223,12 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       )
       if (write) verify()
     }
-    async function input(body: Input) {
+    async function checkMentions(body: Input) {
       if (body.mentions) {
         const ids = new Set((await tree.snapshot()).branches.map((b) => b.id))
         for (const m of body.mentions) {
           if (m.kind === 'branch') requireThat(ids.has(m.id), 'missing_branches')
           else requireThat(m.kind === 'path' && existsSync(files.allowedPath(m.id)), 'missing_path')
-        }
-      }
-      if (body.attachments) {
-        requireThat(
-          Array.isArray(body.attachments) && body.attachments.length <= maxAttachments,
-          'invalid_attachment',
-        )
-        const seen = new Set<string>()
-        for (const item of body.attachments) {
-          requireThat(item && typeof item.id === 'string' && !seen.has(item.id), 'invalid_attachment')
-          seen.add(item.id)
-          const meta = uploads.lookup(item.id)
-          requireThat(
-            item.name === meta.name &&
-              item.mime === meta.mime &&
-              item.size === meta.size &&
-              item.kind === meta.kind,
-            'invalid_attachment',
-          )
         }
       }
     }
@@ -264,7 +253,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       async send(request: Message, modelGuard?: string) {
         check(true)
         const previous = request.operationId ? await tree.operation(request.operationId) : undefined
-        if (!previous) await input(request)
+        if (!previous) await checkMentions(request)
         check(true)
         const receipt = await tree.send(request, modelGuard)
         if (!previous) touch(key)
@@ -278,7 +267,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
             if (cmd.model !== undefined)
               resolveModel(config.connection(cmd.model), cmd.kind === 'model' ? cmd.thinking : undefined)
             if (cmd.kind === 'forkSegment' && cmd.task && typeof cmd.task !== 'string')
-              await input(cmd.task)
+              await checkMentions(cmd.task)
           }
         }
         check(true)
@@ -290,7 +279,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         check(true)
         const previous = req.operationId ? await tree.operation(req.operationId) : undefined
         if (!previous) {
-          if (req.task && typeof req.task !== 'string') await input(req.task)
+          if (req.task && typeof req.task !== 'string') await checkMentions(req.task)
           if (req.model) config.connection(req.model)
         }
         check(true)

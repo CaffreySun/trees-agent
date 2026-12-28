@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { requireThat } from '../core/ledger.ts'
 import { isMcpConfig, mcpEndpoint } from '../policy/mcp.ts'
-import type { GlobalMcpChange, McpConfig, McpOAuthRequest, ProjectMcpChange } from '../protocol/mcp.ts'
+import type { GlobalMcpChange, LegacyMcpChange, McpConfig, McpOAuthRequest } from '../protocol/mcp.ts'
 
 const visible = z.string().regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]*$/u)
 const configSchema = z.custom<McpConfig>(isMcpConfig).transform((config) => structuredClone(config))
@@ -119,6 +119,6 @@ export function checked<T>(schema: z.ZodType<T>, body: unknown): T {
   requireThat(result.success, 'invalid_mcp_config')
   return result.data
 }
-export const checkedAction = (body: unknown): ProjectMcpChange => checked(change, body)
+export const checkedAction = (body: unknown): LegacyMcpChange => checked(change, body)
 export const checkedGlobalAction = (body: unknown): GlobalMcpChange => checked(globalChange, body)
 export const checkedOAuth = (body: unknown): McpOAuthRequest => checked(oauth, body)

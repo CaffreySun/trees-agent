@@ -2,7 +2,29 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.12 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.12`
+
+- ci: verify macOS separately after preview publication
+- docs: clarify file access when receiving a message by reference
+- test: cover failed jobs, invalid file forks and excessive attachment lists (#6, #7)
+- fix(web): keep downloadable files visible alongside paged message references (#7)
+- test(workbench): verify pins across restarts, file downloads and Windows project aliases
+- docs: map the three new acceptance scenarios and preserve the existing 106 checks
+- docs: align sidebar, pinning and attachment behavior with both guides (#5–#9)
+- test(sidebar): verify live status, cold reads, navigation and draft retention (#5, #6)
+- docs: explain directory branch summaries and sidebar behavior
+- feat(sidebar): browse branches and show session activity across workspaces
+- test(attachments): cover handoff, host checks, limits and file-only fork tasks (#7)
+- docs: describe workspace attachment forwarding and reference limits
+- docs(web): describe attachment drafts and branch delivery previews (#7)
+- feat(web): support attachments in branch messages and initial tasks (#7)
+- fix(core): forward workspace attachments with branch messages and fork tasks
+- feat(workbench): persist session and branch pins without changing activity order (#9)
+- test(sdk): close SQLite handles before cleaning up Windows fixtures
+
+### Changes for users · 用户可见的变化
 
 - Expand other sessions in the sidebar and see running, waiting and failed branches together. 左栏可展开其他会话，查看分支的执行、等待和异常状态。手动展开的列表在切换项目或会话后保留。（#5、#6）
 - Attach files to branch messages and initial tasks. Agents can forward existing workspace attachments. 分支消息和首条任务支持图片与文件，也可只发附件。Agent 可转发当前工作区已有的附件。（#7）

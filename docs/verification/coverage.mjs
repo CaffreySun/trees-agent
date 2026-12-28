@@ -7,7 +7,7 @@ const requirements=read('../product/产品需求文档.md');
 const source=requirements.split('## 六　首版验收')[1].split('## 后续待办')[0].trim();
 const plan=read('../plans/首版验收与实施顺序.md');
 const digest=createHash('sha256').update(source).digest('hex');
-assert.equal(digest,'900206f8d0a72f85cd9d772c605b569b5cf805b248c57746bde7f1540ed1d805',
+assert.equal(digest,'590766037e8c9966d3ddbfaeb552add7ca0de37d1ce5b942a908236ee172a8b6',
   '验收原文变化，请先按实际内容重核分组与位置。');
 const plain=s=>s.replace(/\[([^\]]+)\]\([^)]+\)/gu,'$1').replace(/\*\*|\x60/g,'').trim();
 const sections=['6.1 基础 Agent','6.2 用户管理会话树','6.3 Agent 使用会话树'];
@@ -31,7 +31,7 @@ for (const [ix,heading] of sections.entries()) {
       cases.at(-1).extra.push(plain(line.slice(6))); subcases++;
     }
   }
-  assert.equal(cases.length,[18,52,36][ix]);
+  assert.equal(cases.length,[20,53,36][ix]);
   for (const line of block(plan,heading).split('\n').filter(l=>/^\| \d/.test(l))) {
     const [,positions,topic,example,remaining]=line.split('|').map(plain);
     assert(topic && example && remaining);
@@ -53,7 +53,7 @@ for (const [ix,heading] of sections.entries()) {
 }
 assert.equal(subcases,43);
 if (!process.argv.includes('--html')) {
-  console.log('v0.45: 18 + 45 + 7 + 36 = '+all.length+' entries mapped once. Nested bullets: '+subcases+'. Coverage only.');
+  console.log('v0.46: 20 + 46 + 7 + 36 = '+all.length+' entries mapped once. Nested bullets: '+subcases+'. Coverage only.');
 } else {
   const payload=JSON.stringify(all).replaceAll('<','\\u003c');
   console.log(`<!doctype html>
@@ -82,11 +82,11 @@ aside h3{margin-top:0}ol{padding-left:23px}li{padding:4px 0}
 footer{padding-top:10px}#reset{font-size:14px}
 @media(max-width:800px){main{padding:16px 12px}h1{font-size:23px}header,nav{flex-wrap:wrap;gap:5px}nav button{font-size:14px;padding:6px 8px}input{flex-basis:100%}.split{display:block;height:auto}#list{width:auto;max-height:29vh;border-right:0;border-bottom:1px solid #dce5df}article{padding:17px}article h2{font-size:19px}.bar{flex-wrap:wrap}}
 </style></head><body>
-<main><header><h1>Trees　首版验收对照</h1><span>需求 v0.45 · 待正式验收</span></header>
+<main><header><h1>Trees　首版验收对照</h1><span>需求 v0.46 · 待正式验收</span></header>
 <small>${all.length} 个主条目，另含 ${subcases} 个子项。可搜索正式测试路径。每个入口仅核对组内的部分条件。</small>
 <nav aria-label="按需求章节查看" id="nav"><input id="query" type="search" placeholder="查找原文、场景或证据" aria-label="查找原文、场景或证据"><button id="reset">清空</button></nav>
 <div class="split"><div id="list" role="region" aria-label="条目列表"></div><article id="detail" aria-live="polite"></article></div>
-<footer class="bar"><span id="count"></span><span>按需求原序定位。用户表第 46 至 52 项为表后组合场景。</span></footer></main>
+<footer class="bar"><span id="count"></span><span>按需求原序定位。用户表第 47 至 53 项为表后组合场景。</span></footer></main>
 <script>
 const rows=${payload};
 const by=id=>document.getElementById(id);

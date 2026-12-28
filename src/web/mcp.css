@@ -1,0 +1,90 @@
+.mcp-stack,
+.mcp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mcp-field {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--nav);
+}
+.mcp-field .icon {
+  align-self: flex-end;
+}
+.mcp-scope {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.mcp-scope legend {
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.mcp-scope small {
+  display: block;
+  margin-top: 8px;
+}
+.mcp-disclosure,
+.mcp-browse {
+  color: var(--accent);
+  justify-content: flex-start;
+  text-align: start;
+  white-space: normal;
+  font-weight: 550;
+}
+.mcp-disclosure[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.mcp-browse {
+  width: 100%;
+  margin-top: 4px;
+}
+.mcp-browse svg:last-child {
+  margin-left: auto;
+}
+.mcp-entry {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  color: var(--fg);
+}
+.mcp-entry small {
+  display: block;
+  margin-top: 2px;
+}
+.mcp-entry > svg:first-child {
+  color: var(--accent);
+}
+.modal .mcp-warning {
+  color: var(--amber);
+}
+.mcp-source {
+  -webkit-text-security: disc;
+}
+.mcp-import-name {
+  flex-basis: 10rem;
+}
+.mcp-stack > .raw {
+  max-height: 35dvh;
+  overflow: auto;
+}
+.modal:has(.mcp-stack, .mcp-source, .mcp-entry, .mcp-target) footer {
+  flex-wrap: wrap;
+}
+.mcp-server .row:empty {
+  display: none;
+}
+.mcp-tool select {
+  max-width: 100%;
+  min-width: 0;
+}
+.mcp-search {
+  width: 100%;
+}

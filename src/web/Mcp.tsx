@@ -1,215 +1,33 @@
-import { Globe, LoaderCircle, Plus, RefreshCw, Terminal } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { hasMessage } from '../i18n/index.ts'
-import { mcpEndpoint, mcpName, mcpNameKey, sensitiveArgument } from '../policy/mcp.ts'
-import type { McpAction, McpConfig, McpServer, McpView } from '../protocol/mcp.ts'
-import { Fault, request } from './client.ts'
+import { Download, Globe, LoaderCircle, Pencil, Plus, RefreshCw, Terminal, Upload } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { McpChange, McpServer, McpView } from '../protocol/mcp.ts'
+import { describe } from './client.ts'
 import { useT } from './i18n.tsx'
-import { t } from './locale.ts'
+import { ConfirmServer, changeTarget, OAuth } from './McpAuth.tsx'
+import { ServerEditor } from './McpEditor.tsx'
 import { McpName, mcpLabel } from './McpName.tsx'
-import { Icon, lastName, Modal, useDialogs, useSite } from './ui.tsx'
+import { mcpPost, mcpProblem, mcpView, sourceOf, transport } from './McpShared.tsx'
+import { matchTools, ToolList, ToolPolicy } from './McpTools.tsx'
+import { ExportServers, ImportServers } from './McpTransfer.tsx'
+import { Icon, lastName, useDialogs, useSite } from './ui.tsx'
 
-function problem(code: string | undefined) {
-  const key = 'error.' + code
-  return hasMessage(key) ? t(key) : t('error.mcp_connection_failed')
-}
-
-function AddServer({ servers, saved }: { servers: McpServer[]; saved: (view: McpView) => void }) {
-  const tr = useT()
-  const { space, online } = useSite()
-  const [name, setName] = useState('')
-  const [local, setLocal] = useState(false)
-  const [url, setUrl] = useState('')
-  const [command, setCommand] = useState('')
-  const [lines, setLines] = useState('')
-  const args = lines ? lines.split('\n') : []
-  const validName = mcpName(name)
-  const duplicate = validName && servers.some((s) => mcpNameKey(s.name) === mcpNameKey(name))
-  const unsafe = local && [command, ...args].some(sensitiveArgument)
-  const validTarget = local
-    ? space.allowShell &&
-      command &&
-      command === command.trim() &&
-      command.length <= 1024 &&
-      args.length <= 64 &&
-      args.every((arg) => arg.length <= 2048) &&
-      !unsafe
-    : mcpEndpoint(url)
-  return (
-    <Modal
-      title={tr('mcp.addTitle')}
-      submit={tr('mcp.add')}
-      disabled={!online || !space.trusted || space.readOnly || !validName || duplicate || !validTarget}
-      onSubmit={async () => {
-        const config: McpConfig = local
-          ? { name, transport: 'stdio', command, args }
-          : { name, transport: 'http', url }
-        const action: McpAction = { kind: 'add', config, confirmed: true }
-        try {
-          saved(await request<McpView>(space, '/mcp', action))
-        } catch (e) {
-          if (e instanceof Fault && hasMessage('error.' + e.message)) throw e
-          throw new Fault('invalid_mcp_config')
-        }
-      }}
-    >
-      <p className="path">{space.root}</p>
-      <label className="field">
-        {tr('mcp.name')}
-        <input data-focus value={name} autoComplete="off" onChange={(e) => setName(e.target.value)} />
-      </label>
-      {duplicate ? (
-        <small role="alert" className="negative">
-          {tr('error.duplicate_mcp_server')}
-        </small>
-      ) : (
-        !validName && <small className={name ? 'negative' : undefined}>{tr('mcp.nameHint')}</small>
-      )}
-      <label className="field">
-        {tr('mcp.transport')}
-        <select value={local ? 'stdio' : 'http'} onChange={(e) => setLocal(e.target.value === 'stdio')}>
-          <option value="http">{tr('mcp.http')}</option>
-          <option value="stdio" disabled={!space.allowShell}>
-            {tr('mcp.local')}
-          </option>
-        </select>
-      </label>
-      {!space.allowShell && <small>{tr('mcp.noShell')}</small>}
-      {local ? (
-        <>
-          <label className="field">
-            {tr('mcp.command')}
-            <input
-              dir="ltr"
-              autoComplete="off"
-              spellCheck={false}
-              value={command}
-              onChange={(e) => setCommand(e.target.value)}
-            />
-          </label>
-          <label className="field">
-            {tr('mcp.args')}
-            <textarea
-              dir="ltr"
-              autoComplete="off"
-              spellCheck={false}
-              value={lines}
-              onChange={(e) => setLines(e.target.value)}
-            />
-          </label>
-          <small className={!validTarget && command ? 'negative' : undefined}>
-            {tr(unsafe ? 'mcp.unsafe' : 'mcp.argHint')}
-          </small>
-        </>
-      ) : (
-        <>
-          <label className="field">
-            {tr('mcp.url')}
-            <input
-              dir="ltr"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="https://example.org/mcp"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-          </label>
-          <small className={url && !validTarget ? 'negative' : undefined}>{tr('mcp.urlHint')}</small>
-        </>
-      )}
-      <p className="muted">{tr('mcp.addHint')}</p>
-    </Modal>
-  )
-}
-
-type Change = Exclude<McpAction, { kind: 'add' }>
-type Confirm = Exclude<Change['kind'], 'disable'>
-
-function Target({ server }: { server: McpServer }) {
-  const tr = useT()
-  return (
-    <div className="mcp-target">
-      <strong>
-        <McpName name={server.name} />
-      </strong>
-      {server.transport === 'http' ? (
-        <p className="path">{server.url}</p>
-      ) : (
-        <>
-          <p className="path">{server.command}</p>
-          <p>{tr('mcp.startArgs')}</p>
-          <pre className="raw" dir="ltr">
-            {JSON.stringify(server.args, null, 2)}
-          </pre>
-        </>
-      )}
-    </div>
-  )
-}
-
-function ConfirmServer({
-  server,
-  kind,
-  run,
-}: {
-  server: McpServer
-  kind: Confirm
-  run: (action: Change) => void
-}) {
-  const tr = useT()
-  const { space, online } = useSite()
-  const token = useRef<HTMLInputElement>(null)
-  const remove = kind === 'remove'
-  const local = server.transport === 'stdio'
-  return (
-    <Modal
-      title={tr(kind === 'enable' ? 'mcp.enable' : remove ? 'mcp.remove' : 'mcp.test')}
-      submit={tr(
-        kind === 'enable' ? 'mcp.confirmEnable' : remove ? 'mcp.confirmRemove' : 'mcp.confirmTest',
-      )}
-      danger={remove}
-      disabled={!online || !space.trusted || space.readOnly || (!remove && local && !space.allowShell)}
-      onSubmit={async () => {
-        const value = token.current?.value.trim()
-        if (token.current) token.current.value = ''
-        if (remove) run({ kind, id: server.id, confirmed: true })
-        else run({ kind, id: server.id, confirmed: true, ...(value && { token: value }) })
-      }}
-    >
-      <p className="path">{space.root}</p>
-      <Target server={server} />
-      {remove ? (
-        <p>{tr('mcp.removeHint')}</p>
-      ) : (
-        <>
-          <p>{tr(kind === 'enable' ? 'mcp.enableHint' : 'mcp.testHint')}</p>
-          {local && <p className="negative">{tr('mcp.localRisk')}</p>}
-          <p className="muted">{tr('mcp.risk')}</p>
-          {!local && (
-            <>
-              <label className="field">
-                {tr('mcp.token')}
-                <input type="password" autoComplete="off" ref={token} />
-              </label>
-              <small>{tr('mcp.tokenHint')}</small>
-            </>
-          )}
-        </>
-      )}
-    </Modal>
-  )
-}
-
-type Pending = { id: string; kind: Change['kind'] }
-
+type Pending = { id: string; kind: McpChange['kind'] }
 function Server({
   server,
+  servers,
+  query,
   pending,
   run,
+  save,
+  saved,
 }: {
   server: McpServer
+  servers: McpServer[]
+  query: string
   pending?: Pending
-  run: (action: Change) => void
+  run: (action: McpChange) => void
+  save: (action: McpChange) => Promise<void>
+  saved: (result: McpView) => void
 }) {
   const tr = useT()
   const { open } = useDialogs()
@@ -217,82 +35,196 @@ function Server({
   const local = server.transport === 'stdio'
   const busy = pending?.id === server.id && (pending.kind === 'test' || pending.kind === 'enable')
   const status = busy ? 'connecting' : server.status
-  const canChange = online && (!pending || busy)
-  const prompt = (kind: Confirm) => open(<ConfirmServer server={server} kind={kind} run={run} />)
   const connecting = status === 'connecting'
   const enabled = status === 'enabled'
-  const denied = local && !space.allowShell
+  const locked = server.auth?.remembered?.locked
+  const oauth = server.auth?.oauth
+  const authorizing = oauth?.status === 'pending'
+  const canChange = online && !pending && !connecting
+  const denied = !!server.shadowedBy || (local && !space.allowShell)
+  const { revision, id } = server
+  const section = useRef<HTMLElement>(null)
+  const acted = useRef(false)
+  // Testing replaces the button that opened the dialog. Keep keyboard navigation
+  // on the same server unless the user has already moved elsewhere.
+  useLayoutEffect(() => {
+    if (!acted.current || pending) return
+    acted.current = false
+    if (document.activeElement === document.body) section.current?.focus()
+  }, [pending])
+  const change = (action: McpChange) => {
+    acted.current = true
+    run(action)
+  }
+  const prompt = (kind: Parameters<typeof ConfirmServer>[0]['kind']) =>
+    open(<ConfirmServer server={server} kind={kind} run={change} save={save} />)
   return (
-    <section className="setting mcp-server" aria-label={mcpLabel(server.name)}>
+    <section
+      className="setting mcp-server"
+      aria-label={mcpLabel(server.name)}
+      ref={section}
+      tabIndex={-1}
+    >
       <div className="row wrap">
         {local ? <Terminal /> : <Globe />}
         <strong className="grow">
           <McpName name={server.name} />
         </strong>
+        <span className="chip">{sourceOf(server)}</span>
         <small
           role="status"
           className={enabled ? 'accent' : status === 'failed' ? 'negative' : undefined}
         >
           {connecting && <LoaderCircle className="spin" />}
-          {tr(`mcp.status.${status}`)}
+          {connecting && server.preparing ? tr('mcp.preparing') : tr(`mcp.status.${status}`)}
         </small>
       </div>
-      <p className="path">{local ? server.command : server.url}</p>
-      {denied && <p>{tr('mcp.noShell')}</p>}
+      <p className="path">
+        <bdi>{transport(server)}</bdi> · <bdi>{local ? server.command : server.url}</bdi>
+      </p>
+      {server.shadowedBy && <p className="mcp-warning">{tr('mcp.shadowed')}</p>}
+      {server.overrides && <p className="mcp-warning">{tr('mcp.overrides')}</p>}
+      {local && !space.allowShell && <p>{tr('mcp.noShell')}</p>}
       {status === 'failed' && (
         <p role="alert" className="negative">
-          {problem(server.error)}
+          {mcpProblem(server.error)}
         </p>
       )}
-      {(enabled || status === 'tested') &&
-        (server.tools.length ? (
-          <details>
-            <summary>{tr('mcp.tools', { count: server.tools.length })}</summary>
-            {server.tools.map((tool) => (
-              <div key={tool.name} className="mcp-tool">
-                <McpName name={tool.name} />
-                {tool.description && <p className="raw">{tool.description}</p>}
-              </div>
-            ))}
-          </details>
-        ) : (
-          <p>{tr('mcp.none')}</p>
-        ))}
+      {(enabled || status === 'tested') && <ToolList server={server} query={query} />}
+      {revision && (
+        <div className="row wrap">
+          {server.auth?.remembered && (
+            <small>{tr(locked ? 'mcp.lockedSecret' : 'mcp.unlockedSecret')}</small>
+          )}
+          {locked && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={!canChange || denied}
+              onClick={() => prompt('unlock')}
+            >
+              {tr('mcp.unlock')}
+            </button>
+          )}
+          {server.auth?.remembered && (
+            <button type="button" disabled={!canChange} onClick={() => prompt('forget')}>
+              {tr('mcp.forget')}
+            </button>
+          )}
+          {oauth?.status === 'failed' && (
+            <p role="alert" className="negative">
+              {mcpProblem(oauth.error)}
+            </p>
+          )}
+          {oauth?.status === 'authorized' && (
+            <>
+              <small className="accent">{tr('mcp.oauthActive')}</small>
+              <button type="button" disabled={!canChange} onClick={() => prompt('logout')}>
+                {tr('mcp.logout')}
+              </button>
+            </>
+          )}
+          {authorizing ? (
+            <button
+              type="button"
+              className="secondary"
+              disabled={!online}
+              onClick={() => change({ kind: 'cancelOAuth', id, flowId: oauth.flowId, confirmed: true })}
+            >
+              {tr('mcp.cancelOAuth')}
+            </button>
+          ) : (
+            !local &&
+            !enabled &&
+            !connecting &&
+            !server.bearer &&
+            !denied && (
+              <button
+                type="button"
+                disabled={!canChange}
+                onClick={() => open(<OAuth server={server} saved={saved} />)}
+              >
+                {tr(oauth?.status === 'authorized' ? 'mcp.renew' : 'mcp.oauth')}
+              </button>
+            )
+          )}
+        </div>
+      )}
       <div className="row wrap">
         {connecting || enabled ? (
           <button
             type="button"
             className="secondary"
-            disabled={!canChange}
-            onClick={() => run({ kind: 'disable', id: server.id, confirmed: true })}
+            disabled={!online || (!!pending && !busy)}
+            onClick={() =>
+              change({
+                kind: 'disable',
+                ...(connecting ? { id, confirmed: true } : changeTarget(server)),
+              })
+            }
           >
             {tr(connecting ? 'mcp.cancel' : 'mcp.disable')}
           </button>
         ) : (
-          <>
-            <button
-              type="button"
-              className="secondary"
-              disabled={!canChange || denied}
-              onClick={() => prompt('test')}
-            >
-              {tr(status === 'failed' ? 'common.retry' : 'mcp.test')}
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={!canChange || denied}
-              onClick={() => prompt('enable')}
-            >
-              {tr('mcp.enable')}
-            </button>
-          </>
+          !server.shadowedBy && (
+            <>
+              <button
+                type="button"
+                className="secondary"
+                disabled={!canChange || denied || locked || authorizing}
+                onClick={() => prompt('test')}
+              >
+                {tr(status === 'failed' ? 'common.retry' : 'mcp.test')}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={!canChange || denied || locked || authorizing}
+                onClick={() => prompt('enable')}
+              >
+                {tr('mcp.enable')}
+              </button>
+            </>
+          )
+        )}
+        {revision && enabled && (
+          <Icon
+            label={tr('mcp.refreshTools')}
+            disabled={!canChange}
+            onClick={() => change({ kind: 'refresh', id, revision, confirmed: true })}
+          >
+            <RefreshCw />
+          </Icon>
+        )}
+        {revision && !server.shadowedBy && enabled && !!server.tools.length && (
+          <button
+            type="button"
+            disabled={!canChange}
+            onClick={() => open(<ToolPolicy server={server} saved={saved} />)}
+          >
+            {tr('mcp.policy')}
+          </button>
         )}
         <span className="grow" />
+        <Icon
+          label={tr('mcp.edit')}
+          disabled={!canChange || authorizing}
+          onClick={() =>
+            open(
+              <ServerEditor
+                server={server}
+                servers={servers}
+                save={(definition) => save({ kind: 'edit', id, ...definition, confirmed: true })}
+              />,
+            )
+          }
+        >
+          <Pencil />
+        </Icon>
         <button
           type="button"
           className="negative"
-          disabled={!canChange}
+          disabled={!canChange || authorizing}
           onClick={() => prompt('remove')}
         >
           {tr('mcp.remove')}
@@ -304,51 +236,68 @@ function Server({
 
 export function McpSettings() {
   const tr = useT()
-  const { space, online } = useSite()
+  const { space, online, refresh } = useSite()
   const { open } = useDialogs()
   const allowed = space.trusted && !space.readOnly
   const [view, setView] = useState<McpView>()
   const [pending, setPending] = useState<Pending>()
   const [error, fail] = useState('')
+  const [search, setSearch] = useState('')
   const generation = useRef(0)
-  const loaded = useRef<typeof space | null>(null)
-  const run = useCallback(
-    async (action?: Change, signal?: AbortSignal) => {
-      if (!allowed || !online) return
-      // A cancelled connection may reply after disable or remove. Never restore that stale view.
-      const start = ++generation.current
-      if (!action && !signal) setView(undefined)
-      setPending(action && { id: action.id, kind: action.kind })
-      fail('')
-      try {
-        const result = await request<McpView>(space, '/mcp', action, signal)
-        if (generation.current !== start || signal?.aborted) return
-        if (!action) loaded.current = space
-        setView(result)
-      } catch (e) {
-        if (generation.current !== start || signal?.aborted) return
-        if (!action) setView(undefined)
-        fail(problem(e instanceof Fault ? e.message : undefined))
-      } finally {
-        if (generation.current === start) setPending(undefined)
-      }
-    },
-    [allowed, online, space],
+  const query = search.trim().toLowerCase()
+  const servers = view?.servers ?? []
+  const visible = servers.filter(
+    (s) => s.name.toLowerCase().includes(query) || matchTools(s, query).length,
   )
-
-  useEffect(() => {
-    // A catalog notification replaces the space snapshot, including after a
-    // disconnect. Defer reads during a mutation so cancellation stays available.
-    if (!online || !allowed) {
-      loaded.current = null
-      return
+  const ready = online && !!view && !pending
+  function saved(result: McpView) {
+    generation.current++
+    setView(result)
+    fail('')
+  }
+  async function save(action: McpChange) {
+    try {
+      saved(await mcpPost(space, '/mcp', action))
+    } catch (error) {
+      refresh()
+      throw error
     }
-    if (pending || loaded.current === space) return
+  }
+  async function run(action: McpChange) {
+    if (!allowed || !online || !('id' in action)) return
+    const start = ++generation.current
+    setPending({ id: action.id, kind: action.kind })
+    fail('')
+    try {
+      const result = await mcpPost(space, '/mcp', action)
+      if (generation.current === start) setView(result)
+    } catch (e) {
+      if (generation.current !== start) return
+      fail(describe(e))
+      refresh()
+    } finally {
+      if (generation.current === start) {
+        generation.current++
+        setPending(undefined)
+      }
+    }
+  }
+  useEffect(() => {
+    if (!allowed || !online) return
     const abort = new AbortController()
-    run(undefined, abort.signal)
+    const current = generation.current
+    // Directory changes can report package preparation before the original
+    // request finishes. A cancelled operation must never restore its old view.
+    mcpView(space, abort.signal).then(
+      (result) => {
+        if (!abort.signal.aborted && generation.current === current) setView(result)
+      },
+      (error) => {
+        if (!abort.signal.aborted && generation.current === current) fail(describe(error))
+      },
+    )
     return () => abort.abort()
-  }, [allowed, online, pending, run, space])
-
+  }, [allowed, online, space])
   return (
     <>
       <div>
@@ -363,17 +312,19 @@ export function McpSettings() {
             <button
               type="button"
               className="primary"
-              disabled={!online || !!pending || !view}
+              disabled={!ready}
               onClick={() =>
-                view &&
                 open(
-                  <AddServer
-                    servers={view.servers}
-                    saved={(result) => {
-                      generation.current++
-                      fail('')
-                      setView(result)
-                    }}
+                  <ServerEditor
+                    servers={servers}
+                    save={(definition, scope) =>
+                      save({
+                        kind: 'add',
+                        ...definition,
+                        ...(scope === 'global' && { scope }),
+                        confirmed: true,
+                      })
+                    }
                   />,
                 )
               }
@@ -381,8 +332,33 @@ export function McpSettings() {
               <Plus />
               {tr('mcp.add')}
             </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={!ready}
+              onClick={() => open(<ImportServers servers={servers} saved={saved} />)}
+            >
+              <Upload />
+              {tr('mcp.import')}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={!ready || !servers.length}
+              onClick={() => open(<ExportServers servers={servers} />)}
+            >
+              <Download />
+              {tr('mcp.export')}
+            </button>
             <span className="grow" />
-            <Icon label={tr('mcp.refresh')} disabled={!online || !!pending} onClick={() => run()}>
+            <Icon
+              label={tr('mcp.refresh')}
+              disabled={!online || !!pending}
+              onClick={() => {
+                fail('')
+                refresh()
+              }}
+            >
               <RefreshCw />
             </Icon>
           </div>
@@ -392,9 +368,30 @@ export function McpSettings() {
             </p>
           )}
           {!view && !error && online && <p role="status">{tr('common.loading')}</p>}
-          {view?.servers.length === 0 && <p className="muted">{tr('mcp.empty')}</p>}
-          {view?.servers.map((server) => (
-            <Server key={server.id} server={server} pending={pending} run={run} />
+          {view && !servers.length && <p className="muted">{tr('mcp.empty')}</p>}
+          {!!servers.length && (
+            <input
+              className="mcp-search"
+              type="search"
+              autoComplete="off"
+              aria-label={tr('mcp.search')}
+              placeholder={tr('mcp.search')}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          )}
+          {!!servers.length && !visible.length && <p role="status">{tr('mcp.noResults')}</p>}
+          {visible.map((server) => (
+            <Server
+              key={server.id}
+              server={server}
+              servers={servers}
+              query={query}
+              pending={pending}
+              run={run}
+              save={save}
+              saved={saved}
+            />
           ))}
         </>
       )}

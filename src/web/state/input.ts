@@ -67,6 +67,7 @@ type Event =
   | { type: 'prepare'; workspace: string; value: Opening }
   | { type: 'created'; workspace: string; branch: string; operationId: string; check: boolean }
   | { type: 'edit'; branch: string; draft: Draft }
+  | { type: 'insert'; branch: string; at: number; text: string }
   | { type: 'begin'; branch: string; operationId: string; draft?: Input }
   | { type: 'ack' | 'uncertain' | 'failed'; operationId: string }
   | AttachmentEvent
@@ -201,6 +202,12 @@ export function input(prev: Local, event: Event): Local {
   )
     return patchTarget(prev, event)
   if (event.type === 'edit') return { ...prev, drafts: { ...prev.drafts, [event.branch]: event.draft } }
+  if (event.type === 'insert') {
+    // Attachments and receipts may have arrived while the user reviewed the preview.
+    const draft = prev.drafts[event.branch] ?? { text: '' }
+    const next = patch(draft, event.at, event.at, event.text)
+    return { ...prev, drafts: { ...prev.drafts, [event.branch]: next } }
+  }
   if ('branch' in event && event.type !== 'begin') return updateCompression(prev, event)
   const key = event.operationId,
     outbox = { ...prev.outbox },

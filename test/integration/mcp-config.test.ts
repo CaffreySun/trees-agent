@@ -199,7 +199,7 @@ test('原始凭据和损坏的配置不能通过预览、报错或导出泄漏',
   }
   const saved = only({
     url: remote.url,
-    headers: { Authorization: 'Bearer ' + privateValue, Cookie: privateValue },
+    headers: { Authorization: 'Bearer ' + privateValue, 'X-Token': privateValue },
   })
   assert.ok(saved.config)
   assert.ok(!JSON.stringify(saved).includes(privateValue))
@@ -224,6 +224,49 @@ test('原始凭据和损坏的配置不能通过预览、报错或导出泄漏',
         e.message === invalid.code &&
         !JSON.stringify(e).includes(privateValue),
     )
+  }
+})
+
+test('Context7 下划线头只保留秘密槽或变量名，三种格式均可往返', () => {
+  for (const [input, expected] of [
+    [privateValue, secret],
+    [`\${env:CONTEXT7_API_KEY}`, env('CONTEXT7_API_KEY')],
+  ] as const) {
+    const url = 'https://mcp.context7.com/mcp'
+    const item = only({ type: 'http', url, headers: { CONTEXT7_API_KEY: input } })
+    assert.ok(item.config)
+    assert.deepEqual(structuredClone(item.config), {
+      name: 'demo',
+      transport: 'http',
+      url,
+      headers: { CONTEXT7_API_KEY: expected },
+    })
+    assert.deepEqual(item.issues, [
+      { field: 'CONTEXT7_API_KEY', code: expected.kind === 'env' ? 'variable' : 'secret' },
+    ])
+    assert.ok(!JSON.stringify(item).includes(privateValue))
+    for (const format of ['claude', 'vscode', 'codex'] as const) {
+      const text = exportMcpConfigs([item.config], format)
+      assert.ok(!text.includes(privateValue))
+      assert.deepEqual(parseMcpImport(text).items, [item])
+    }
+  }
+})
+
+test('保留 HTTP 头在预览时拒绝，不能作为秘密槽绕过校验', () => {
+  for (const name of [
+    'Cookie',
+    'vIa',
+    'Access-Control-Allow-Origin',
+    'access-control-request-headers',
+    'MCP-Param-ID',
+    'Last-Event-ID',
+    'Set-Cookie',
+  ]) {
+    const item = only({ type: 'http', url: remote.url, headers: { [name]: privateValue } })
+    assert.equal(item.config, undefined, name)
+    assert.ok(item.issues.some((i) => i.code === 'invalid'))
+    assert.ok(!JSON.stringify(item).includes(privateValue))
   }
 })
 

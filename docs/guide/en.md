@@ -62,6 +62,8 @@ In **上下文** (Context), select consecutive exchanges. Choose **压缩** (Com
 - Search individual records, summarize a long investigation or omit a detour from future requests on this branch. You can still return to the original records.
 - Read, write and edit files or run commands within the project's permissions. Use `AGENTS.md` and Skills to supply instructions. Find, archive or delete sessions from the workbench.
 
+**Where to change settings.** Open **Settings** in the sidebar to manage appearance, language, model connections, the global default model and reusable MCP server definitions. These are available even before you open a project. Select the sliders icon on a project row to open **Project settings** without leaving your conversation. Check the name and full path. **Project & skills** shows permissions, instructions, skills and their sources. The permission badge also opens project settings. If the sidebar badge shows a pending count, it opens the request for review. Closing the project or changing its permissions closes the old dialogs. Reopen settings to review the new state.
+
 **Send screenshots and files.** Paste a screenshot or drop files into the composer in a new session or an existing branch. Click a thumbnail to see the full image. You can remove individual attachments before sending. Each message accepts up to 20 files of up to 16 MiB each. If an upload fails, Trees keeps your draft. Retry the upload or remove the file before sending. You can send attachments alone or with a question. Pasted links stay as text.
 
 Choose **分支操作 → 分支发消息** (Branch actions → Send to branch), select the recipient and paste a screenshot, drop files or use the file picker. This also works for the first task on a fork or a new branch. A file alone is enough. You can ask the agent to forward an existing attachment in this workspace, such as “Send my last screenshot to the Review branch.” Attach newly generated files yourself first. Summaries link to the source history. Send the files separately if the recipient needs them.
@@ -102,7 +104,7 @@ Click the model name below the prompt to choose **模型** (Model) or **推理�
 - **Reasoning and capacity.** Trees matches the final part of a custom model ID to known reasoning options. Unrecognized names use the service default. Use **编辑模型** (Edit model) to override the match or adjust capacity while keeping the key, connection name and sessions. Choose **服务默认** if the gateway rejects reasoning options. For new custom reasoning connections, Trees suggests 16,384 output tokens when the window is unknown or at least 32,000 tokens, otherwise 4,096. The reserve includes reasoning and the answer. When the output limit cuts a response off, a tool call in that response does not run; **继续** (Continue) picks up from there. Large files can be written in parts. To change the address, use **按此配置新增** and supply the key again.
 - **Retries.** In **设置 → 模型 → 自动重试**, choose 0–100 retries and a delay of 1–300 seconds. The default is three retries with a three-second delay. A longer server delay takes precedence up to 300 seconds. Trees pauses for longer delays. Transient network or rate-limit failures can retry before output or tool execution starts. Authentication and parameter errors do not retry. Retries may incur charges.
 - **Persistence.** **记住连接地址和模型参数** saves non-secret settings and credential references. Supply the key again via **更新密钥** after a restart. You can still read the conversation if a connection is missing. When a name points to a different address, protocol or authentication method, or the branch has no confirmed destination, use **核对模型服务** to verify the destination before continuing.
-- **Defaults.** A saved connection can be the global or project default. Project defaults require write access and can revert to the global setting. A new session can override the default. Existing branches keep their selections.
+- **Defaults.** In **Settings → Models**, choose **Set as global default** or **Clear global default**. To override it for one project, open **Project settings → Models** on that project's row and choose **Set as project default**. Use **Follow global default** to clear the override. Both project actions require write access. You can choose a different model for a new session. Existing branches keep their selections.
 
 ### Configure a compatible endpoint and request limits in the terminal
 
@@ -122,7 +124,10 @@ The `--calls` option applies to new sessions and sessions without a limit. Reope
 
 ## MCP tools
 
-Open **Settings → MCP** in a trusted, writable project and check its name. Trees can use external tools, resources and prompts as an [MCP client](https://modelcontextprotocol.io/). Existing project entries still work. Opening a repository does not load server definitions from its files.
+Trees can use external tools, resources and prompts as an [MCP client](https://modelcontextprotocol.io/). Existing project entries still work. Opening a repository does not load server definitions from its files.
+
+- Open **Settings → MCP** to add, import, edit, delete or export reusable definitions, even without an open project. Saving a definition never starts the server or grants access.
+- In a trusted, writable project, open **Project settings → MCP** and check the name and path. Add or import a private server here or use a global definition. Testing, enabling, credentials, sign-in and tool permissions apply only to this project.
 
 ### Add or import a server
 
@@ -133,7 +138,7 @@ Enter one server at a time, paste a configuration or choose a file. Trees accept
 ```
 
 1. Review the program, arguments, working directory, URL, environment variables and headers. Check unsupported fields and unresolved variables. Rename, skip or explicitly replace conflicting entries. Cancelling leaves the configuration unchanged. Importing never connects or grants permission.
-2. Choose project or global scope. Each project must separately enable, sign in to and authorize a global server. A project definition takes precedence over a global one with the same name. Removing the override leaves the global server disabled. Editing or removing a global definition disconnects projects using it and revokes their pending approvals.
+2. Check which settings panel you opened. A project definition takes precedence over a global one with the same name. Removing the override leaves the global server disabled in that project. Editing or removing a global definition disconnects projects using it, clears the associated credentials and tool permissions, and cancels pending approvals.
 3. Saved servers start disabled. Export entries with distinct names. Exports retain ordinary values and variable names and omit credentials and grants. Check paths, arguments, private URLs and ordinary fields before sharing.
 
 | Export format | Secrets and variables |
@@ -156,7 +161,7 @@ If a saved entry contains a plain-text credential flag or an unsupported target,
 
 ### Try Edge on Windows
 
-With Microsoft Edge, Node.js and npm installed, run `trees . --allow-shell --single-workspace` in a trusted project directory. Open the workbench link from the terminal. Under **Settings → MCP**, paste and preview this JSON.
+With Microsoft Edge, Node.js and npm installed, run `trees . --allow-shell --single-workspace` in a trusted project directory. Open the workbench link from the terminal. Paste and preview this JSON under **Project settings → MCP**. To reuse the definition in several projects, import it under **Settings → MCP**, then return to **Project settings → MCP** to test it.
 
 ```json
 {
@@ -169,7 +174,7 @@ With Microsoft Edge, Node.js and npm installed, run `trees . --allow-shell --sin
 }
 ```
 
-Check the package name and pinned version. Save it globally or for this project. Choose **Test connection** and look for `browser_tabs` before enabling the server. Preparation can take up to two minutes and can be cancelled. Trees uses a fresh installation directory each time and can reuse cached downloads. The example opens an isolated headless browser. Ask a branch to “List tabs with playwright-edge”. Check the tool name `browser_tabs` and the arguments `{"action":"list"}` before approving. A fresh instance typically shows only `about:blank`. Disable the server when done.
+Check the package name and pinned version before saving. In the project, choose **Test connection** and look for `browser_tabs` before enabling the server. Preparation can take up to two minutes and can be cancelled. Trees uses a fresh installation directory each time and can reuse cached downloads. The example opens an isolated headless browser. Ask a branch to “List tabs with playwright-edge”. Check the tool name `browser_tabs` and the arguments `{"action":"list"}` before approving. A fresh instance typically shows only `about:blank`. Disable the server when done.
 
 ### Sign in and enable
 
@@ -215,7 +220,7 @@ Specify a project path when using `--read-only`, `--write`, `--allow-shell` or `
 - The shared service searches the current Node directory and standard system directories first, then `~/.local/bin`, `~/.cargo/bin` and `~/go/bin`. It does not inherit the launching shell's custom `PATH` or `TMPDIR`. Verify paths for project-specific tools.
 - Sessions, settings and preferences default to `~/.trees`. Session data is unencrypted and may contain selected skill text, file contents and command output. Use a separate `--data-dir` outside the project to separate model connections and global instructions. Projects on one service share connections and appearance settings.
 - Global instructions come from `AGENTS.md` in the data directory. Project instructions come from the workspace root. Trees loads `.agents/skills/<name>/SKILL.md` from your home directory and the workspace. Project `.trees/settings.json` can select a configured model.
-- To sign out of a shared browser, choose **退出此浏览器** under **设置 → 项目与技能** (Settings → Projects and Skills) or under **外观** (Appearance) when no project is open. This signs out the other tabs in that browser profile. Other browsers and background tasks can continue. Stopping the service alone retains the login. See the [local security review](../verification/本机安全评估.md) for limitations.
+- Save any unsent drafts before leaving a shared computer. Choose **Sign out of this browser** at the bottom of **Settings**, whether or not a project is open. This signs out the other tabs in that browser profile. Other browsers and background tasks can continue. Stopping the service alone retains the login. A standalone foreground service offers **Disconnect this window** in the same location. Other independently paired windows stay connected. See the [local security review](../verification/本机安全评估.md) for limitations.
 
 ## Install the CLI
 

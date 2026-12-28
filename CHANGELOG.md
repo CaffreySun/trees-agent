@@ -2,6 +2,11 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Open **Project settings** from a project row or permission badge to review instructions and skills, change access, choose a project default model or connect MCP servers. **Settings** keeps shared preferences, model connections, reusable MCP definitions and sign-out available with or without an open project. (#12)
+- 从项目行或权限标记打开「项目设置」，核对指令和技能、调整权限、选择项目默认模型或连接 MCP 服务。无论是否打开项目，「设置」都可管理通用偏好、模型连接和可复用的 MCP 定义，并提供退出或断开入口。（#12）
+
 ## 0.4.13-preview.13 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.13`

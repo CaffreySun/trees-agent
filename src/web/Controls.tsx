@@ -18,6 +18,7 @@ import {
   short,
   TextArea,
   useDialogs,
+  useHasSettings,
   useSite,
   useTree,
 } from './ui.tsx'
@@ -25,6 +26,7 @@ import {
 function ManageModels() {
   const tr = useT()
   const { open } = useDialogs()
+  if (!useHasSettings()) return null
   return (
     <button type="button" className="secondary" onClick={() => open(<Settings initial="models" />)}>
       {tr('composer.controls.manageModels')}

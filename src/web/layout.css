@@ -565,7 +565,7 @@ kbd {
     padding-inline: 6px;
     font-size: 10px;
   }
-  .workbench .toast,
+  .toast,
   .workbench .offline {
     width: 90%;
     justify-content: space-between;

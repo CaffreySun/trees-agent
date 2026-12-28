@@ -504,7 +504,7 @@ export function Navigation({ expansion }: { expansion: Expansion }) {
                 {!archive && (
                   <Icon
                     label={tr('shell.session.new')}
-                    disabled={!online}
+                    disabled={!online || !f.space.trusted}
                     onClick={() => open(<CreateSession space={f.space} />)}
                   >
                     <Plus />

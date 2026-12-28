@@ -4,7 +4,7 @@ import { useLoad } from './live.ts'
 import { providerLabel } from './locale.ts'
 import { EditModel } from './Models.tsx'
 import type { Connection } from './types.ts'
-import { Menu, useDialogs, useTree } from './ui.tsx'
+import { Menu, useDialogs, useHasSettings, useTree } from './ui.tsx'
 
 function percentage(ratio?: number) {
   if (ratio === undefined) return '—'
@@ -19,6 +19,7 @@ export function ContextUsage({ model }: { model: Connection }) {
   const { open } = useDialogs()
   const tr = useT()
   const locale = useLocale()
+  const editable = useHasSettings() && model.editable
   // A response can grow in place. Read again when the execution finishes,
   // without rebuilding the entire model input for every streamed token.
   const { value, error } = useLoad<Capacity>(
@@ -69,7 +70,7 @@ export function ContextUsage({ model }: { model: Connection }) {
               <strong>{tr('shell.usage.approx', { value: input.toLocaleString(locale) })}</strong>
               {size ? ' / ' + size.toLocaleString(locale) : ''} {tr('shell.usage.unit')}
             </span>
-            {(reference || !size || model.editable) && (
+            {(reference || !size || editable) && (
               <div className="row usage-meta">
                 {reference ? (
                   <span>
@@ -78,7 +79,7 @@ export function ContextUsage({ model }: { model: Connection }) {
                 ) : (
                   !size && <span>{tr('shell.usage.noWindow')}</span>
                 )}
-                {model.editable && (
+                {editable && (
                   <button
                     type="button"
                     className="usage-edit"

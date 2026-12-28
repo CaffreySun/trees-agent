@@ -33,6 +33,7 @@ import {
   TreeContext,
   type TreeContextValue,
   useDialogs,
+  useHasSettings,
   useSite,
   useStack,
 } from './ui.tsx'
@@ -336,26 +337,33 @@ export function App() {
     )
   }, [space, snap, branch])
   const [panel, showPanel] = useState<{
-    target: Pick<Space, 'id' | 'grant' | 'root'>
+    target: Pick<Space, 'id' | 'grant' | 'root' | 'label'>
     origin: string
+    initial: 'project' | 'models'
   }>()
   // A sidebar target may differ from the selected project. Never rebind a
   // confirmation (or its child dialogs) to a replacement grant or directory.
-  const target =
+  const match =
     panel && panel.origin === space?.id
       ? dir?.folders.find(
           ({ space: candidate }) =>
-            candidate.id === panel.target.id &&
-            candidate.root === panel.target.root &&
-            candidate.grant === panel.target.grant,
+            candidate.id === panel.target.id && candidate.root === panel.target.root,
         )?.space
       : undefined
+  const target = match && match.grant === panel?.target.grant ? match : undefined
   useEffect(() => {
     if (panel && !target) {
       showPanel(undefined)
-      say(translate(locale, 'models.settings.project.expired', { name: lastName(panel.target.root) }))
+      const name = panel.target.label ?? lastName(panel.target.root)
+      const message =
+        match?.access === 'read'
+          ? 'models.projects.noticeRead'
+          : match?.access === 'write'
+            ? 'models.projects.noticeWrite'
+            : 'models.settings.project.expired'
+      say(translate(locale, message, { name }))
     }
-  }, [panel, target, locale])
+  }, [panel, target, match, locale])
   const needsPair = feed.status === 'expired' || current.status === 'expired'
   const online = feed.status === 'ready' && !needsPair
   if (!auth || needsPair || !dir)
@@ -382,23 +390,25 @@ export function App() {
     setLeft,
     refresh: feed.refresh,
     notify: say,
-    projectSettings: ({ id, root, grant }: Space) =>
-      showPanel({ target: { id, root, grant }, origin: space.id }),
+    projectSettings: ({ id, root, grant, label }: Space, initial: 'project' | 'models' = 'project') =>
+      showPanel({ target: { id, root, grant, label }, origin: space.id, initial }),
     local,
     dispatch,
     lastBranch,
   }
-  const global = {
-    space: { ...dir.global, appearance: dir.appearance, language: dir.language },
-    refresh: feed.refresh,
-    online,
-    preview: setPreview,
-    applied,
-    appliedLanguage,
-  }
+  const global = dir.global
+    ? {
+        space: { ...dir.global, appearance: dir.appearance, language: dir.language },
+        refresh: feed.refresh,
+        online,
+        preview: setPreview,
+        applied,
+        appliedLanguage,
+      }
+    : null
   return (
     <LocaleProvider locale={locale}>
-      <GlobalSettingsContext.Provider value={global} key={dir.global.grant}>
+      <GlobalSettingsContext.Provider value={global} key={dir.global?.grant}>
         {!site || !space ? (
           <Dialogs>
             <Home
@@ -444,10 +454,13 @@ export function App() {
           </SiteContext.Provider>
         )}
       </GlobalSettingsContext.Provider>
-      {target && (
-        <ProjectSettingsContext.Provider value={{ space: target, online, refresh: feed.refresh }}>
+      {target && panel && (
+        <ProjectSettingsContext.Provider
+          key={JSON.stringify([target.id, target.root, target.grant])}
+          value={{ space: target, online, refresh: feed.refresh }}
+        >
           <Dialogs onDismiss={() => showPanel(undefined)}>
-            <ProjectSettings />
+            <ProjectSettings initial={panel.initial} />
           </Dialogs>
         </ProjectSettingsContext.Provider>
       )}
@@ -463,7 +476,8 @@ export function App() {
   )
 }
 function Welcome({ error }: { error?: string }) {
-  const { space, online, left, setLeft } = useSite()
+  const { space, online, left, setLeft, projectSettings } = useSite()
+  const settings = useHasSettings()
   const { open } = useDialogs()
   const tr = useT()
   const configured = space.connections.some((m) => m.available)
@@ -474,13 +488,19 @@ function Welcome({ error }: { error?: string }) {
       </Icon>
       <section>
         <img src="/icon.svg" width="44" height="44" alt="" />
-        <h1>{configured ? tr('app.welcome.start') : tr('app.welcome.connectModel')}</h1>
+        <h1>
+          {!space.trusted
+            ? tr('error.untrusted_workspace')
+            : configured
+              ? tr('app.welcome.start')
+              : tr('app.welcome.connectModel')}
+        </h1>
         <div className="welcome-project row">
           <span className="row muted cut" title={space.root}>
             <Folder />
             <span className="cut">{space.label ?? lastName(space.directory)}</span>
           </span>
-          <Access />
+          {space.trusted && <Access />}
         </div>
         <ApprovalNotice />
         {error && (
@@ -488,27 +508,43 @@ function Welcome({ error }: { error?: string }) {
             {error}
           </p>
         )}
-        {configured ? (
+        {!space.trusted ? (
+          <p>{tr('models.settings.restricted')}</p>
+        ) : configured ? (
           <QuickStart key={space.id} />
         ) : (
           <>
             <p>
-              {space.missingDefault
-                ? tr('app.welcome.missingDefault')
-                : space.connections.length
-                  ? tr('app.welcome.needKey')
-                  : tr('app.welcome.firstModel')}
+              {!settings
+                ? tr('models.settings.restricted')
+                : space.missingDefault
+                  ? tr('app.welcome.missingDefault')
+                  : space.connections.length
+                    ? tr('app.welcome.needKey')
+                    : tr('app.welcome.firstModel')}
             </p>
             <div className="row wrap welcome-actions">
-              <button
-                className="primary"
-                type="button"
-                disabled={!online}
-                onClick={() => open(<Settings initial="models" />)}
-              >
-                <Settings2 />
-                {tr('app.welcome.configure')}
-              </button>
+              {settings && (
+                <button
+                  className="primary"
+                  type="button"
+                  disabled={!online}
+                  onClick={() => open(<Settings initial="models" />)}
+                >
+                  <Settings2 />
+                  {tr('app.welcome.configure')}
+                </button>
+              )}
+              {space.missingDefault && space.source === 'project' && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={!online}
+                  onClick={() => projectSettings(space, 'models')}
+                >
+                  {tr('shell.model.adjustDefault')}
+                </button>
+              )}
               {!space.missingDefault && (
                 <button
                   className="secondary"

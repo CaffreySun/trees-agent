@@ -8,7 +8,7 @@ import { browserLanguages } from './locale.ts'
 import { Models } from './Models.tsx'
 import { type SettingsSection, SettingsTabs } from './SettingsTabs.tsx'
 import type { Appearance, Language } from './types.ts'
-import { Modal, useDialogs, useSettings } from './ui.tsx'
+import { Modal, useDialogs, useHasSettings, useSettings } from './ui.tsx'
 
 type Style = Appearance['value']
 const fonts = [
@@ -314,33 +314,49 @@ export const globalSections = {
   mcp: { scope: 'global', label: 'mcp.tab', icon: Plug, page: GlobalMcpSettings, medium: true },
 } satisfies Record<string, SettingsSection<'global'>>
 
-export function Settings({ initial = 'appearance' }: { initial?: keyof typeof globalSections }) {
+function WindowActions({ online }: { online: boolean }) {
+  const tr = useT()
+  const { open } = useDialogs()
+  return (
+    <div className="row wrap">
+      <small className="muted grow">
+        {browserLogin()
+          ? tr('models.settings.window.loginRemembered')
+          : tr('models.settings.window.loginWindow')}
+      </small>
+      <button
+        type="button"
+        className="secondary"
+        disabled={!online}
+        onClick={() => open(<Disconnect />)}
+      >
+        {browserLogin() ? tr('models.settings.signOut') : tr('models.settings.disconnect')}
+      </button>
+    </div>
+  )
+}
+
+function GlobalPages({ initial }: { initial: keyof typeof globalSections }) {
   const tr = useT()
   const { online } = useSettings()
-  const { open } = useDialogs()
   return (
     <SettingsTabs
       scope="global"
       title={tr('models.settings.title')}
       sections={globalSections}
       initial={initial}
-      actions={
-        <div className="row wrap">
-          <small className="muted grow">
-            {browserLogin()
-              ? tr('models.settings.window.loginRemembered')
-              : tr('models.settings.window.loginWindow')}
-          </small>
-          <button
-            type="button"
-            className="secondary"
-            disabled={!online}
-            onClick={() => open(<Disconnect />)}
-          >
-            {browserLogin() ? tr('models.settings.signOut') : tr('models.settings.disconnect')}
-          </button>
-        </div>
-      }
+      actions={<WindowActions online={online} />}
     />
+  )
+}
+
+export function Settings({ initial = 'appearance' }: { initial?: keyof typeof globalSections }) {
+  const tr = useT()
+  if (useHasSettings()) return <GlobalPages initial={initial} />
+  return (
+    <Modal title={tr('models.settings.title')}>
+      <p>{tr('models.settings.restricted')}</p>
+      <WindowActions online />
+    </Modal>
   )
 }

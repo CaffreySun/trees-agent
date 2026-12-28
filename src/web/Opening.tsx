@@ -8,7 +8,7 @@ import { ModelChoice } from './ModelChoice.tsx'
 import { Settings } from './Settings.tsx'
 import { failedFiles, type Opening, orderedAttachments, uploadingFiles } from './state/input.ts'
 import type { Space } from './types.ts'
-import { Icon, Modal, useDialogs, useSite } from './ui.tsx'
+import { Icon, Modal, useDialogs, useHasSettings, useSite } from './ui.tsx'
 
 export function Access() {
   const { space, projectSettings } = useSite()
@@ -143,6 +143,9 @@ function useOpening(target: Space) {
 
 function Choice({ state, onChoose }: { state: ReturnType<typeof useOpening>; onChoose?: () => void }) {
   const { draft, space, selected, prepare } = state
+  const { projectSettings } = useSite()
+  const settings = useHasSettings()
+  const adjustProject = space.missingDefault && space.source === 'project'
   const tr = useT()
   const { open } = useDialogs()
   const frozen = !!draft.operationId
@@ -161,11 +164,15 @@ function Choice({ state, onChoose }: { state: ReturnType<typeof useOpening>; onC
           disabled={frozen}
         />
       )}
-      {!frozen && !selected?.available && (
+      {!frozen && !selected?.available && (settings || adjustProject) && (
         <button
           type="button"
           className="choose-missing"
-          onClick={state.configure ?? (() => open(<Settings initial="models" />))}
+          onClick={
+            adjustProject
+              ? () => projectSettings(space, 'models')
+              : (state.configure ?? (() => open(<Settings initial="models" />)))
+          }
         >
           {space.missingDefault
             ? tr('shell.model.adjustDefault')

@@ -111,6 +111,8 @@ const en = {
 
   // Settings.tsx
   'models.settings.title': 'Settings',
+  'models.settings.restricted':
+    'This host does not allow changes to settings. Contact the host to configure a model.',
   'models.settings.tab.appearance': 'Appearance',
   'models.settings.tab.models': 'Models',
   'models.settings.tab.project': 'Project & skills',
@@ -508,6 +510,7 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.choice.recommended': '推荐',
 
   'models.settings.title': '设置',
+  'models.settings.restricted': '当前宿主不允许修改设置。请在宿主中配置模型。',
   'models.settings.tab.appearance': '外观',
   'models.settings.tab.models': '模型',
   'models.settings.tab.project': '项目与技能',

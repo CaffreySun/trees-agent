@@ -69,7 +69,7 @@ export interface Directory {
   workbench?: { location?: Position; unavailable: boolean }
   folders: LocalFolder[]
   firstRun: boolean
-  global: GlobalSettings
+  global?: GlobalSettings
   appearance: Appearance
   language: Language
   managed: boolean
@@ -83,7 +83,25 @@ async function directory(signal: AbortSignal): Promise<Directory> {
   const { spaces, ...desktop } = await request<
     Omit<Directory, 'folders' | 'appearance' | 'language'> & { spaces: Space[] }
   >('', '/desktop', undefined, signal)
-  const { appearance, language } = desktop.global
+  // An older trusted host can still supply display preferences. Untrusted
+  // workspaces cannot read them, so use the browser defaults there.
+  const appearance: Appearance =
+    desktop.global?.appearance ??
+    (spaces[0]?.trusted
+      ? await request<Appearance>(spaces[0], '/appearance', undefined, signal)
+      : {
+          revision: 0,
+          value: {
+            theme: 'auto',
+            text: { font: 'system', px: 15 },
+            code: { font: 'monospace', px: 14 },
+          },
+        })
+  const language: Language =
+    desktop.global?.language ??
+    (spaces[0]?.trusted
+      ? await request<Language>(spaces[0], '/language', undefined, signal)
+      : { revision: 0, value: 'auto' })
   async function list(id: string, archived = false) {
     const rows: Listing['items'] = []
     let cursor = ''

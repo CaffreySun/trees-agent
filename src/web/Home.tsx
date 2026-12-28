@@ -55,11 +55,9 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
           <header className="row">
             <Mark />
             <span className="grow" />
-            {settings && (
-              <Icon label={tr('shell.nav.settings')} onClick={configure}>
-                <SettingsIcon />
-              </Icon>
-            )}
+            <Icon label={tr('shell.nav.settings')} onClick={configure}>
+              <SettingsIcon />
+            </Icon>
           </header>
           {directory.single ? (
             <>
@@ -107,16 +105,14 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
         )}
         {offline}
       </div>
-      {settings && (
-        <div className="nav-foot">
-          {models}
-          <span className="grow" />
-          <button type="button" onClick={configure}>
-            <SettingsIcon />
-            {tr('shell.nav.settings')}
-          </button>
-        </div>
-      )}
+      <div className="nav-foot">
+        {models}
+        <span className="grow" />
+        <button type="button" onClick={configure}>
+          <SettingsIcon />
+          {tr('shell.nav.settings')}
+        </button>
+      </div>
     </>
   )
   if (!left)

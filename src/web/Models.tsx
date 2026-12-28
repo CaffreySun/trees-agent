@@ -749,6 +749,29 @@ export function Models() {
       pending(false)
     }
   }
+  const defaults = (
+    <>
+      {problem && (
+        <p className="negative" role="alert">
+          {problem}
+        </p>
+      )}
+      {space.missingDefault && <p className="notice">{tr('models.list.missingDefault')}</p>}
+      {space.explicitGlobal && (
+        <div className="row wrap default-row">
+          <small className="grow">{tr('models.list.globalDefaultSet')}</small>
+          <button
+            type="button"
+            disabled={busy || !online}
+            title={tr('models.list.clearGlobalHint')}
+            onClick={() => choose(null)}
+          >
+            {tr('models.list.clearGlobal')}
+          </button>
+        </div>
+      )}
+    </>
+  )
   if (!space.connections.length || adding)
     return (
       <>
@@ -761,6 +784,7 @@ export function Models() {
           </div>
         )}
         {!adding && <RetryButton />}
+        {!adding && defaults}
         <Directory done={() => add(false)} />
       </>
     )
@@ -785,25 +809,7 @@ export function Models() {
         </button>
       </header>
       <RetryButton />
-      {problem && (
-        <p className="negative" role="alert">
-          {problem}
-        </p>
-      )}
-      {space.missingDefault && <p className="notice">{tr('models.list.missingDefault')}</p>}
-      {space.explicitGlobal && (
-        <div className="row wrap default-row">
-          <small className="grow">{tr('models.list.globalDefaultSet')}</small>
-          <button
-            type="button"
-            disabled={busy || !online}
-            title={tr('models.list.clearGlobalHint')}
-            onClick={() => choose(null)}
-          >
-            {tr('models.list.clearGlobal')}
-          </button>
-        </div>
-      )}
+      {defaults}
       {space.connections.length > 5 && (
         <div className="filter-models">
           <Search />

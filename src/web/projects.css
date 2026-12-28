@@ -29,6 +29,13 @@
   color: var(--amber);
   background: var(--warm);
 }
+.nav .project .project-settings {
+  width: 26px;
+  color: var(--muted);
+}
+.nav .project .project-settings:is(:hover, :focus-visible) {
+  color: var(--accent);
+}
 .project-target,
 .approval-command {
   padding: 14px;

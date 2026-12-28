@@ -6,7 +6,7 @@ import { providerLabel } from './locale.ts'
 import { McpSettings } from './Mcp.tsx'
 import { ProjectAccess } from './Projects.tsx'
 import { type SettingsSection, SettingsTabs } from './SettingsTabs.tsx'
-import { lastName, useProjectSettings } from './ui.tsx'
+import { lastName, Modal, useProjectSettings } from './ui.tsx'
 
 function ProjectDetails() {
   const tr = useT()
@@ -138,7 +138,7 @@ function ProjectModels() {
         </p>
       )}
       {!!visible.length && (
-        <section className="connection-group">
+        <section className="connection-group project-models">
           {visible.map((m) => (
             <div className="connection-row row wrap" key={m.id}>
               <div className="grow">
@@ -198,15 +198,23 @@ export const projectSections = {
   mcp: { scope: 'project', label: 'mcp.tab', icon: Plug, page: McpSettings, medium: true },
 } satisfies Record<string, SettingsSection<'project'>>
 
-export function ProjectSettings() {
+export function ProjectSettings({ initial = 'project' }: { initial?: keyof typeof projectSections }) {
   const tr = useT()
   const { space } = useProjectSettings()
+  if (!space.trusted)
+    return (
+      <Modal title={tr('models.settings.project.title')}>
+        <strong>{space.label ?? lastName(space.root)}</strong>
+        <p className="path">{space.root}</p>
+        <p>{tr('error.untrusted_workspace')}</p>
+      </Modal>
+    )
   return (
     <SettingsTabs
       scope="project"
       title={tr('models.settings.project.title')}
       sections={projectSections}
-      initial="project"
+      initial={initial}
       heading={
         <section className="settings-target" aria-label={tr('models.settings.project.workingDirectory')}>
           <strong className="row">

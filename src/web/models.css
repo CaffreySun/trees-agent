@@ -245,6 +245,16 @@
 .connection-row strong {
   overflow-wrap: anywhere;
 }
+.project-models .connection-row {
+  display: flex;
+  gap: 12px;
+}
+.project-models .connection-row:first-child {
+  border-top: none;
+}
+.project-models .grow {
+  flex-basis: 14rem;
+}
 .model-actions,
 .key-bar.row {
   gap: 4px;

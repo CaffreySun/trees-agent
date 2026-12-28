@@ -124,6 +124,17 @@
 .settings-tabs > button {
   flex-basis: auto;
 }
+.settings-target {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-target svg {
+  color: var(--accent);
+}
+.settings-target .path {
+  font-size: 12px;
+}
 .mcp-target {
   background: var(--nav);
   padding: 12px;
@@ -355,6 +366,13 @@
   .modal .switches button {
     font-size: 12px;
     padding: 6px;
+  }
+  .settings-tabs[data-scope="global"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .settings-tabs[data-scope="project"] svg {
+    display: none;
   }
   .modal .field-row > .grow {
     flex-basis: 130px;

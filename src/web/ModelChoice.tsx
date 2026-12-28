@@ -6,7 +6,7 @@ import { providerLabel } from './locale.ts'
 import { EditModel } from './Models.tsx'
 import { levelText } from './thinking.ts'
 import type { Space } from './types.ts'
-import { Icon, modelName, useDialogs } from './ui.tsx'
+import { Icon, modelName, useDialogs, useHasSettings } from './ui.tsx'
 
 type View = 'main' | 'models' | 'levels'
 
@@ -138,7 +138,7 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
   const tr = useT()
   const dialogs = useDialogs()
   const model = space.connections.find((c) => c.id === value)
-  const configure = model?.editable && model.available && model.levels.length === 0
+  const configure = useHasSettings() && model?.editable && model.available && model.levels.length === 0
   const level =
     !modelsOnly && model?.available && model.levels.length ? (thinking ?? model.recommended) : undefined
   const name = model ? modelName(space, model) : tr('common.model.choose')

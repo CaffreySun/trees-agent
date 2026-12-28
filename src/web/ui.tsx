@@ -47,7 +47,7 @@ export interface Site {
   setLeft: (show: boolean) => void
   go: (workspace: string, session?: string, branch?: string) => void
   afterDelete: (session: string) => void
-  projectSettings: (target: Space) => void
+  projectSettings: (target: Space, initial?: 'project' | 'models') => void
   refresh: () => void
   notify: (message: string | CompressionNotice) => void
   local: typeof initial
@@ -62,6 +62,9 @@ type GlobalSite = Pick<Site, 'online' | 'refresh'> & {
   appliedLanguage: (language: Language) => void
 }
 export const GlobalSettingsContext = createContext<GlobalSite | null>(null)
+export function useHasSettings() {
+  return useContext(GlobalSettingsContext) !== null
+}
 export function useSettings() {
   const settings = useContext(GlobalSettingsContext)
   if (!settings) throw Error('no global settings')

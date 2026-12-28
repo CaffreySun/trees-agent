@@ -39,7 +39,6 @@ import { useLoad } from './live.ts'
 import { Access, CreateSession } from './Opening.tsx'
 import { PinButton, pinnedFirst } from './Pins.tsx'
 import { OpenProject as ManagedOpen, ProjectBadge } from './Projects.tsx'
-import { Settings } from './Settings.tsx'
 import type { Impact, LocalFolder, Space } from './types.ts'
 import {
   action,
@@ -54,6 +53,7 @@ import {
   Status,
   useDialogs,
   useDrawer,
+  useSettingsLauncher,
   useSite,
   useTree,
 } from './ui.tsx'
@@ -396,6 +396,7 @@ const SessionItem = memo(function SessionItem({
 })
 
 export function Navigation({ expansion }: { expansion: Expansion }) {
+  const { show } = useSettingsLauncher()
   const { space, directory, session, branch, go, online, setLeft, notify, projectSettings } = useSite()
   const { open } = useDialogs()
   const tr = useT()
@@ -552,7 +553,7 @@ export function Navigation({ expansion }: { expansion: Expansion }) {
         <Icon label={tr('shell.nav.newWindow')} disabled={!online} onClick={another}>
           <SquareArrowOutUpRight />
         </Icon>
-        <button type="button" onClick={() => open(<Settings />)}>
+        <button type="button" onClick={() => show()}>
           <SettingsIcon />
           {tr('shell.nav.settings')}
         </button>

@@ -2,9 +2,8 @@ import type { Capacity } from '../core/index.ts'
 import { useLocale, useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { providerLabel } from './locale.ts'
-import { EditModel } from './Models.tsx'
 import type { Connection } from './types.ts'
-import { Menu, useDialogs, useHasSettings, useTree } from './ui.tsx'
+import { Menu, useSettingsLauncher, useTree } from './ui.tsx'
 
 function percentage(ratio?: number) {
   if (ratio === undefined) return '—'
@@ -16,10 +15,10 @@ function percentage(ratio?: number) {
 
 export function ContextUsage({ model }: { model: Connection }) {
   const { branch, space, snapshot, read } = useTree()
-  const { open } = useDialogs()
+  const { available, show } = useSettingsLauncher()
   const tr = useT()
   const locale = useLocale()
-  const editable = useHasSettings() && model.editable
+  const editable = available && model.editable
   // A response can grow in place. Read again when the execution finishes,
   // without rebuilding the entire model input for every streamed token.
   const { value, error } = useLoad<Capacity>(
@@ -84,7 +83,7 @@ export function ContextUsage({ model }: { model: Connection }) {
                     type="button"
                     className="usage-edit"
                     aria-label={tr('shell.usage.setWindowLabel')}
-                    onClick={() => open(<EditModel id={model.id} focusCapacity />)}
+                    onClick={() => show({ model: model.id, focusCapacity: true })}
                   >
                     {tr('shell.usage.setWindow')}
                   </button>

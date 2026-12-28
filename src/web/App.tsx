@@ -29,11 +29,13 @@ import {
   lastName,
   Mark,
   ProjectSettingsContext,
+  SettingsLauncher,
+  type SettingsRoute,
   SiteContext,
   TreeContext,
   type TreeContextValue,
   useDialogs,
-  useHasSettings,
+  useSettingsLauncher,
   useSite,
   useStack,
 } from './ui.tsx'
@@ -336,6 +338,8 @@ export function App() {
       prev[snap.sessionId] === branch.id ? prev : { ...prev, [snap.sessionId]: branch.id },
     )
   }, [space, snap, branch])
+  const [settings, configure] = useState<{ grant?: string; route: SettingsRoute }>()
+  if (settings && settings.grant !== dir?.global?.grant) configure(undefined)
   const [panel, showPanel] = useState<{
     target: Pick<Space, 'id' | 'grant' | 'root' | 'label'>
     origin: string
@@ -361,7 +365,12 @@ export function App() {
           : match?.access === 'write'
             ? 'models.projects.noticeWrite'
             : 'models.settings.project.expired'
-      say(translate(locale, message, { name }))
+      const state = translate(locale, message, { name })
+      say(
+        message === 'models.settings.project.expired'
+          ? state
+          : translate(locale, 'models.settings.project.changed', { state }),
+      )
     }
   }, [panel, target, match, locale])
   const needsPair = feed.status === 'expired' || current.status === 'expired'
@@ -408,7 +417,12 @@ export function App() {
     : null
   return (
     <LocaleProvider locale={locale}>
-      <GlobalSettingsContext.Provider value={global} key={dir.global?.grant}>
+      <SettingsLauncher.Provider
+        value={{
+          available: !!global,
+          show: (route = 'appearance') => configure({ grant: dir.global?.grant, route }),
+        }}
+      >
         {!site || !space ? (
           <Dialogs>
             <Home
@@ -453,7 +467,16 @@ export function App() {
             </div>
           </SiteContext.Provider>
         )}
-      </GlobalSettingsContext.Provider>
+      </SettingsLauncher.Provider>
+      {/* Every global shortcut mounts here, outside all project and tree providers.
+          The independent stack keeps nested dialogs on that same boundary. */}
+      {settings && settings.grant === dir.global?.grant && (
+        <GlobalSettingsContext.Provider value={global}>
+          <Dialogs onDismiss={() => configure(undefined)}>
+            <Settings initial={settings.route} />
+          </Dialogs>
+        </GlobalSettingsContext.Provider>
+      )}
       {target && panel && (
         <ProjectSettingsContext.Provider
           key={JSON.stringify([target.id, target.root, target.grant])}
@@ -477,7 +500,7 @@ export function App() {
 }
 function Welcome({ error }: { error?: string }) {
   const { space, online, left, setLeft, projectSettings } = useSite()
-  const settings = useHasSettings()
+  const { available: settings, show } = useSettingsLauncher()
   const { open } = useDialogs()
   const tr = useT()
   const configured = space.connections.some((m) => m.available)
@@ -529,7 +552,7 @@ function Welcome({ error }: { error?: string }) {
                   className="primary"
                   type="button"
                   disabled={!online}
-                  onClick={() => open(<Settings initial="models" />)}
+                  onClick={() => show('models')}
                 >
                   <Settings2 />
                   {tr('app.welcome.configure')}

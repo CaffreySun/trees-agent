@@ -3,10 +3,9 @@ import { type KeyboardEvent, useId, useLayoutEffect, useMemo, useRef, useState }
 import type { Thinking } from '../core/index.ts'
 import { useT } from './i18n.tsx'
 import { providerLabel } from './locale.ts'
-import { EditModel } from './Models.tsx'
 import { levelText } from './thinking.ts'
 import type { Space } from './types.ts'
-import { Icon, modelName, useDialogs, useHasSettings } from './ui.tsx'
+import { Icon, modelName, useSettingsLauncher } from './ui.tsx'
 
 type View = 'main' | 'models' | 'levels'
 
@@ -136,9 +135,9 @@ function ModelList({
 
 export function ModelChoice({ space, value, thinking, change, disabled, next, modelsOnly }: Props) {
   const tr = useT()
-  const dialogs = useDialogs()
+  const settings = useSettingsLauncher()
   const model = space.connections.find((c) => c.id === value)
-  const configure = useHasSettings() && model?.editable && model.available && model.levels.length === 0
+  const configure = settings.available && model?.editable && model.available && model.levels.length === 0
   const level =
     !modelsOnly && model?.available && model.levels.length ? (thinking ?? model.recommended) : undefined
   const name = model ? modelName(space, model) : tr('common.model.choose')
@@ -284,7 +283,7 @@ export function ModelChoice({ space, value, thinking, change, disabled, next, mo
                 onClick={() => {
                   if (configure) {
                     close()
-                    dialogs.open(<EditModel id={model.id} />)
+                    settings.show({ model: model.id })
                   } else show('levels')
                 }}
               >

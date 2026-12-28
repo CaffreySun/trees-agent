@@ -2,8 +2,7 @@ import { FolderPlus, PanelLeft, Settings as SettingsIcon, SlidersHorizontal } fr
 import { useT } from './i18n.tsx'
 import { Sidebar } from './Navigation.tsx'
 import { LastProject, OpenProject, type ProjectControls, Recent, reopenTrusted } from './Projects.tsx'
-import { Settings } from './Settings.tsx'
-import { Icon, Mark, type Site, useDialogs } from './ui.tsx'
+import { Icon, Mark, type Site, useDialogs, useSettingsLauncher } from './ui.tsx'
 
 export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site, 'left' | 'setLeft'>) {
   const { open } = useDialogs()
@@ -20,7 +19,8 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
       }}
     />
   )
-  const configure = () => open(<Settings />)
+  const { show } = useSettingsLauncher()
+  const configure = () => show()
   const add = (className: string) => (
     <button
       type="button"
@@ -33,12 +33,7 @@ export function Home({ left, setLeft, ...controls }: ProjectControls & Pick<Site
     </button>
   )
   const models = settings && (
-    <button
-      type="button"
-      className="secondary"
-      disabled={!online}
-      onClick={() => open(<Settings initial="models" />)}
-    >
+    <button type="button" className="secondary" disabled={!online} onClick={() => show('models')}>
       <SlidersHorizontal />
       {settings.connections.length ? tr('shell.model.manage') : tr('shell.model.configure')}
     </button>

@@ -5,10 +5,9 @@ import { AttachmentItems, useAttachmentInput } from './Attachments.tsx'
 import { command, describe, Fault, request, sessionPath, uncertain } from './client.ts'
 import { useT } from './i18n.tsx'
 import { ModelChoice } from './ModelChoice.tsx'
-import { Settings } from './Settings.tsx'
 import { failedFiles, type Opening, orderedAttachments, uploadingFiles } from './state/input.ts'
 import type { Space } from './types.ts'
-import { Icon, Modal, useDialogs, useHasSettings, useSite } from './ui.tsx'
+import { Icon, Modal, useDialogs, useSettingsLauncher, useSite } from './ui.tsx'
 
 export function Access() {
   const { space, projectSettings } = useSite()
@@ -144,10 +143,9 @@ function useOpening(target: Space) {
 function Choice({ state, onChoose }: { state: ReturnType<typeof useOpening>; onChoose?: () => void }) {
   const { draft, space, selected, prepare } = state
   const { projectSettings } = useSite()
-  const settings = useHasSettings()
+  const { available: settings, show } = useSettingsLauncher()
   const adjustProject = space.missingDefault && space.source === 'project'
   const tr = useT()
-  const { open } = useDialogs()
   const frozen = !!draft.operationId
   return (
     <>
@@ -171,7 +169,7 @@ function Choice({ state, onChoose }: { state: ReturnType<typeof useOpening>; onC
           onClick={
             adjustProject
               ? () => projectSettings(space, 'models')
-              : (state.configure ?? (() => open(<Settings initial="models" />)))
+              : (state.configure ?? (() => show('models')))
           }
         >
           {space.missingDefault

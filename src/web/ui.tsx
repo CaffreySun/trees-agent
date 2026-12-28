@@ -55,6 +55,16 @@ export interface Site {
   lastBranch: Record<string, string>
 }
 export const SiteContext = createContext<Site | null>(null)
+export type SettingsRoute = 'appearance' | 'models' | { model: string; focusCapacity?: boolean }
+export const SettingsLauncher = createContext<{
+  available: boolean
+  show: (route?: SettingsRoute) => void
+} | null>(null)
+export function useSettingsLauncher() {
+  const launcher = useContext(SettingsLauncher)
+  if (!launcher) throw Error('no settings launcher')
+  return launcher
+}
 type GlobalSite = Pick<Site, 'online' | 'refresh'> & {
   space: GlobalSettings
   preview: (value?: Appearance['value']) => void

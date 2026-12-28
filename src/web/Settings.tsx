@@ -5,10 +5,10 @@ import { browserLogin, describe, disconnect, globalRequest } from './client.ts'
 import { GlobalMcpSettings } from './GlobalMcp.tsx'
 import { useT } from './i18n.tsx'
 import { browserLanguages } from './locale.ts'
-import { Models } from './Models.tsx'
+import { EditModel, Models } from './Models.tsx'
 import { type SettingsSection, SettingsTabs } from './SettingsTabs.tsx'
 import type { Appearance, Language } from './types.ts'
-import { Modal, useDialogs, useHasSettings, useSettings } from './ui.tsx'
+import { Modal, type SettingsRoute, useDialogs, useHasSettings, useSettings } from './ui.tsx'
 
 type Style = Appearance['value']
 const fonts = [
@@ -350,9 +350,14 @@ function GlobalPages({ initial }: { initial: keyof typeof globalSections }) {
   )
 }
 
-export function Settings({ initial = 'appearance' }: { initial?: keyof typeof globalSections }) {
+export function Settings({ initial }: { initial: SettingsRoute }) {
   const tr = useT()
-  if (useHasSettings()) return <GlobalPages initial={initial} />
+  if (useHasSettings())
+    return typeof initial === 'string' ? (
+      <GlobalPages initial={initial} />
+    ) : (
+      <EditModel id={initial.model} focusCapacity={initial.focusCapacity} />
+    )
   return (
     <Modal title={tr('models.settings.title')}>
       <p>{tr('models.settings.restricted')}</p>

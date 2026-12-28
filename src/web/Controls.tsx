@@ -5,7 +5,6 @@ import { Fault, uncertain } from './client.ts'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { ModelChoice } from './ModelChoice.tsx'
-import { Settings } from './Settings.tsx'
 import { activeCompression, hasDraft } from './state/input.ts'
 import type { Branch, EditTarget, Impact, PickRange, Segment } from './types.ts'
 import {
@@ -17,18 +16,17 @@ import {
   recordCount,
   short,
   TextArea,
-  useDialogs,
-  useHasSettings,
+  useSettingsLauncher,
   useSite,
   useTree,
 } from './ui.tsx'
 
 function ManageModels() {
   const tr = useT()
-  const { open } = useDialogs()
-  if (!useHasSettings()) return null
+  const { available, show } = useSettingsLauncher()
+  if (!available) return null
   return (
-    <button type="button" className="secondary" onClick={() => open(<Settings initial="models" />)}>
+    <button type="button" className="secondary" onClick={() => show('models')}>
       {tr('composer.controls.manageModels')}
     </button>
   )

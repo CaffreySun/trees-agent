@@ -331,10 +331,7 @@ export function projectMcp(options: {
     unlocking.set(id, controller)
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
     try {
-      await credentials.unlock(item, password, signal)
-      signal.throwIfAborted()
-      target(id)
-      changed(id)
+      await login.unlock(item, password, signal)
     } catch (error) {
       throw new TreesError(safeCode(error, signal, 'mcp_locked'))
     } finally {

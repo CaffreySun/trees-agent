@@ -1069,3 +1069,138 @@ test('MCP 三种格式预览和导出不带密钥，Context7 请求头只在连�
   assert.equal((await post('mcp', { ...save, items: [{ config, replaceId: id }] })).code, 'stale_mcp')
   assert.equal((await post('mcp/export', { format: 'codex', ids: [id] })).code, 'mcp_unavailable')
 })
+
+test('OAuth 重新授权失败后，只有解锁同一目标的原授权才清除错误，不自动连接或覆盖另一窗口的选择', async (t) => {
+  const api = await provider()
+  t.after(() => api.close())
+  const other = await books(t, () => 'unexpected')
+  const { server, b, client } = await setup(t)
+  const first = await client()
+  const second = await client()
+  const space = await server.terminal(projectPath(b), 'write')
+  const passphrase = 'synthetic-vault-passphrase'
+  const header = 'synthetic-header-value'
+  async function request(window: typeof first, data?: object, route = 'mcp') {
+    const response = await window(route, data, space)
+    const result = await response.json()
+    for (const secret of [passphrase, header, ...Object.values(credentials)]) {
+      assert.ok(!JSON.stringify(result).includes(secret))
+    }
+    return result
+  }
+  const save = (config: object) =>
+    request(first, { kind: 'add', confirmed: true, config: { transport: 'http', ...config } })
+  const {
+    servers: [{ id }],
+  } = await save({ name: 'Docs', url: api.url })
+  const {
+    servers: [, fields],
+  } = await save({
+    name: 'Headers',
+    url: other.url,
+    headers: { CONTEXT7_API_KEY: { kind: 'secret' } },
+  })
+  const view = async (window = first) => (await request(window)).servers
+  const target = ({ id, revision }: { id: string; revision: string }) => ({
+    id,
+    revision,
+    confirmed: true,
+  })
+  const unlock = (row: Parameters<typeof target>[0]) => ({ kind: 'unlock', ...target(row), passphrase })
+  const begin = async (row: Parameters<typeof target>[0], remember = false) =>
+    request(
+      second,
+      {
+        ...target(row),
+        flowId: randomUUID(),
+        ...(remember ? { remember, passphrase } : {}),
+      },
+      'mcp/oauth',
+    )
+  const authorize = async (remember: boolean) => {
+    const { authorizationUrl, flowId } = await begin((await view(second))[0], remember)
+    assert.equal((await fetch(authorizationUrl)).status, 200)
+    await t.waitFor(
+      async () => {
+        assert.deepEqual((await view())[0].auth.oauth, {
+          status: 'authorized',
+          remembered: remember,
+          flowId,
+        })
+      },
+      { timeout: 5000 },
+    )
+  }
+  await authorize(true)
+  api.options.pkce = false
+  assert.deepEqual(await begin((await view())[0], true), { code: 'mcp_oauth_failed' })
+  const [failed] = await view()
+  assert.equal(failed.auth.remembered.locked, true)
+  assert.equal(failed.auth.oauth.status, 'failed')
+  api.options.pkce = true
+  const retry = unlock(failed)
+  assert.deepEqual(await request(first, { ...retry, passphrase: 'wrong' }), { code: 'mcp_locked' })
+  assert.deepEqual((await view(second))[0], failed)
+
+  // A saved header has no OAuth grant, even after its own vault unlocks.
+  const {
+    servers: [, tested],
+  } = await request(first, {
+    ...target(fields),
+    kind: 'test',
+    remember: true,
+    passphrase,
+    secrets: { CONTEXT7_API_KEY: header },
+  })
+  assert.equal(tested.status, 'tested')
+  assert.deepEqual(await begin(tested), { code: 'mcp_oauth_failed' })
+  const [, otherFailed] = await view()
+  const {
+    servers: [unchanged, headerOnly],
+  } = await request(second, unlock(otherFailed))
+  assert.deepEqual(unchanged, failed)
+  assert.equal(headerOnly.auth.remembered.locked, false)
+  assert.equal(headerOnly.auth.oauth.status, 'failed')
+
+  const count = api.requests.length
+  const {
+    servers: [restored, unrelated],
+  } = await request(first, retry)
+  assert.deepEqual(restored.auth, {
+    remembered: { locked: false },
+    oauth: { status: 'authorized', remembered: true },
+  })
+  assert.equal(restored.status, 'disabled')
+  assert.deepEqual(restored.tools, [])
+  assert.deepEqual(unrelated, headerOnly)
+  assert.deepEqual((await view(second))[0], restored)
+  assert.deepEqual(await request(second, retry), { code: 'stale_mcp' })
+  assert.equal(api.requests.length, count)
+  assert.equal(api.at('/token').length, 1)
+  assert.equal(api.at('/revoke').length, 0)
+  assert.equal(api.at('/mcp/').filter((r) => r.method === 'POST').length, 0)
+
+  // A new explicit grant owns the latest revision. An earlier unlock cannot replace it.
+  await authorize(true)
+  const [latest] = await view(second)
+  assert.deepEqual(await request(first, unlock(restored)), { code: 'stale_mcp' })
+  assert.deepEqual(await request(first, unlock(latest)), { code: 'stale_mcp' })
+  assert.deepEqual((await view())[0], latest)
+  assert.equal(api.at('/token').length, 2)
+  assert.equal(api.at('/revoke').length, 0)
+  const {
+    servers: [loggedOut],
+  } = await request(second, { kind: 'logout', ...target(latest) })
+  assert.equal(loggedOut.id, id)
+  assert.deepEqual(loggedOut.auth, {})
+  assert.deepEqual(
+    api.at('/revoke').map(({ body }) => {
+      const params = new URLSearchParams(body)
+      return [params.get('token_type_hint'), params.get('token')]
+    }),
+    [
+      ['refresh_token', credentials.refresh],
+      ['access_token', credentials.token],
+    ],
+  )
+})

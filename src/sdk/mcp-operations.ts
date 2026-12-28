@@ -101,6 +101,23 @@ export function mcpAuthorization(
     start,
     cancel,
     busy: (id: string) => pending.has(id),
+    async unlock(target: McpBinding, passphrase: string, signal: AbortSignal) {
+      const { id } = target
+      // Reopening an already unlocked vault would replace the live flow's status.
+      requireThat(store.view(target).remembered?.locked !== false, 'stale_mcp')
+      const failure = failures.get(id)
+      await store.unlock(target, passphrase, signal)
+      signal.throwIfAborted()
+      verify(id)
+      // A vault can contain only headers. Clear the matching failed attempt
+      // only when the original grant was actually restored for this binding.
+      if (failure && failures.get(id) === failure && !pending.has(id)) {
+        const { remembered, oauth } = store.view(target)
+        if (remembered?.locked === false && oauth?.status === 'authorized' && oauth.remembered)
+          failures.delete(id)
+      }
+      changed(id)
+    },
     view(target: McpBinding): McpAuthView {
       const view = store.view(target)
       const flow = pending.get(target.id)

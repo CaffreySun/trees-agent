@@ -342,6 +342,29 @@ test('工作台切换模型后延续原顺序，拒绝时只手动继续，从�
   assert.match(await button(page, '切换模型').innerText(), /fixture/)
 })
 
+test('未授权的 SDK 不提供全局设置，保留断开入口且不借用项目凭据', async (t) => {
+  const { window, server } = await bench(t, undefined, { trusted: false, connections: [] })
+  const page = await window()
+  assert.equal((await server.desktop()).global, undefined)
+  await page.locator('main h1').waitFor()
+  assert.equal(await button(page, '设置').count(), 1)
+  const requests: string[] = []
+  page.on('request', (r) => requests.push(new URL(r.url()).pathname))
+  await click(page, '设置')
+  await button(page, '断开本窗口').waitFor()
+  for (const name of ['模型', 'MCP', '外观', '语言', '项目与技能'])
+    assert.equal(await button(page, name).count(), 0)
+  await page.keyboard.press('Escape')
+  assert.equal(await button(page, '配置模型').count(), 0)
+  await click(page, '项目设置 Atlas Web')
+  await page.getByRole('dialog').getByText('该工作区尚未授权。').waitFor()
+  assert.equal(await button(page, '允许写入').count(), 0)
+  assert.deepEqual(
+    requests.filter((path) => /\/v1\/(global\/|appearance|language|mcp|default)/.test(path)),
+    [],
+  )
+})
+
 test('从工作台新开独立配对的窗口，主动断开清除当前窗口草稿和权限，另一窗口仍能工作', async (t) => {
   const { window, app, provider } = await bench(t)
   await app.sessions.create({ name: '权限复核' })
@@ -354,11 +377,15 @@ test('从工作台新开独立配对的窗口，主动断开清除当前窗口�
   assert.equal(await b.evaluate(() => globalThis.window.opener === null), true)
   assert.equal(await editor(b).inputValue(), '')
   await click(a, '项目可读写')
+  await a.getByRole('dialog', { name: '项目设置', exact: true }).waitFor()
+  assert.equal(await button(a, '断开本窗口').count(), 0)
+  await a.keyboard.press('Escape')
+  await click(a, '设置')
   await click(a, '断开本窗口')
   await click(a, '取消')
   await a.keyboard.press('Escape')
   assert.equal(await editor(a).inputValue(), '不跨用户保留的草稿')
-  await click(a, '项目可读写')
+  await click(a, '设置')
   await click(a, '断开本窗口')
   await click(a, '确认断开')
   await a.getByRole('heading', { name: '连接本地工作台' }).waitFor()

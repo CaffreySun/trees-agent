@@ -646,6 +646,7 @@ test('已有网关显示参考窗口，可在输入框旁校准，保留草稿�
     keyless: true,
     models: [{ id: 'flash', model: 'demo-lab/deepseek-v4.1-flash', maxTokens: 4096 }],
   })
+  await app.settings.setDefault('flash', 'project', (await app.workspace()).version)
   await app.sessions.create({ name: '窗口', model: 'flash', thinking: 'max' })
   const page = await window(375)
   const input = page.getByRole('textbox', { name: '消息', exact: true })
@@ -660,7 +661,11 @@ test('已有网关显示参考窗口，可在输入框旁校准，保留草稿�
   const field = page.getByLabel('上下文窗口', { exact: true })
   assert.equal(await field.inputValue(), '')
   await field.fill('64000')
+  const saved = page.waitForResponse((r) => r.url().endsWith('/connections/model') && r.ok())
   await click(page, '保存设置')
+  const edit = (await saved).request()
+  assert.equal(new URL(edit.url()).pathname, '/v1/global/connections/model')
+  assert.equal(edit.headers()['x-trees-workspace'], undefined)
   await meter.click()
   await page.getByText(/64,000 tokens/).waitFor()
   assert.equal(await page.getByText(/参考 OpenRouter/).count(), 0)

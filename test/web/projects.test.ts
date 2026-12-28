@@ -112,15 +112,24 @@ test('同名项目能辨认，在侧栏管理其他项目不会切换对话或�
   }
   await button(page, 'red/app').waitFor()
   await click(page, 'blue/app 项目权限')
+  await page
+    .getByRole('dialog', { name: '项目设置', exact: true })
+    .getByText('blue/app', { exact: true })
+    .waitFor()
   await click(page, '允许写入')
   await click(page, '确认允许写入')
+  await page.locator('dialog[open]').first().waitFor({ state: 'detached' })
+  await page.getByRole('status').filter({ hasText: 'blue/app 已允许项目写入' }).waitFor()
+  await click(page, '项目设置 blue/app')
   await button(page, '改为只读').waitFor()
   await page.keyboard.press('Escape')
-  assert.equal((await server.desktop()).spaces.find((x) => x.root.endsWith('/red/app'))?.access, 'read')
-  assert.equal(
-    (await server.desktop()).spaces.find((x) => x.root.endsWith('/blue/app'))?.access,
-    'write',
-  )
+  const { spaces } = await server.desktop()
+  const access = (label: string) => {
+    const root = realpathSync(join(home, label, 'app'))
+    return spaces.find((x) => x.root === root)?.access
+  }
+  assert.equal(access('red'), 'read')
+  assert.equal(access('blue'), 'write')
   await page.locator('.top').getByText('正在讨论').waitFor()
   await shot(page, 'same-name')
 })

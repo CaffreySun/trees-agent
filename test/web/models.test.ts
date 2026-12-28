@@ -94,12 +94,17 @@ test('未知网关别名可以从推理等级直接设置，编辑后无需重�
     },
     true,
   )
+  await app.settings.setDefault('test-m', 'project', (await app.workspace()).version)
   const page = await window(390)
   await click(page, '切换模型')
   await click(page, '推理等级')
   await page.getByLabel('此模型的思考方式').selectOption('deepseek')
   await shot(page, 'edit-alias')
+  const saved = page.waitForResponse((r) => r.url().endsWith('/connections/model') && r.ok())
   await click(page, '保存设置')
+  const edit = (await saved).request()
+  assert.equal(new URL(edit.url()).pathname, '/v1/global/connections/model')
+  assert.equal(edit.headers()['x-trees-workspace'], undefined)
   await button(page, '切换模型').filter({ hasText: '高' }).waitFor()
   await chooseLevel(page, 'Max')
   const { connections } = await app.workspace()
@@ -713,6 +718,67 @@ test('本机服务可点选模型，无凭据请求只在主动获取和确认�
   await shot(page, 'local-probe')
 })
 
+test('全局和项目默认模型分别写入和清除，项目覆盖不改变全局选择', async (t) => {
+  const { window, app, server, provider } = await bench(t, undefined, { projectAccess: 'write' })
+  const page = await window()
+  const [target] = (await server.desktop()).spaces
+  const modelRow = (model: string) => page.locator('.connection-row').filter({ hasText: model })
+  const write = async (
+    action: ReturnType<typeof button>,
+    model: string | null,
+    source: 'global' | 'project',
+  ) => {
+    const response = page.waitForResponse((r) => r.url().endsWith('/default'))
+    await action.click()
+    const result = await response
+    const request = result.request()
+    assert.ok(result.ok())
+    assert.equal(request.method(), 'PUT')
+    assert.equal(
+      new URL(request.url()).pathname,
+      source === 'global' ? '/v1/global/default' : '/v1/default',
+    )
+    assert.equal(request.postDataJSON().source, source)
+    assert.equal(request.postDataJSON().model, model)
+    const headers = request.headers()
+    assert.equal(headers['x-trees-workspace'], source === 'global' ? undefined : target.id)
+    assert.ok(headers['x-trees-grant'])
+    assert.equal(headers['x-trees-grant'] === target.grant, source === 'project')
+  }
+  await click(page, '设置')
+  await click(page, '模型')
+  await write(modelRow('fixture').getByRole('button', { name: '设为全局默认' }), 'A', 'global')
+  await button(page, '取消全局默认').waitFor()
+  assert.equal(await button(page, '设为项目默认').count(), 0)
+  await page.keyboard.press('Escape')
+  await click(page, '项目可读写')
+  await click(page, '模型')
+  assert.equal(await button(page, '设为全局默认').count(), 0)
+  assert.equal(await button(page, '取消全局默认').count(), 0)
+  await modelRow('fixture').getByText('全局默认', { exact: true }).waitFor()
+  await write(modelRow('small').getByRole('button', { name: '设为项目默认' }), 'B', 'project')
+  await modelRow('small').getByText('项目默认', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await click(page, '设置')
+  await click(page, '模型')
+  await modelRow('fixture').getByText('全局默认', { exact: true }).waitFor()
+  assert.equal(await button(page, '恢复跟随全局').count(), 0)
+  await write(button(page, '取消全局默认'), null, 'global')
+  await button(page, '取消全局默认').waitFor({ state: 'hidden' })
+  const active = await app.workspace()
+  assert.equal(active.source, 'project')
+  assert.equal(active.model, 'B')
+  assert.equal(active.explicitGlobal, false)
+  await page.keyboard.press('Escape')
+  await click(page, '项目设置 Atlas Web')
+  await click(page, '模型')
+  await write(button(page, '恢复跟随全局'), null, 'project')
+  await button(page, '恢复跟随全局').waitFor({ state: 'hidden' })
+  assert.equal((await app.workspace()).source, 'global')
+  assert.equal((await app.workspace()).model, 'A')
+  assert.equal(provider.packets.length, 0)
+})
+
 test('默认模型不可用时首页保留任务，明确选用备用模型。项目可以恢复跟随全局', async (t) => {
   const { window, app, provider } = await bench(t, undefined, {
     connections: [
@@ -744,6 +810,10 @@ test('默认模型不可用时首页保留任务，明确选用备用模型。�
   assert.ok(await page.getByRole('button', { name: /no-key/ }).isDisabled())
   await click(page, 'available')
   await click(page, '设置')
+  await click(page, '模型')
+  assert.equal(await button(page, '设为项目默认').count(), 0)
+  await page.keyboard.press('Escape')
+  await click(page, '项目设置 Atlas Web')
   await click(page, '模型')
   const row = page.locator('.connection-row').filter({ hasText: '备用' })
   await row.getByRole('button', { name: '设为项目默认' }).click()

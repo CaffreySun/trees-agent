@@ -95,18 +95,8 @@ async function verify([baseRef, candidateRef, location, name, ...extra]) {
       console.log(phase, sha)
       const cwd = join(root, phase)
       mkdirSync(cwd)
-      git(
-        'archive',
-        '--format=tar',
-        '-o',
-        archive,
-        sha,
-        '--',
-        'src',
-        'scripts',
-        'package.json',
-        'package-lock.json',
-      )
+      // Include root build settings (notably JSX) without unpacking unrelated docs on Windows.
+      git('archive', '--format=tar', '-o', archive, sha, '--', 'src', 'scripts', ':(top,glob)*.json')
       for (const source of [archive, tests]) execFileSync('tar', ['-xf', source], { cwd })
       if (group !== 'business') {
         if (

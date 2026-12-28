@@ -66,7 +66,11 @@ test('replay accepts only the expected assertion and a clean pass of the same te
       'snapshot',
     )
   }
-  copyFileSync('scripts/isolate.mjs', join(cwd, 'scripts/isolate.mjs'))
+  write('tsconfig.json', '{}')
+  write(
+    'scripts/isolate.mjs',
+    "import '../tsconfig.json' with { type: 'json' }\n" + readFileSync('scripts/isolate.mjs', 'utf8'),
+  )
   write('package.json', '{"type":"module"}')
   write('package-lock.json', '{"packages":{"":{}}}')
   const base = snapshot(false)

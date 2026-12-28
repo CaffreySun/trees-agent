@@ -304,3 +304,39 @@ test('项目 MCP 的启用回执迟到，不能恢复另一窗口已忘记的凭
   assert.deepEqual(service.methods, ['server/discover', 'tools/list'])
   assert.deepEqual(service.calls, [])
 })
+
+for (const locale of ['zh-CN', 'en-US']) {
+  test(`会话的 MCP 资源空状态指向可启用服务的项目设置（${locale}）`, async (t) => {
+    const english = locale === 'en-US'
+    const { app, window } = await bench(t, undefined, {
+      projectAccess: 'write',
+      browserLocale: locale,
+    })
+    await app.sessions.create({ name: 'Demo' })
+    await app.mcp.change({
+      kind: 'add',
+      confirmed: true,
+      config: { name: 'Pending', transport: 'http', url: 'https://example.org' },
+    })
+    const page = await window(1180)
+    await click(page, english ? 'Add a reference, command or skill' : '添加引用、命令或技能')
+    await click(page, english ? 'MCP resources and prompts' : 'MCP 资源与提示模板')
+    const dialog = page.getByRole('dialog')
+    const hint = await dialog.getByText(/→ MCP/).innerText()
+    assert.equal(
+      hint,
+      english
+        ? 'Enable a server in Project settings → MCP first.'
+        : '请先在「项目设置 → MCP」中启用服务。',
+    )
+    await page.keyboard.press('Escape')
+    await click(page, english ? 'Project settings Atlas Web' : '项目设置 Atlas Web')
+    await click(page, 'MCP')
+    const enable = dialog
+      .getByRole('region', { name: 'Pending' })
+      .getByRole('button', { name: english ? 'Enable' : '启用', exact: true })
+    await enable.waitFor()
+    assert.ok(await enable.isEnabled())
+    assert.equal(app.mcp.view().servers[0].status, 'disabled')
+  })
+}

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { maxAttachmentBytes, maxAttachments } from '../core/attachments.ts'
 import { TreesError } from '../core/index.ts'
 export const key = z.string().min(1).max(256).regex(/\S/)
 export const thinking = z.enum(['off', 'on', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
@@ -11,15 +12,15 @@ const attachment = z.strictObject({
   id: key,
   name: z.string().min(1).max(300),
   mime: z.string().min(1).max(128),
-  size: z
-    .number()
-    .int()
-    .nonnegative()
-    .max(16 * 1024 * 1024),
+  size: z.number().int().nonnegative().max(maxAttachmentBytes),
   kind: z.enum(['image', 'text', 'binary']),
 })
-const message = {
+const direct = {
   text: z.string(),
+  attachments: z.array(attachment).max(maxAttachments).optional(),
+}
+const message = {
+  ...direct,
   skills: z.array(key).optional(),
   mentions: z
     .array(
@@ -30,7 +31,6 @@ const message = {
       }),
     )
     .optional(),
-  attachments: z.array(attachment).max(20).optional(),
 }
 export const command = z.strictObject({
   sessionId: key,
@@ -39,7 +39,9 @@ export const command = z.strictObject({
   modelGuard: key.optional(),
   body: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('send'), to: key, ...message }),
-    z.strictObject({ kind: z.literal('sendDirect'), ...common, to: key, text: content }),
+    z
+      .strictObject({ kind: z.literal('sendDirect'), ...common, to: key, ...direct })
+      .refine((m) => m.text.trim() || m.attachments?.length),
     z.strictObject({ kind: z.literal('sendSummary'), ...common, to: key, range, focus }),
     z.strictObject({
       kind: z.literal('replace'),

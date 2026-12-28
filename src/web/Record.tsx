@@ -111,6 +111,9 @@ export function RecordView({
         </div>
         <Meta input={r} />
         <div className="reading">
+          {!!r.attachments?.length && (
+            <AttachmentItems attachments={r.attachments} label={tr('shell.record.attachments')} />
+          )}
           {r.attachment ? (
             <button
               type="button"
@@ -120,15 +123,10 @@ export function RecordView({
               <Link2 />
               {tr('shell.record.quote', { count: r.attachment.characters })}
             </button>
+          ) : r.kind === 'response' || r.kind === 'summary' ? (
+            r.text && <Rich text={r.text} />
           ) : (
-            <>
-              {!!r.attachments?.length && (
-                <AttachmentItems attachments={r.attachments} label={tr('shell.record.attachments')} />
-              )}
-              {r.kind === 'response' || r.kind === 'summary'
-                ? r.text && <Rich text={r.text} />
-                : r.text && <div className="raw">{r.text}</div>}
-            </>
+            r.text && <div className="raw">{r.text}</div>
           )}
           {hasTools && (
             <ToolCalls line={r} expanded={expanded}>

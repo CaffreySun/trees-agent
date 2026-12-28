@@ -1,6 +1,13 @@
+import { maxAttachments } from './attachments.ts'
+
 interface Schema {
   type?: string
   pattern?: string
+  maxLength?: number
+  items?: Schema
+  minItems?: number
+  maxItems?: number
+  uniqueItems?: boolean
   enum?: string[]
   minimum?: number
   properties?: Record<string, Schema>
@@ -71,6 +78,18 @@ const currentResponse = obj({ response: literal('this') })
 const inputRange = one(span, obj({ first: value, through: literal('this') }), currentResponse)
 const summary = obj({ mode: literal('summary'), focus: value }, [])
 const operation = one(summary, obj({ mode: literal('omit') }))
+const ids = {
+  type: 'array',
+  items: { ...value, maxLength: 128 },
+  maxItems: maxAttachments,
+  uniqueItems: true,
+}
+const direct = [
+  obj({ text: value, attachments: ids }, ['text']),
+  obj({ text: { type: 'string' }, attachments: { ...ids, minItems: 1 } }, ['attachments']),
+]
+const files =
+  'Reuse workspace attachments by ID from messages or read_tree (up to 20 distinct IDs, 16 MiB each). No paths or base64.'
 const schema = (name: string, description: string, parameters: Schema) => ({
   name,
   description,
@@ -110,24 +129,30 @@ export const treeTools = [
   ),
   schema(
     'fork_trees_branch',
-    'Create a conversation branch. If the branch type is ambiguous (e.g. just a name in a Git project), ask before calling this tool. Use from={"current":"branch ID","record":"record ID"} to fork just after a record in this turn’s input or another branch’s current conversation. ' +
-      'Use {"source":"source ID","record":"record ID"} for the history at a specific location. You can pass an evidencePoints entry directly after verifying that its source includes the intended record. ' +
-      'Use {"start":"branch ID"} for an empty history or {"response":"this"} to share this response. Optionally assign the first task with task.',
-    obj({ from: one(obj({ start: value }), point, currentResponse), name: value, task: value }, [
-      'from',
-    ]),
+    'Create a conversation branch. If ambiguous with Git, ask first. Fork after a record with from={current,record} (this input or another branch’s current history) or {source,record} (specific history, e.g. a verified evidencePoints entry). Use {start:branchID} for empty history or {response:"this"} to share this response. Use a task string, task.text, task.attachments or both fields. ' +
+      files,
+    obj(
+      {
+        from: one(obj({ start: value }), point, currentResponse),
+        name: value,
+        task: one(value, ...direct),
+      },
+      ['from'],
+    ),
   ),
   schema(
     'send_to_trees_branch',
-    'Set "to" to the ID of another conversation branch, even when a Git branch shares its name. Use message.text for a direct message, or message.range to send a summary with references from completed consecutive records on this branch, e.g. {"on":{"current":"this branch ID"},"span":{"first":"first record ID","last":"last record ID"}}. Use message.focus for emphasis or a requested summary language.',
+    'Set "to" to another conversation branch ID, even if its name matches a Git branch. Use message.text, message.attachments or both. ' +
+      files +
+      ' For a summary without files, use message.range over completed consecutive records on this branch. Optional message.focus sets emphasis or language.',
     obj({
       to: value,
-      message: one(obj({ text: value }), obj({ range: area, focus: value }, ['range'])),
+      message: one(...direct, obj({ range: area, focus: value }, ['range'])),
     }),
   ),
   schema(
     'check_delivery',
-    'Use messageId to check a message or fork task sent by a tool on this branch. queued means waiting, written means recorded. If receivedAs is reference, only a reference to the body was written. Do not automatically resend if the check fails.',
+    'Check a messageId sent by this branch’s tools, including fork tasks. queued means waiting, written means recorded. receivedAs=reference means text is paged and files are retained. Do not resend automatically if the check fails.',
     obj({ messageId: value }),
   ),
   schema(
@@ -140,6 +165,17 @@ export const treeTools = [
 
 function matches(f: Schema, x: unknown): boolean {
   if (f.anyOf) return f.anyOf.some((part) => matches(part, x))
+  if (f.type === 'array') {
+    const items = f.items
+    return (
+      Array.isArray(x) &&
+      x.length >= (f.minItems ?? 0) &&
+      x.length <= (f.maxItems ?? Infinity) &&
+      (!f.uniqueItems || new Set(x).size === x.length) &&
+      !!items &&
+      x.every((item) => matches(items, item))
+    )
+  }
   if (f.type === 'object') {
     if (!x || typeof x !== 'object' || Array.isArray(x)) return false
     const props = f.properties ?? {}
@@ -154,7 +190,12 @@ function matches(f: Schema, x: unknown): boolean {
   if (f.type === 'integer')
     return typeof x === 'number' && Number.isSafeInteger(x) && x >= (f.minimum ?? 0)
   if (f.type === 'boolean') return typeof x === 'boolean'
-  return typeof x === 'string' && !!x.trim() && (!f.enum || f.enum.includes(x))
+  return (
+    typeof x === 'string' &&
+    (!f.pattern || !!x.trim()) &&
+    x.length <= (f.maxLength ?? Infinity) &&
+    (!f.enum || f.enum.includes(x))
+  )
 }
 export function valid(name: string, args: unknown) {
   const tool = treeTools.find((t) => t.name === name)

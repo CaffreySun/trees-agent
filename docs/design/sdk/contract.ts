@@ -1,5 +1,7 @@
+/// <reference types="node" />
 // Proposed in-process interface. Only the host sees credential handles and filesystem roots.
-import type { Tree } from '../core/contract.ts'
+import type { Buffer } from 'node:buffer'
+import type { Attachment, Branch, Tree } from '../core/contract.ts'
 
 type Id = string
 type Scope = 'global' | 'project'
@@ -14,6 +16,10 @@ type Workspace = {
 type Connection = { id: Id, name: string, endpoint: string, credentialRef: string }
 type View = {
   id: Id, name: string, workspaceId: Id, archived: boolean, revision: number
+}
+type DirectoryItem = View & {
+  updated: number, pinned?: boolean, pinnedBranches?: Id[]
+  branches?: (Pick<Branch, 'id' | 'name' | 'state'> & { pending: boolean, attention: boolean })[]
 }
 type Checked = { operationId?: Id, id: Id, revision: number }
 type Impact = Pick<View,'id'|'revision'> & {
@@ -33,7 +39,8 @@ export type Appearance = {
 }
 interface Sessions {
   create(input: { name: string, operationId?: Id }): Promise<Session>
-  list(options?: { term?: string, archived?: boolean, cursor?: string }): Promise<{ items: View[], cursor?: string }>
+  list(options?: { term?: string, archived?: boolean, cursor?: string, limit?: number }): Promise<{ items: DirectoryItem[], cursor?: string }>
+  pin(input: Checked & { branch?: Id, pinned: boolean }): Promise<{ id: Id }>
   open(id: Id): Promise<Session>
   rename(input: Checked & { name: string }): Promise<View>
   preview(id: Id, action: 'archive' | 'delete'): Promise<Impact>
@@ -43,6 +50,11 @@ interface Sessions {
 }
 export interface App {
   workspace(): Promise<Workspace>
+  subscribe(listener: () => void): () => void
+  attachments: {
+    create(input: { name?: string, mime?: string, data: Buffer }): Attachment
+    content(id: Id): { info: Attachment, data: Buffer }
+  }
   settings: {
     setDefault(input: Model & { source: Scope, configurationVersion: number }): Promise<void>
     saveConnection(input: Connection): Promise<void>

@@ -2,6 +2,12 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Expand other sessions in the sidebar and see running, waiting and failed branches together. 左栏可展开其他会话，查看分支的执行、等待和异常状态。手动展开的列表在切换项目或会话后保留。（#5、#6）
+- Attach files to branch messages and initial tasks. Agents can forward existing workspace attachments. 分支消息和首条任务支持图片与文件，也可只发附件。Agent 可转发当前工作区已有的附件。（#7）
+- Pin sessions and branches across windows and restarts. Pins preserve the existing order within each group. 会话和分支可置顶，跨窗口同步，重启后保留。组内沿用原排序，置顶不改变恢复位置。（#9）
+
 ## 0.4.13-preview.11 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.11`

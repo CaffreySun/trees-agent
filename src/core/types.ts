@@ -113,6 +113,8 @@ export interface Options {
   defaultThinking?: (model: string) => Thinking | undefined
   maxBatchBytes?: (model: string) => number | undefined
   selectSkills?: (keys: string[]) => Record<string, string>
+  /** Resolve an existing file in this session's workspace. Required for agent forwarding. */
+  lookupAttachment?: (id: Id) => Attachment | undefined
   generate?: (material: Material, signal: AbortSignal) => Promise<string>
   execute?: (turn: Turn) => Promise<void>
 }
@@ -321,7 +323,7 @@ export type Control = { branch: Id; guard: string; operationId?: string } & (
   | { kind: 'rename'; name: string }
   | { kind: 'model'; model: string; thinking?: Thinking }
   | { kind: 'cancelDelivery'; messageId: Id }
-  | { kind: 'sendDirect'; text: string; to: string }
+  | { kind: 'sendDirect'; text: string; to: string; attachments?: Attachment[] }
   | {
       kind: 'forkSegment'
       model?: string

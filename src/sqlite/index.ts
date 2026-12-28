@@ -1,7 +1,9 @@
-import { closeSync, lstatSync, mkdirSync, openSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import type { Commit, Decision, Entry, Saved, Storage } from '../core/index.ts'
+import { pathToFileURL } from 'node:url'
+import { type BranchSummary, branchSummary } from '../core/branches.ts'
+import type { Branch, Commit, Decision, Entry, Saved, Storage } from '../core/index.ts'
 import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
 
 // SQLite otherwise creates files with process-wide defaults. Do not change the
@@ -22,6 +24,64 @@ export function openDatabase(path: string) {
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
   prepareDatabase(path)
   return new DatabaseSync(path)
+}
+
+// A directory read never acquires owner.db, creates a session, runs recovery,
+// or holds a connection open. Reuse clean, unchanged files across list reads.
+export function branchReader() {
+  const cache = new Map<string, { stamp: string; branches: BranchSummary[] }>()
+  function read(directory: string, session: string) {
+    requireThat(lstatSync(directory).isDirectory(), 'unsafe_session_directory')
+    const path = join(directory, 'state.db')
+    const stat = lstatSync(path, { bigint: true })
+    requireThat(stat.isFile() && stat.nlink === 1n, 'unsafe_database_file')
+    const wal = existsSync(path + '-wal')
+    const stamp = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
+    const previous = cache.get(session)
+    if (!wal && previous?.stamp === stamp) return previous.branches
+    cache.delete(session)
+    checkDatabases(directory, ['state.db'])
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+    const target = wal ? path : pathToFileURL(path).href + '?immutable=1'
+    const db = new DatabaseSync(target, { readOnly: true })
+    try {
+      db.exec('BEGIN')
+      requireThat(db.prepare('PRAGMA user_version').get()?.user_version === 1, 'incompatible')
+      const meta = db.prepare('SELECT session,format FROM meta WHERE id=1').get()
+      requireThat(meta?.session === session && meta.format === 1, 'incompatible')
+      const rows = db.prepare("SELECT key,data FROM entries WHERE kind='branches' ORDER BY rowid").all()
+      const ref = db.prepare('SELECT json_extract(data,?) AS value FROM entries WHERE kind=? AND key=?')
+      const branches = rows.map((row) => {
+        const b: Branch = JSON.parse(String(row.data))
+        requireThat(b.id === row.key && typeof b.name === 'string', 'corrupt_branch')
+        return branchSummary(
+          b,
+          (key) => {
+            const owner = ref.get('$.owner', 'executions', key)?.value
+            requireThat(typeof owner === 'string', 'corrupt_execution')
+            return owner
+          },
+          (key) => {
+            const phase = ref.get('$.phase', 'operations', key)?.value
+            requireThat(phase === 'running' || phase === 'failed', 'corrupt_job')
+            return phase
+          },
+        )
+      })
+      cache.set(session, { stamp: wal ? '' : stamp, branches })
+      return branches
+    } finally {
+      db.close()
+    }
+  }
+  return {
+    read,
+    forget(id: string) {
+      const previous = cache.get(id)
+      cache.delete(id)
+      return previous?.branches
+    },
+  }
 }
 
 // Keep the ownership transaction out of the database holding user data.

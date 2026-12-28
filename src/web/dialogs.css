@@ -338,17 +338,17 @@
   flex: 1;
   min-width: 0;
 }
-.batch-item b {
+.batch-item summary b {
   display: block;
   font-size: 14px;
   font-weight: 500;
   color: var(--fg);
   margin-top: 4px;
 }
-.batch-item[open] b {
+.batch-item[open] summary b {
   display: none;
 }
-.batch-item[open] svg {
+.batch-item[open] summary > svg {
   transform: rotate(180deg);
 }
 .batch-item p {

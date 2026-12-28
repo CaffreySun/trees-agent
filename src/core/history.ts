@@ -1,7 +1,8 @@
 import { translate } from '../i18n/index.ts'
 import type { Locale } from '../i18n/types.ts'
+import { sameAttachments, validAttachments } from './attachments.ts'
 import { language } from './language.ts'
-import { checkAttachments, type Draft, id, requireThat, type View } from './ledger.ts'
+import { type Draft, id, requireThat, type View } from './ledger.ts'
 import { validSkillSnapshot } from './skills.ts'
 import type {
   Branch,
@@ -17,25 +18,33 @@ import type {
   Route,
   Selection,
 } from './types.ts'
+export function resolveAttachments(ids: string[], options: Options) {
+  return ids.map((id) => {
+    const item = options.lookupAttachment?.(id)
+    requireThat(item && item.id === id, 'invalid_attachment')
+    const { name, mime, size, kind } = item
+    return { id, name, mime, size, kind }
+  })
+}
 export function enqueue(
   d: Draft,
   message: Message,
+  options: Options,
   source?: {
     actor: 'user' | 'agent'
     from: string
     sentAt: Route
     reference?: import('./types.ts').Interval
   },
-  selectSkills?: Options['selectSkills'],
 ) {
   const { to, text, skills, mentions, attachments } = message
-  checkAttachments(attachments)
+  requireThat(validAttachments(attachments), 'invalid_attachment')
   requireThat(typeof text === 'string' && (text.trim() || !!attachments?.length), 'empty_message')
   const messageId = id()
   const delivery: Delivery = { messageId, actor: 'user', to, text, state: 'queued', ...source }
   if (delivery.reference) delivery.reference = restrict(d, delivery.reference)
   if (skills?.length) {
-    const bodies = selectSkills?.(skills)
+    const bodies = options.selectSkills?.(skills)
     requireThat(bodies, 'missing_skill')
     const ids = Object.keys(bodies)
     requireThat(validSkillSnapshot(ids, bodies, skills), 'missing_skill')
@@ -43,7 +52,17 @@ export function enqueue(
     delivery.skillBodies = { ...bodies }
   }
   if (mentions) delivery.mentions = structuredClone(mentions)
-  if (attachments?.length) delivery.attachments = structuredClone(attachments)
+  if (attachments?.length) {
+    // Agent inputs have already been resolved from IDs in this transaction.
+    // For user inputs, compare the supplied metadata and keep the host's copy.
+    let files = attachments
+    if (options.lookupAttachment && source?.actor !== 'agent') {
+      const ids = attachments.map((a) => a.id)
+      files = resolveAttachments(ids, options)
+      requireThat(sameAttachments(attachments, files), 'invalid_attachment')
+    }
+    delivery.attachments = structuredClone(files)
+  }
   d.put('deliveries', messageId, delivery)
   const b = d.edit('branches', to)
   b.queue.push(messageId)
@@ -186,8 +205,8 @@ export function fork(
       ? enqueue(
           d,
           { ...(typeof task === 'string' ? { text: task } : task), to: branchId },
+          options,
           sender ? { actor: 'agent', from: sender.id, sentAt: at(d, sender) } : undefined,
-          options.selectSkills,
         )
       : {}
   return { branchId, ...sent }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type TestContext, test } from 'node:test'
+import { after, type TestContext, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { TreesError } from '../../src/core/index.ts'
 import { openTrees } from '../../src/sdk/index.ts'
@@ -125,11 +125,19 @@ test('自动重试次数、间隔重启后有效，次数为零立即保留失�
   )
 })
 
+// Test hooks run in registration order. On Windows the later app.close()
+// hooks must finish before any SQLite files can be removed.
+const homes: string[] = []
+after(() => {
+  for (const home of homes) rmSync(home, { recursive: true, force: true })
+})
 function env(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), 'trees-app-')),
     workspace = join(home, 'project'),
     dataDir = join(home, 'trees')
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  t.after(() => {
+    homes.push(home)
+  })
   mkdirSync(workspace)
   writeFileSync(join(workspace, 'AGENTS.md'), '约定测试')
   return { home, workspace, dataDir, trusted: true, connections: [{ id: 'local', ...fixture }] }
@@ -631,6 +639,108 @@ test('排序只随创建、发送、分叉、压缩、改名、归档和恢复�
   await read.idle()
   assert.deepEqual(await app.sessions.list(), list)
   assert.equal(f.packets.length, 1)
+})
+
+test('目录重开后只读分支摘要，查看和置顶不占用会话，也不泄露队列正文', async (t) => {
+  const options = env(t)
+  let app = await openTrees(options)
+  t.after(() => app.close())
+  const a = await app.sessions.create({ name: '多线验证' })
+  const branch = a.initialBranchId
+  const { branchId } = await a.fork({ from: { start: branch }, name: '复核' })
+  await a.control({ kind: 'stop', branch, guard: await a.guard(branch, 'stop') })
+  await a.send({ to: branch, text: '队列中的正文仅在会话内可见' })
+  const live = (await app.sessions.list()).items[0]
+  assert.equal(live.branches?.[0].state, 'stopped')
+  assert.equal(live.branches?.[0].pending, true)
+  assert.equal(live.branches?.[0].attention, false)
+  assert.equal(live.branches?.[1].name, '复核')
+  assert.doesNotMatch(JSON.stringify(live), /队列中的正文/)
+  await app.close()
+  app = await openTrees(options)
+  const read = async () => (await app.sessions.list()).items[0]
+  const cold = await read()
+  assert.deepEqual(cold.branches, live.branches)
+  await app.sessions.pin({ id: a.id, revision: cold.revision, branch: branchId, pinned: true })
+  assert.deepEqual((await read()).pinnedBranches, [branchId])
+  const other = await openTrees(options)
+  try {
+    const opened = await other.sessions.open(a.id)
+    await opened.control({
+      kind: 'rename',
+      branch: branchId,
+      name: '复核完成',
+      guard: await opened.guard(branchId, 'rename'),
+    })
+    assert.equal((await read()).branches?.[1].name, '复核完成')
+    await assert.rejects(app.sessions.open(a.id), /session_busy/)
+  } finally {
+    await other.close()
+  }
+  assert.equal((await read()).branches?.[1].name, '复核完成')
+})
+
+test('置顶是目录偏好，重开和归档后保留，不改变活动时间、会话内容或请求重放结果', async (t) => {
+  const options = env(t)
+  let app = await openTrees(options)
+  t.after(() => app.close())
+  const a = await app.sessions.create({ name: '计划' })
+  const branch = a.initialBranchId
+  const original = await a.snapshot()
+  const other = await app.sessions.create({ name: '交付' })
+  const { id, revision, updated } = original.info
+  const pin = { id, revision, pinned: true, operationId: 'pin-session' }
+  await app.sessions.pin(pin)
+  await app.sessions.pin({ id, revision, branch, pinned: true })
+  await assert.rejects(
+    app.sessions.pin({ id, revision, branch: other.initialBranchId, pinned: true }),
+    /missing_branches/,
+  )
+  await assert.rejects(app.sessions.pin({ ...pin, pinned: false }), /id_conflict/)
+  assert.deepEqual(await a.snapshot(), original)
+  const first = await app.sessions.list({ limit: 1 })
+  assert.equal(first.items[0].id, other.id)
+  const page = await app.sessions.list({ cursor: first.cursor, limit: 1 })
+  assert.equal(page.items[0].updated, updated)
+  assert.equal(page.items[0].pinned, true)
+  assert.deepEqual(page.items[0].pinnedBranches, [branch])
+  const archived = await app.sessions.archive(await app.sessions.preview(a.id, 'archive'))
+  await app.close()
+  app = await openTrees(options)
+  const stored = (await app.sessions.list({ archived: true })).items[0]
+  assert.equal(stored.pinned, true)
+  assert.deepEqual(stored.pinnedBranches, [branch])
+  const restored = await app.sessions.restore(archived)
+  await assert.rejects(app.sessions.pin({ id, revision, pinned: false }), /revision_conflict/)
+  await app.sessions.pin({ ...restored, pinned: false })
+  await app.sessions.pin(pin)
+  const current = (await app.sessions.list({ term: '计划' })).items[0]
+  assert.equal(!!current.pinned, false)
+  assert.equal(current.updated, restored.updated)
+  assert.deepEqual(current.pinnedBranches, [branch])
+  await app.sessions.delete({ ...(await app.sessions.preview(id, 'delete')), confirmed: true })
+  await assert.rejects(app.sessions.pin({ ...restored, pinned: true }), /missing_session/)
+})
+
+test('同一会话最多置顶十个分支，重复置顶不占名额，取消后可改选', async (t) => {
+  const app = await openTrees(env(t))
+  t.after(() => app.close())
+  const s = await app.sessions.create({ name: '候选项' })
+  const from = { start: s.initialBranchId }
+  const { revision } = (await s.snapshot()).info
+  const pin = (branch: string, pinned = true) => app.sessions.pin({ id: s.id, revision, branch, pinned })
+  const ids = []
+  for (let i = 0; i < 10; i++) {
+    const { branchId } = await s.fork({ from, name: '候选 ' + i })
+    ids.push(branchId)
+    await pin(branchId)
+  }
+  await pin(ids[0])
+  await assert.rejects(pin(from.start), /branch_pin_limit/)
+  await pin(ids[0], false)
+  await pin(from.start)
+  const selected = (await app.sessions.list()).items[0].pinnedBranches
+  assert.deepEqual(new Set(selected), new Set([from.start, ...ids.slice(1)]))
 })
 
 test('Agent 工具创建分支、投递消息和回复不改变会话排序与已有分支顺序', async (t) => {

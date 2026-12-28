@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { sameAttachments, validAttachments } from './attachments.ts'
 import { validSkillSnapshot } from './skills.ts'
 import type {
   Change,
@@ -30,34 +31,6 @@ export class TreesError extends Error {
   constructor(code: string, detail?: string) {
     super(detail ? code + ': ' + detail : code)
     this.code = code
-  }
-}
-export function checkAttachments(
-  value: unknown,
-): asserts value is import('./types.ts').Attachment[] | undefined {
-  if (value === undefined) return
-  requireThat(Array.isArray(value) && value.length <= 20, 'invalid_attachment')
-  const seen = new Set<string>()
-  for (const item of value) {
-    requireThat(
-      item &&
-        typeof item === 'object' &&
-        typeof item.id === 'string' &&
-        item.id.length > 0 &&
-        item.id.length <= 128 &&
-        !seen.has(item.id) &&
-        typeof item.name === 'string' &&
-        item.name.length > 0 &&
-        item.name.length <= 300 &&
-        typeof item.mime === 'string' &&
-        item.mime.length > 0 &&
-        item.mime.length <= 128 &&
-        Number.isSafeInteger(item.size) &&
-        item.size >= 0 &&
-        ['image', 'text', 'binary'].includes(item.kind),
-      'invalid_attachment',
-    )
-    seen.add(item.id)
   }
 }
 export function requireThat(condition: unknown, code: string, detail?: string): asserts condition {
@@ -433,12 +406,7 @@ function validate(s: Draft) {
       )
       requireThat(JSON.stringify(r.skills) === JSON.stringify(m.skills), 'corrupt_skill', r.id)
     }
-    try {
-      checkAttachments(r.attachments)
-    } catch {
-      throw new TreesError('corrupt_attachment')
-    }
-    requireThat(!(r.attachment && r.attachments?.length), 'corrupt_reference')
+    requireThat(validAttachments(r.attachments), 'corrupt_attachment')
   }
   for (const m of s.all('deliveries')) {
     requireThat(validSkillSnapshot(m.skills, m.skillBodies), 'corrupt_skill', m.messageId)
@@ -447,11 +415,7 @@ function validate(s: Draft) {
       'corrupt_delivery',
     )
     requireThat(['written', 'queued', 'cancelled'].includes(m.state), 'corrupt_delivery_state')
-    try {
-      checkAttachments(m.attachments)
-    } catch {
-      throw new TreesError('corrupt_attachment')
-    }
+    requireThat(validAttachments(m.attachments), 'corrupt_attachment')
     checkReference(m.reference, m.from)
     if (m.receivedAs === 'reference') {
       requireThat(
@@ -476,6 +440,9 @@ function validate(s: Draft) {
           s.find('records', route.record)?.messageId === m.messageId,
         'corrupt_receipt',
       )
+      const line = s.get('records', route.record)
+      requireThat(sameAttachments(line.attachments, m.attachments), 'corrupt_attachment')
+      requireThat(!!line.attachment === (m.receivedAs === 'reference'), 'corrupt_reference')
       const pos = s.find('sources', route.source)
       requireThat(pos?.tip && s.find('nodes', pos.tip)?.record === route.record, 'corrupt_location')
     } else requireThat(!m.receivedAt, 'corrupt_location')

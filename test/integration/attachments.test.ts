@@ -21,13 +21,13 @@ test('附件经工作区上传后随消息交给模型，图片、文本和无�
   const home = mkdtempSync(join(tmpdir(), 'trees-attach-'))
   const workspace = join(home, '项目')
   mkdirSync(workspace)
-  t.after(() => rmSync(home, { recursive: true, force: true }))
   const provider = capture(() => frames('已核对附件'))
   let app = await boot(provider, home, workspace)
   let server = await serve(app)
   t.after(async () => {
     await server.close()
     await app.close()
+    rmSync(home, { recursive: true, force: true })
   })
   const ticket = new URLSearchParams(new URL(server.openUrl).hash.slice(1)).get('pair')
   const pair = await fetch(server.origin + '/v1/pair', {
@@ -175,4 +175,131 @@ test('附件经工作区上传后随消息交给模型，图片、文本和无�
   const recent = await again.history({ current: created.initialBranchId })
   assert.equal(recent.at(-2)?.attachments, undefined)
   assert.equal(recent.at(-2)?.text, '重开后核对')
+})
+
+test('Agent 凭原 ID 转发图片、文本和二进制文件，分叉可只发附件，其他工作区的 ID 无效', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-forward-'))
+  const workspace = join(home, 'review')
+  const another = join(home, 'other')
+  mkdirSync(workspace)
+  mkdirSync(another)
+  const calls: Parameters<typeof frames>[1] = []
+  const provider = capture((_, i) => (i ? frames('收到') : frames('', calls)))
+  const app = await boot(provider, home, workspace)
+  const other = await boot(provider, home, another)
+  t.after(async () => {
+    await other.close()
+    await app.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  const s = await app.sessions.create({ name: '原样转发' })
+  const source = s.initialBranchId
+  const from = { start: source }
+  const { branchId: to } = await s.fork({ from, name: '接收' })
+  await s.control({ kind: 'stop', branch: to, guard: await s.guard(to, 'stop') })
+  const data = Buffer.from('E417 synthetic')
+  const note = app.attachments.create({ name: 'note.txt', data })
+  const foreign = other.attachments.create({ name: 'note.txt', data })
+  const image = app.attachments.create({
+    name: 'screen.png',
+    data: Buffer.from('89504e470d0a1a0a010203', 'hex'),
+  })
+  const binary = app.attachments.create({ name: 'trace.zip', data: Buffer.from([0, 1, 2]) })
+  const attachments = [image, note, binary]
+  const ids = attachments.map((file) => file.id)
+  const name = 'send_to_trees_branch'
+  calls.push(
+    { name, id: 'foreign', args: { to, message: { attachments: [foreign.id] } } },
+    { name, id: 'duplicate', args: { to, message: { attachments: [note.id, note.id] } } },
+    {
+      name,
+      id: 'tooMany',
+      args: { to, message: { attachments: Array.from({ length: 21 }, (_, i) => 'file-' + i) } },
+    },
+    {
+      name: 'fork_trees_branch',
+      id: 'invalidFork',
+      args: { from, name: '无效分支', task: { attachments: [note.id, foreign.id] } },
+    },
+    { name, id: 'send', args: { to, message: { text: '核对', attachments: ids } } },
+    {
+      name: 'fork_trees_branch',
+      id: 'fork',
+      args: { from, name: '截图', task: { attachments: [image.id] } },
+    },
+  )
+  await s.send({ to: source, text: '转发', attachments })
+  await s.idle()
+  const snapshot = await s.snapshot()
+  const fork = snapshot.branches.find((b) => b.name === '截图')
+  assert.ok(fork)
+  assert.equal(snapshot.branches.length, 3)
+  assert.deepEqual((await s.history({ current: fork.id }))[0].attachments, [image])
+  const pending = snapshot.branches.find((b) => b.id === to)?.queue
+  assert.equal(pending?.length, 1)
+  const [id] = pending ?? []
+  const queued = await s.delivery(id)
+  assert.equal(queued.state, 'queued')
+  assert.deepEqual(queued.attachments, attachments)
+  const outputs = (await s.history({ current: source })).flatMap((r) => r.calls ?? [])
+  assert.match(outputs.find((c) => c.id === 'foreign')?.text ?? '', /invalid_attachment/)
+  assert.match(outputs.find((c) => c.id === 'duplicate')?.text ?? '', /expected unique items/)
+  assert.match(outputs.find((c) => c.id === 'tooMany')?.text ?? '', /expected at most 20/)
+  assert.match(outputs.find((c) => c.id === 'invalidFork')?.text ?? '', /invalid_attachment/)
+  await s.control({ kind: 'drain', branch: to, guard: await s.guard(to, 'drain') })
+  await s.idle()
+  assert.equal((await s.delivery(id)).state, 'written')
+  const received = (await s.history({ current: to }))[0]
+  assert.equal(received.text, '核对')
+  assert.deepEqual(received.attachments, attachments)
+  const contents = JSON.stringify(provider.packets.at(-1)?.messages)
+  assert.match(contents, /data:image\/png;base64,/)
+  assert.match(contents, /E417 synthetic/)
+  assert.match(contents, /trace\.zip/)
+  assert.doesNotMatch(contents, new RegExp(foreign.id))
+  assert.deepEqual(app.attachments.content(note.id).data, data)
+})
+
+test('用户直接投递只带附件，拒绝伪造元数据，重复提交只排队一次且可取消', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-direct-'))
+  const workspace = join(home, 'workspace')
+  mkdirSync(workspace)
+  const provider = capture(() => frames('收到'))
+  const app = await boot(provider, home, workspace)
+  t.after(async () => {
+    await app.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  const s = await app.sessions.create({ name: '投递' })
+  const branch = s.initialBranchId
+  const { branchId: to } = await s.fork({ from: { start: branch } })
+  await s.control({ kind: 'stop', branch: to, guard: await s.guard(to, 'stop') })
+  const file = app.attachments.create({ name: 'report.txt', data: Buffer.from('合成数据') })
+  const cmd = {
+    kind: 'sendDirect' as const,
+    branch,
+    to,
+    text: '',
+    attachments: [file],
+    guard: await s.guard(branch, 'sendDirect'),
+    operationId: 'file-only',
+  }
+  await assert.rejects(
+    s.control({ ...cmd, attachments: [{ ...file, name: 'fake.txt' }] }),
+    /invalid_attachment/,
+  )
+  const receipt = await s.control(cmd)
+  assert.deepEqual(await s.control(cmd), receipt)
+  const queue = (await s.snapshot()).branches.find((b) => b.id === to)?.queue
+  assert.equal(queue?.length, 1)
+  const [messageId] = queue ?? []
+  assert.deepEqual((await s.delivery(messageId)).attachments, [file])
+  await s.control({
+    kind: 'cancelDelivery',
+    branch: to,
+    messageId,
+    guard: await s.guard(to, 'cancelDelivery', messageId),
+  })
+  assert.equal((await s.delivery(messageId)).state, 'cancelled')
+  assert.equal(provider.packets.length, 0)
 })

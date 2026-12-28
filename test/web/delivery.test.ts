@@ -125,6 +125,48 @@ test('分批接收先显示剩余消息，另一窗口动过队列后旧确认�
   assert.equal((await session.history({ current: to })).filter((x) => x.kind === 'message').length, 4)
 })
 
+test('正文按引用接收时，原件和引用在同一条来信中，模型直接收到文件', async (t) => {
+  const raw = '核对这份文件并记录结果。额外验收条款在原文内。'
+  const ids: string[] = []
+  let to = ''
+  const { app, window, provider } = await bench(t, (packet, index) =>
+    index === 0
+      ? frames('', [
+          { name: 'send_to_trees_branch', args: { to, message: { text: raw, attachments: ids } } },
+        ])
+      : frames(packet.model === 'small' ? '收到附件' : '已转发'),
+  )
+  const s = await app.sessions.create({ name: '按引用转发' })
+  const file = app.attachments.create({ name: '编号.txt', data: Buffer.from('T-417') })
+  ids.push(file.id)
+  const from = { start: s.initialBranchId }
+  to = (await s.fork({ from, name: '验收方', model: 'B' })).branchId
+  await s.send({ to: from.start, text: '转发', attachments: [file] })
+  await s.idle()
+  const page = await window()
+  await click(page, '验收方')
+  await click(page, '接收原文引用')
+  const preview = page.getByRole('dialog', { name: '接收原文引用' })
+  await preview
+    .getByText(/编号\.txt/)
+    .first()
+    .waitFor()
+  await click(page, '确认接收引用')
+  await page.getByText('收到附件', { exact: true }).waitFor()
+  const entry = page.locator('.from-entry')
+  const quote = entry.getByRole('button', { name: /^原文引用/ })
+  await quote.waitFor()
+  await entry.getByRole('button', { name: '下载 编号.txt' }).waitFor()
+  const input = JSON.stringify(provider.packets.find((packet) => packet.model === 'small')?.messages)
+  assert.match(input, /T-417/)
+  assert.match(input, /read_tree/)
+  assert.doesNotMatch(input, /额外验收条款/)
+  await quote.click()
+  const details = page.getByRole('dialog', { name: '消息投递' })
+  await details.getByText(raw, { exact: true }).waitFor()
+  await details.getByRole('button', { name: '下载 编号.txt' }).waitFor()
+})
+
 test('单条 Agent 消息在工作台确认接收原文引用，Pi 工具按同一来源分页读取', async (t) => {
   let to = ''
   const raw = '测试说明📌\n禁止改动源文件。\n逐项核对分页与最后一条消息。'

@@ -125,11 +125,12 @@ export function manualWork(db: Ledger, options: Options) {
         const op = d.edit('operations', job.id)
         if (job.kind === 'send') {
           requireThat(job.to && job.sentAt, 'invalid_target')
-          op.result = enqueue(
-            d,
-            { to: job.to, text },
-            { actor: 'user', from: b.id, sentAt: job.sentAt, reference: job.range },
-          )
+          op.result = enqueue(d, { to: job.to, text }, options, {
+            actor: 'user',
+            from: b.id,
+            sentAt: job.sentAt,
+            reference: job.range,
+          })
         } else
           op.result = replace(
             d,

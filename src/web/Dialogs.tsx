@@ -1,6 +1,7 @@
 import { Check, ChevronRight, GitFork, Search, Send } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Delivery, Hit, Line, Place, ReadResult, Replacement } from '../core/index.ts'
+import { AttachmentItems, messageSize } from './Attachments.tsx'
 import { describe, request } from './client.ts'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
@@ -495,7 +496,7 @@ function DeliveryDialog({ id }: { id: string }) {
             {tr('composer.delivery.meta', {
               receipt: receiptText(m),
               id: short(m.messageId),
-              chars: tr('composer.chars', { count: Array.from(m.text).length }),
+              chars: messageSize(m),
             })}
           </p>
           <div className="row wrap">
@@ -540,10 +541,11 @@ function DeliveryDialog({ id }: { id: string }) {
                 {tr('composer.delivery.selection')}
               </button>
             )}
-            <CopyText text={m.text} />
+            {m.text && <CopyText text={m.text} />}
           </div>
           {m.receivedAs === 'reference' && <ReadProgress message={m} />}
-          <div className="reading raw">{m.text}</div>
+          <AttachmentItems attachments={m.attachments} label={tr('shell.record.attachments')} />
+          {m.text && <div className="reading raw">{m.text}</div>}
         </>
       )}
     </Modal>

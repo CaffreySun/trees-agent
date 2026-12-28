@@ -11,7 +11,7 @@ import { Home } from './Home.tsx'
 import { LocaleProvider, useT } from './i18n.tsx'
 import { type Directory, useDirectory, useSnapshot } from './live.ts'
 import { browserLanguages, setActiveLocale } from './locale.ts'
-import { Navigation, Topbar } from './Navigation.tsx'
+import { Navigation, Topbar, useSessionExpansion } from './Navigation.tsx'
 import { Access, CreateSession, QuickStart } from './Opening.tsx'
 import { ApprovalNotice } from './Projects.tsx'
 import { Relations } from './Relations.tsx'
@@ -215,6 +215,7 @@ export function App() {
       go(target, next?.active[0]?.id)
     }
   })
+  const expansion = useSessionExpansion(feed.value?.folders)
   // A saved theme or language can arrive before the directory refresh, even after Settings closes.
   const dir = (() => {
     if (!feed.value) return feed.value
@@ -399,7 +400,7 @@ export function App() {
       <SiteContext.Provider value={site}>
         <div className={'workbench' + (left ? ' show-nav' : '')}>
           <Dialogs key={space.id + '/' + session + '/' + (space.grant ?? '')}>
-            {left && <Navigation />}
+            {left && <Navigation expansion={expansion} />}
             {dir.workbench?.unavailable && (
               <div className="offline" role="alert">
                 {tr('app.workbench.locationUnavailable')}

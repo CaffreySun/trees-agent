@@ -1,4 +1,5 @@
 import type { Locale } from '../i18n/types.ts'
+import { branchState } from './branches.ts'
 import { at, enqueue, fork, history } from './history.ts'
 import { cancelJobs, jobImpact, reviseJob, submitJob } from './jobs.ts'
 import { type Draft, fingerprint, requireThat, TreesError, type View } from './ledger.ts'
@@ -62,7 +63,7 @@ export function guard(
 }
 export function present(s: View, b: Branch, options: Options) {
   const initiator = b.active ? s.get('executions', b.active).owner : undefined
-  const state = b.stopped ? 'stopped' : !b.active ? 'idle' : initiator === b.id ? 'running' : 'waiting'
+  const state = branchState(b, initiator)
   return {
     ...b,
     modelTarget: b.modelTarget,
@@ -133,11 +134,11 @@ export function applyControl(d: Draft, cmd: Control, op: string, options: Option
       return {}
     case 'sendDirect':
       requireThat(cmd.to !== branch, 'same_branch')
-      return enqueue(
-        d,
-        { to: cmd.to, text: cmd.text },
-        { actor: 'user', from: branch, sentAt: at(d, b) },
-      )
+      return enqueue(d, { to: cmd.to, text: cmd.text, attachments: cmd.attachments }, options, {
+        actor: 'user',
+        from: branch,
+        sentAt: at(d, b),
+      })
     case 'cancelDelivery': {
       const msg = d.edit('deliveries', cmd.messageId)
       requireThat(msg.actor === 'user' && msg.to === branch && msg.state === 'queued', 'stale_delivery')

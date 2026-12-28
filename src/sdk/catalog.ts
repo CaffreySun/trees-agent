@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { BranchSummary } from '../core/branches.ts'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
+import { sidebarBranchLimit } from '../policy/sidebar.ts'
 import { checkDatabases, openDatabase } from '../sqlite/index.ts'
 export type Phase = 'creating' | 'live' | 'archiving' | 'archived' | 'deleting' | 'failed' | 'deleted'
 export interface Entry {
@@ -17,6 +19,15 @@ export interface SessionInfo {
   revision: number
   archived: boolean
   updated: number
+  /** Included in directory listings only, in creation order (oldest first). */
+  branches?: BranchSummary[]
+  /** Sidebar preferences are returned by list, not part of a tree snapshot. */
+  pinned?: boolean
+  pinnedBranches?: string[]
+}
+export interface PinChange extends Checked {
+  branch?: string
+  pinned: boolean
 }
 export interface Checked {
   id: string
@@ -45,6 +56,9 @@ export function openCatalogDatabase(data: string) {
   const db = openDatabase(path)
   db.exec(`PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;
  CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, workspace TEXT NOT NULL,name TEXT NOT NULL,phase TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS sidebar_pins(session TEXT NOT NULL,branch TEXT NOT NULL,PRIMARY KEY(session,branch)) WITHOUT ROWID;
+ CREATE TRIGGER IF NOT EXISTS clear_sidebar_pins AFTER UPDATE OF phase ON sessions WHEN NEW.phase='deleted'
+ BEGIN DELETE FROM sidebar_pins WHERE session=NEW.id; END;
  CREATE TABLE IF NOT EXISTS creation_failures(session TEXT PRIMARY KEY,code TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS actions(workspace TEXT NOT NULL,operation TEXT NOT NULL,digest TEXT NOT NULL,session TEXT NOT NULL,PRIMARY KEY(workspace,operation));
  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,revision INTEGER NOT NULL);
@@ -148,6 +162,35 @@ export function openCatalog(data: string, workspace: string) {
     requireThat(row.revision === input.revision, 'revision_conflict')
     return row
   }
+  function pin(input: PinChange) {
+    const { id, branch, pinned, operationId, revision } = input
+    requireThat(typeof pinned === 'boolean', 'invalid_arguments')
+    // An empty key represents the session itself. Branch IDs are never empty.
+    requireThat(branch === undefined || (typeof branch === 'string' && branch.trim()), 'invalid_id')
+    const key = branch ?? ''
+    let changed = false
+    const { item } = perform(operationId, ['pin', id, revision, key, pinned], () => {
+      const current = check(input)
+      requireThat(current.phase === 'live' || current.phase === 'archived', 'not_ready')
+      if (pinned && branch) {
+        const others = db
+          .prepare("SELECT count(*) AS n FROM sidebar_pins WHERE session=? AND branch<>'' AND branch<>?")
+          .get(id, branch)
+        requireThat(Number(others?.n) < sidebarBranchLimit, 'branch_pin_limit')
+      }
+      const result = db
+        .prepare(
+          pinned
+            ? 'INSERT OR IGNORE INTO sidebar_pins(session,branch) VALUES(?,?)'
+            : 'DELETE FROM sidebar_pins WHERE session=? AND branch=?',
+        )
+        .run(id, key)
+      changed = result.changes !== 0
+      return current
+    })
+    requireThat(item.phase !== 'deleted', 'missing_session')
+    return changed
+  }
   function list({ term = '', archived = false, cursor, limit = 100 }: Listing = {}) {
     requireThat(Number.isInteger(limit) && limit > 0 && limit <= 500, 'invalid_limit')
     const rows = db
@@ -157,7 +200,24 @@ export function openCatalog(data: string, workspace: string) {
       .all(workspace, archived ? 'archived' : 'live', term.trim()) as unknown as Entry[]
     const offset = cursor ? rows.findIndex((x) => x.id === cursor) + 1 : 0
     requireThat(!cursor || offset > 0, 'invalid_cursor')
+    // Preserve activity order for project opening and recovery. The sidebar
+    // groups pins only after all pages have been read.
     const items = rows.slice(offset, offset + limit).map(describe)
+    const page = new Map(items.map((item) => [item.id, item]))
+    const pins = db
+      .prepare(
+        'SELECT session,branch FROM sidebar_pins WHERE session IN (SELECT value FROM json_each(?))',
+      )
+      .all(JSON.stringify([...page.keys()]))
+    for (const { session, branch } of pins) {
+      const info = page.get(String(session))
+      if (!info) continue
+      if (branch === '') info.pinned = true
+      else {
+        info.pinnedBranches ??= []
+        info.pinnedBranches.push(String(branch))
+      }
+    }
     return { items, cursor: offset + limit < rows.length ? items.at(-1)?.id : undefined }
   }
   function create(name: string, operation?: string, choice?: { model: string; thinking?: string }) {
@@ -210,6 +270,7 @@ export function openCatalog(data: string, workspace: string) {
     get,
     create,
     list,
+    pin,
     rename,
     touch,
     check,

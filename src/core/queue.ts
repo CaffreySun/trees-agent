@@ -37,7 +37,7 @@ export function messages(s: View, b: Branch, keys: string[], asReference = false
       actor,
       from,
       ...(asReference ? referenceBody(text) : { text }),
-      ...(!asReference && attachments?.length ? { attachments } : {}),
+      ...(attachments?.length ? { attachments } : {}),
       mentions,
       skills,
       skillBodies,
@@ -63,12 +63,21 @@ export function project(
     selection: purpose === 'task' ? [] : records.map((r) => r.id),
   })
 }
+function fileBytes(line: Line) {
+  return line.attachments?.reduce((sum, file) => sum + file.size, 0) ?? 0
+}
+function fitsInput(part: Capacity) {
+  return !tooLarge(part) && (!part.localBytes || part.localBytes.input <= part.localBytes.limit)
+}
 export function overflow(s: View, b: Branch, options: Options) {
   if (!b.queue.length || (!options.measure && !options.maxBatchBytes)) return
   checkTarget(options, b)
   const lines = messages(s, b, b.queue)
   const maxBytes = options.maxBatchBytes?.(b.model)
-  const encoded = maxBytes === undefined ? [] : lines.map((r) => new TextEncoder().encode(r.text).length)
+  const encoded =
+    maxBytes === undefined
+      ? []
+      : lines.map((r) => new TextEncoder().encode(r.text).length + fileBytes(r))
   const sum = (n: number) => encoded.slice(0, n).reduce((x, y) => x + y, 0)
   const full = project(options, b, lines)
   const policy = maxBytes !== undefined && sum(lines.length) > maxBytes
@@ -79,10 +88,7 @@ export function overflow(s: View, b: Branch, options: Options) {
   if (!policy && !known) return
   const fits = (n: number) => {
     if (maxBytes !== undefined && sum(n) > maxBytes) return false
-    const part = project(options, b, lines.slice(0, n))
-    return (
-      !known || (!tooLarge(part) && (!part.localBytes || part.localBytes.input <= part.localBytes.limit))
-    )
+    return !known || fitsInput(project(options, b, lines.slice(0, n)))
   }
   let low = 0,
     hi = lines.length
@@ -92,7 +98,27 @@ export function overflow(s: View, b: Branch, options: Options) {
     else hi = mid
   }
   const prefix = b.queue.slice(0, low)
-  const basis = fingerprint([b.model, b.thinking, b.queue, b.revision, b.source, full, maxBytes, prefix])
+  // A reference pages only the text. Never offer to drop files to make it fit.
+  const first = lines[0]
+  let referenceId: string | undefined
+  if (!low && first.actor === 'agent' && first.text.trim()) {
+    const filesFit =
+      !first.attachments?.length ||
+      ((maxBytes === undefined || fileBytes(first) <= maxBytes) &&
+        fitsInput(project(options, b, messages(s, b, [b.queue[0]], true))))
+    if (filesFit) referenceId = first.messageId
+  }
+  const basis = fingerprint([
+    b.model,
+    b.thinking,
+    b.queue,
+    b.revision,
+    b.source,
+    full,
+    maxBytes,
+    prefix,
+    referenceId,
+  ])
   return {
     prefix,
     basis,
@@ -100,7 +126,7 @@ export function overflow(s: View, b: Branch, options: Options) {
     budget: policy ? 'body' : local ? 'serialized' : 'model',
     input: policy ? sum(lines.length) : local ? bytes.input : full.input,
     limit: policy ? maxBytes : local ? bytes.limit : full.limit,
-    referenceId: !low && lines[0].actor === 'agent' ? lines[0].messageId : undefined,
+    referenceId,
   }
 }
 export function resolveQueue(

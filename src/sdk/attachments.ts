@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto'
 import { lstatSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { maxAttachmentBytes } from '../core/attachments.ts'
 import type { Attachment, AttachmentKind } from '../core/index.ts'
 import { id as newId, requireThat, TreesError } from '../core/ledger.ts'
 import { translate } from '../i18n/index.ts'
 import type { Locale } from '../i18n/types.ts'
 import { readRegular } from './regular-file.ts'
 
-export const maxAttachmentBytes = 16 * 1024 * 1024
-export const maxAttachments = 20
+export { maxAttachmentBytes, maxAttachments } from '../core/attachments.ts'
+
 const maxPromptChars = 200_000
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const textName =

@@ -873,7 +873,7 @@ button.attachment-thumb:hover:enabled {
 .queue-row details[open] summary .cut {
   display: none;
 }
-.queue-row details[open] svg {
+.queue-row details[open] summary > svg {
   transform: rotate(180deg);
 }
 .queue-row .raw {

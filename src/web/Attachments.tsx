@@ -1,13 +1,37 @@
-import { FileText, Image as ImageIcon, LoaderCircle, RotateCcw, X } from 'lucide-react'
-import { type ClipboardEvent, type DragEvent, useEffect, useMemo, useState } from 'react'
-import type { Attachment, AttachmentKind } from '../core/index.ts'
+import {
+  Download,
+  FileText,
+  Image as ImageIcon,
+  LoaderCircle,
+  Paperclip,
+  RotateCcw,
+  X,
+} from 'lucide-react'
+import { type ClipboardEvent, type DragEvent, useEffect, useReducer, useRef, useState } from 'react'
+import { maxAttachments } from '../core/attachments.ts'
+import type { Attachment, AttachmentKind, Input } from '../core/index.ts'
 import { attachmentBlob, describe, uploadAttachment } from './client.ts'
 import { useT } from './i18n.tsx'
-import { type LocalFile, type LocalTarget, orderedAttachments } from './state/input.ts'
+import { t } from './locale.ts'
+import {
+  type AttachmentChange,
+  type AttachmentFields,
+  failedFiles,
+  type LocalFile,
+  type LocalTarget,
+  orderedAttachments,
+  outgoing,
+  updateAttachments,
+} from './state/input.ts'
 import type { Space } from './types.ts'
-import { Icon, Modal, useDialogs, useSite } from './ui.tsx'
+import { Icon, Modal, TextArea, useDialogs, useSite } from './ui.tsx'
 
-export const maxAttachments = 20
+export function messageSize({ text, attachments }: Input) {
+  const chars = t('composer.chars', { count: Array.from(text).length })
+  if (!attachments?.length) return chars
+  const files = t('composer.attachments.count', { count: attachments.length })
+  return text.trim() ? chars + ' · ' + files : files
+}
 export function formatSize(bytes: number) {
   if (bytes < 1024) return bytes + ' B'
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0) + ' KB'
@@ -49,8 +73,8 @@ function Preview({ src, name }: { src: string; name: string }) {
   )
 }
 // Keep the preview of a just-uploaded image so switching it from the local draft
-// to the stored attachment does not flash a loading placeholder. The URL lives
-// for this browser tab and is released when the page unloads.
+// to the stored attachment does not flash a loading placeholder. Dialog drafts
+// release their URLs on close. Persistent drafts keep them until tab unload.
 const localPreviews = new Map<string, string>()
 function usePreview() {
   const { open } = useDialogs()
@@ -139,6 +163,43 @@ function LocalThumb({
     </span>
   )
 }
+function DownloadAttachment({ space, file }: { space: Space; file: Attachment }) {
+  const tr = useT()
+  const [busy, setBusy] = useState(false)
+  const [error, fail] = useState('')
+  async function download() {
+    setBusy(true)
+    fail('')
+    try {
+      const blob = await attachmentBlob(space, file.id)
+      const link = document.createElement('a')
+      link.download = file.name
+      link.href = URL.createObjectURL(blob.slice(0, blob.size, 'application/octet-stream'))
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    } catch (error) {
+      fail(describe(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <Icon
+        label={tr('composer.attachments.download', { name: file.name })}
+        onClick={download}
+        disabled={busy}
+      >
+        {busy ? <LoaderCircle className="spin" /> : <Download />}
+      </Icon>
+      {error && (
+        <small role="alert" className="negative">
+          {error}
+        </small>
+      )}
+    </>
+  )
+}
 export function AttachmentItems({
   space,
   files,
@@ -220,13 +281,15 @@ export function AttachmentItems({
               </b>
               <small className="muted">{formatSize(attachment.size)}</small>
             </span>
-            {onRemoveAttachment && (
+            {onRemoveAttachment ? (
               <Icon
                 label={tr('composer.attachments.remove', { name: attachment.name })}
                 onClick={() => onRemoveAttachment(attachment.id)}
               >
                 <X />
               </Icon>
+            ) : (
+              <DownloadAttachment space={space ?? active} file={attachment} />
             )}
           </li>
         )
@@ -234,33 +297,35 @@ export function AttachmentItems({
     </ul>
   )
 }
-export function useAttachmentInput(
-  space: Space,
-  current: { files?: LocalFile[]; attachments?: Attachment[] },
-  branch?: string,
-) {
-  const tr = useT()
+export function useAttachmentInput(space: Space, current: AttachmentFields, branch?: string) {
   const { dispatch, notify } = useSite()
   const target: LocalTarget = branch ? { branch } : { workspace: space.id }
+  return useFiles(space, current, (change) => dispatch({ ...change, target }), notify)
+}
+
+function useFiles(
+  space: Space,
+  current: AttachmentFields,
+  dispatch: (change: AttachmentChange) => void,
+  notify: (message: string) => void,
+  temporary?: Map<string, string>,
+) {
+  const tr = useT()
   const [dragging, setDragging] = useState(false)
   const existing = (current.files?.length ?? 0) + (current.attachments?.length ?? 0)
-  const send = useMemo(
-    () => async (local: LocalFile) => {
-      try {
-        const attachment = await uploadAttachment(space, local.file)
-        if (local.preview) localPreviews.set(space.id + '/' + attachment.id, local.preview)
-        dispatch({ type: 'uploaded', target, key: local.key, attachment })
-      } catch (error) {
-        dispatch({
-          type: 'upload-failed',
-          target,
-          key: local.key,
-          error: describe(error),
-        })
+  async function send(local: LocalFile) {
+    try {
+      const attachment = await uploadAttachment(space, local.file)
+      if (local.preview && (!temporary || temporary.has(local.preview))) {
+        const key = space.id + '/' + attachment.id
+        localPreviews.set(key, local.preview)
+        temporary?.set(local.preview, key)
       }
-    },
-    [space, dispatch, target],
-  )
+      dispatch({ type: 'uploaded', key: local.key, attachment })
+    } catch (error) {
+      dispatch({ type: 'upload-failed', key: local.key, error: describe(error) })
+    }
+  }
   function add(input: FileList | File[] | null | undefined) {
     const list = Array.from(input ?? [])
     if (!list.length) return
@@ -287,22 +352,28 @@ export function useAttachmentInput(
       }
     })
     if (!local.length) return
-    dispatch({ type: 'attach', target, files: local })
-    for (const item of local) void send(item)
+    dispatch({ type: 'attach', files: local })
+    for (const item of local) {
+      if (item.preview) temporary?.set(item.preview, '')
+      void send(item)
+    }
   }
   function retry(key: string) {
     const file = current.files?.find((x) => x.key === key)
     if (!file) return
-    dispatch({ type: 'upload-retry', target, key })
+    dispatch({ type: 'upload-retry', key })
     void send({ ...file, status: 'uploading', error: undefined })
   }
   function remove(key: string) {
     const file = current.files?.find((x) => x.key === key)
-    if (file?.preview) URL.revokeObjectURL(file.preview)
-    dispatch({ type: 'remove-file', target, key })
+    if (file?.preview) {
+      temporary?.delete(file.preview)
+      URL.revokeObjectURL(file.preview)
+    }
+    dispatch({ type: 'remove-file', key })
   }
   function removeAttachment(id: string) {
-    dispatch({ type: 'remove-attachment', target, id })
+    dispatch({ type: 'remove-attachment', id })
   }
   function onPaste(e: ClipboardEvent<HTMLElement>) {
     const files = filesFrom(e.clipboardData)
@@ -334,4 +405,89 @@ export function useAttachmentInput(
     dragging,
     pass: { onPaste, onDragOver, onDragLeave, onDrop },
   }
+}
+
+// A branch dialog owns its draft. Closing it also discards late upload results,
+// without writing to the composer or the workspace's first-message draft.
+export function useDialogMessage(space: Space) {
+  const [text, setText] = useState('')
+  const [fields, dispatch] = useReducer(updateAttachments<AttachmentFields>, {})
+  const [warning, warn] = useState('')
+  const [previews] = useState(() => new Map<string, string>())
+  useEffect(
+    () => () => {
+      for (const [url, key] of previews) {
+        if (key) localPreviews.delete(key)
+        URL.revokeObjectURL(url)
+      }
+      previews.clear()
+    },
+    [previews],
+  )
+  const attach = useFiles(
+    space,
+    fields,
+    (change) => {
+      if (change.type === 'remove-file' || change.type === 'remove-attachment') warn('')
+      dispatch(change)
+    },
+    warn,
+    previews,
+  )
+  return {
+    input: outgoing({ text, ...fields }),
+    blocked: !!fields.files?.length,
+    fields,
+    setText,
+    attach,
+    warning,
+  }
+}
+
+export function MessageField({
+  draft,
+  label,
+  placeholder,
+}: {
+  draft: ReturnType<typeof useDialogMessage>
+  label: string
+  placeholder: string
+}) {
+  const tr = useT()
+  const picker = useRef<HTMLInputElement>(null)
+  const { attach, fields, input, setText, warning } = draft
+  return (
+    <div className={'field attachment-field' + (attach.dragging ? ' dragging' : '')} {...attach.pass}>
+      <TextArea label={label} value={input.text} set={setText} placeholder={placeholder} />
+      <div className="row wrap">
+        <input
+          hidden
+          type="file"
+          multiple
+          ref={picker}
+          onChange={(e) => {
+            attach.add(e.currentTarget.files)
+            e.currentTarget.value = ''
+          }}
+        />
+        <button type="button" className="secondary" onClick={() => picker.current?.click()}>
+          <Paperclip />
+          {tr('composer.attachments.add')}
+        </button>
+        <small>{tr(attach.dragging ? 'composer.drop' : 'composer.attachments.hint')}</small>
+      </div>
+      {warning && <small role="alert">{warning}</small>}
+      <AttachmentItems
+        {...fields}
+        onRetry={attach.retry}
+        onRemove={attach.remove}
+        onRemoveAttachment={attach.removeAttachment}
+      />
+      {failedFiles(fields) && (
+        <small role="alert" className="negative">
+          {tr('error.attachment_failed')}
+        </small>
+      )}
+    </div>
+  )
 }

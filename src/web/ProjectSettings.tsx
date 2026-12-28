@@ -51,10 +51,14 @@ function ProjectDetails() {
       {space.skills.length === 0 && <p className="muted">{tr('models.settings.project.noSkills')}</p>}
       {space.skills.map((x) => (
         <section className="setting" key={x.id}>
-          <strong>{x.name}</strong> ·{' '}
-          {x.source === 'global'
-            ? tr('models.settings.source.global')
-            : tr('models.settings.source.project')}
+          <div>
+            <strong>{x.name}</strong> ·{' '}
+            <span className="muted">
+              {x.source === 'global'
+                ? tr('models.settings.source.global')
+                : tr('models.settings.source.project')}
+            </span>
+          </div>
           <p>{x.description}</p>
         </section>
       ))}

@@ -517,7 +517,7 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.settings.tab.project': '项目与技能',
   'models.settings.project.title': '项目设置',
   'models.settings.project.open': '项目设置 {name}',
-  'models.settings.project.changed': '{state}。项目或权限已变更，已关闭旧设置。',
+  'models.settings.project.changed': '{state}。原项目设置窗口已关闭。',
   'models.settings.project.expired': '项目或权限已变更，已关闭「{name}」的项目设置。请重新打开核对。',
   'models.settings.appearance.fontSize': '字号（px）',
   'models.settings.appearance.theme': '主题',

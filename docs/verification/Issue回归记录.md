@@ -88,3 +88,23 @@ npm run verify:fix -- 98a6b79 03cbfb4 test/service/projects.test.ts:1169 "OAuth 
 ```
 
 上述结果仅说明 Windows 上列出的场景。没有登录真实第三方账户，未验证付费模型行为。
+
+## 全局设置与项目设置
+
+[#12](https://github.com/CaffreySun/trees-agent/issues/12) 的旧检查只在空工作台要求隐藏项目入口，语言切换检查反而要求有项目时显示「项目与技能」。两项都通过也无法证明设置的[作用范围](../product/产品需求文档.md#23-配置项目指令与-skills)正确。旧版 `2626cff` 在英文全局设置多出项目页签，空工作台缺少 MCP。打开项目后，从「设置」读取 MCP 会带上项目身份，请求 `/v1/mcp`。
+
+2026 年 12 月 28 日在 Windows、Node.js 24.14.1、Edge 159 上复查。使用隔离目录、合成技能和服务定义，未连接外部服务。`6c0d882` 与 `c4c4433` 的七项[设置测试](../../test/web/settings-scope.test.ts)均通过。下列四个场景在旧版各自的指定断言处失败，在两个候选上均通过。另在临时副本插入下述改名控件，类型检查通过，依赖检查只报告项目权限控件越界，还原后通过。这里只记录开发复查，合并与发布保护另行核实。
+
+日常运行 `npm run check:settings` 和 `npm run test:web:required`，按[必需检查](../plans/开源与发布准备.md#核对必需检查)确认七个场景各通过一次。要复查旧版，按[对照两个提交](../standards/Issue协作流程.md#对照两个提交)准备环境，从包含 `979b75b` 的整合候选运行下列命令。该提交为七个必测场景的标题加上稳定标识，未改动断言和行号。若测试行号变化，先确认失败原因再更新位置。
+
+```sh
+npm run verify:fix -- 2626cff HEAD test/web/settings-scope.test.ts:34 "[settings:entry] 打开项目后软件设置只保留全局页签，权限快捷入口进入项目设置"
+npm run verify:fix -- 2626cff HEAD test/web/settings-scope.test.ts:57 "[settings:catalog] 软件设置打开 MCP 时只读取全局定义，不借用当前项目授权"
+npm run verify:fix -- 2626cff HEAD test/web/settings-scope.test.ts:133 "[settings:matrix] 无项目、单项目与同名项目切换时遍历全局页签，核对实际内容和请求"
+npm run verify:fix -- 2626cff HEAD test/web/settings-scope.test.ts:401 "[settings:context] 全局设置和子弹窗无法取得项目上下文，项目设置能取得指定目标"
+```
+
+- `npm run check:settings` 先跑[正反例](../../test/settings/guard.mjs)，再按实际导出追踪全局设置的依赖，检查两张设置项表和调用目标。合法项目页面可以使用共享模块中的项目功能。把同一功能通过别名或重导出带入全局页、漏写作用范围、借项目身份读写，都应失败。
+- 局部复查时，在 `npm run build` 后运行 `node --test --test-timeout=30000 test/web/settings-scope.test.ts`。用同名项目 `red/app` 和 `blue/app` 的指令路径、技能和私有服务核对来源。在各页签检查实际内容与请求，区分工作台自身的目录和会话列表刷新。全局 MCP 列表只请求 `/v1/global/mcp`，不带工作区标识。另让第二窗口改权或关闭甲，确认旧授权失效，迟到的甲服务列表不能覆盖乙。
+- 单独检查弹窗是否继承了项目数据。此用例在内存中构建工作台，用同一套 React 上下文观察弹窗，保留原组件和实际服务。旧版全局弹窗能取得工作区上下文。全局设置和「断开本窗口」子弹窗都应拿不到工作区、会话树和项目设置上下文。项目设置应能取得指定项目。
+- 故障注入只在临时副本中进行。先让正常检查通过。将 `Projects.tsx` 的 `ProjectAccess` 经另一模块重导出，改名为 `Contrast` 后放入全局「外观」的 `AppearanceTab`。运行 `npm run typecheck` 和边界检查。即使类型正确，后者也须报出 `project capability Projects.tsx:ProjectAccess`。还原后重新检查。这个反例只验证拦截能力，旧版对照另算。

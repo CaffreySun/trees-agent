@@ -93,7 +93,9 @@ export type GlobalMcpChange = { scope: 'global'; confirmed: true } & (
   | { kind: 'remove'; id: string; revision: string }
 )
 
-export type ProjectMcpChange =
+// The SDK and older /v1/mcp clients may still manage shared definitions
+// through an authorized project. The workbench uses /v1/global/mcp instead.
+export type LegacyMcpChange =
   | McpAction
   | ({ kind: 'edit'; id: string; confirmed: true } & McpDefinition)
   | {
@@ -107,6 +109,12 @@ export type ProjectMcpChange =
   | { kind: 'refresh' | 'forget' | 'logout'; id: string; revision: string; confirmed: true }
   | { kind: 'cancelOAuth'; id: string; flowId: string; confirmed: true }
 
+// For id-based actions, forbid a scope even on an already typed variable.
+type ProjectRequest<T> = T extends { kind: 'add' | 'import' }
+  ? T & { scope?: 'project' }
+  : T & { scope?: never }
+
+export type ProjectMcpChange = ProjectRequest<LegacyMcpChange>
 export type McpChange = ProjectMcpChange | GlobalMcpChange
 
 export type McpOAuthRequest = McpRemember & {
@@ -144,16 +152,18 @@ export type GlobalMcpRoutes = {
   '/mcp/export': { body: { format: McpFormat; ids: string[] }; reply: { text: string } }
 }
 
-// Paths relative to /v1 use the workspace grant, including legacy clients
-// managing shared definitions from an authorized project.
-export type McpRoutes = {
-  '/mcp': { body: McpChange; reply: McpView }
-  '/mcp/preview': { body: { scope: McpScope; text: string }; reply: McpImportPreview }
+// Paths relative to /v1 use the workspace grant.
+type WorkspaceMcpRoutes<Change, Scope extends McpScope> = {
+  '/mcp': { body: Change; reply: McpView }
+  '/mcp/preview': { body: { scope: Scope; text: string }; reply: McpImportPreview }
   '/mcp/export': { body: { format: McpFormat; ids: string[] }; reply: { text: string } }
   '/mcp/oauth': { body: McpOAuthRequest; reply: { flowId: string; authorizationUrl: string } }
   '/mcp/content': { body: McpContentRequest; reply: McpPreview }
   '/mcp/cancel': { body: { id: string; requestId: string }; reply: { ok: true } }
 }
+
+export type McpRoutes = WorkspaceMcpRoutes<ProjectMcpChange, 'project'>
+export type LegacyMcpRoutes = WorkspaceMcpRoutes<LegacyMcpChange, McpScope>
 
 export type McpApproval = {
   server: string

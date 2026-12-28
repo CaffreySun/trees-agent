@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import type { McpPermission, McpPolicy, McpServer, McpView } from '../protocol/mcp.ts'
+import type { McpPermission, McpPolicy, McpServer, ProjectMcpChange } from '../protocol/mcp.ts'
 import { useT } from './i18n.tsx'
 import { McpName } from './McpName.tsx'
-import { mcpPost } from './McpProject.ts'
 import { Pages, Target } from './McpShared.tsx'
 import { Modal, useProjectSettings } from './ui.tsx'
 
@@ -52,7 +51,13 @@ function Permission({
   )
 }
 
-export function ToolPolicy({ server, saved }: { server: McpServer; saved: (view: McpView) => void }) {
+export function ToolPolicy({
+  server,
+  save,
+}: {
+  server: McpServer
+  save: (change: ProjectMcpChange) => Promise<void>
+}) {
   const tr = useT()
   const { space, online } = useProjectSettings()
   const [query, search] = useState('')
@@ -66,15 +71,13 @@ export function ToolPolicy({ server, saved }: { server: McpServer; saved: (view:
       disabled={!online || !server.revision}
       onSubmit={async () => {
         if (!server.revision) return false
-        saved(
-          await mcpPost(space, '/mcp', {
-            kind: 'policy',
-            id: server.id,
-            revision: server.revision,
-            policy,
-            confirmed: true,
-          }),
-        )
+        await save({
+          kind: 'policy',
+          id: server.id,
+          revision: server.revision,
+          policy,
+          confirmed: true,
+        })
       }}
     >
       <p className="path">{space.root}</p>

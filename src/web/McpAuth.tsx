@@ -174,7 +174,7 @@ function browserAddress(raw: string) {
   throw new Fault('mcp_oauth_failed')
 }
 
-export function OAuth({ server, saved }: { server: McpServer; saved: (view: McpView) => void }) {
+export function OAuth({ server, reload }: { server: McpServer; reload: () => void }) {
   const tr = useT()
   const { space, online } = useProjectSettings()
   const { close } = useDialogs()
@@ -240,7 +240,7 @@ export function OAuth({ server, saved }: { server: McpServer; saved: (view: McpV
           if (status.status === 'authorized') close()
           else fail(mcpProblem(status.error))
         }
-        saved(result)
+        reload()
       } catch (e) {
         if (signal.aborted) return
         fail(describe(e))
@@ -280,7 +280,7 @@ export function OAuth({ server, saved }: { server: McpServer; saved: (view: McpV
         if (signal.aborted) return
         if (result) {
           statusOf(result)
-          saved(result)
+          reload()
         }
       } else controller.abort()
       finish()

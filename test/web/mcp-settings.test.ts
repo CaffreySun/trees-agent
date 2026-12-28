@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { type TestContext, test } from 'node:test'
 import { projectPath } from '../../src/server/projects.ts'
 import { bench, button, click } from '../support/browser.ts'
 import { books } from '../support/mcp.ts'
@@ -181,3 +181,58 @@ test('同名项目的导入、修正和认证绑定侧栏目标，另一窗口�
   assert.deepEqual(wrong, [])
   assert.deepEqual(routes, ['/v1/mcp/preview', '/v1/mcp'])
 })
+
+async function lateAdd(t: TestContext, global: boolean) {
+  const { app, window } = await bench(t, undefined, { projectAccess: 'write' })
+  const first = await window(1180)
+  const second = await window(1180)
+  const path = global ? '/v1/global/mcp' : '/v1/mcp'
+  const writes: string[] = []
+  for (const page of [first, second]) {
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname === path) writes.push(r.postDataJSON().kind)
+    })
+    await click(page, global ? '设置' : '项目设置 Atlas Web')
+    await click(page, 'MCP')
+    await button(page, '添加服务').and(page.locator(':enabled')).waitFor()
+  }
+  // Commit on the real host. Only the first window's HTTP reply is delayed.
+  const release = Promise.withResolvers<void>()
+  const received = Promise.withResolvers<{ status: number; name: string }>()
+  await first.route('**' + path, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const response = await route.fetch()
+    received.resolve({ status: response.status(), name: (await response.json()).servers[0].name })
+    await release.promise
+    await route.fulfill({ response })
+  })
+  const add = first.getByRole('dialog', { name: '添加 MCP 服务' })
+  // A native modal makes the settings underneath inert, but their list still updates.
+  const row = first.locator('.mcp-server').filter({ hasText: 'Delayed' })
+  const other = second.getByRole('region', { name: 'Delayed' })
+  try {
+    await click(first, '添加服务')
+    await add.getByLabel('服务名称').fill('Delayed')
+    await add.getByLabel('服务地址').fill('https://example.org/mcp')
+    await add.getByRole('button', { name: '添加服务' }).click()
+    assert.deepEqual(await received.promise, { status: 200, name: 'Delayed' })
+    await row.waitFor()
+    await other.getByRole('button', { name: '移除' }).click()
+    await click(second, '确认移除')
+    await other.waitFor({ state: 'detached' })
+    await row.waitFor({ state: 'detached' })
+    assert.deepEqual(app.mcp.view().servers, [])
+  } finally {
+    release.resolve()
+  }
+  await add.waitFor({ state: 'detached' })
+  assert.equal(await row.count(), 0)
+  assert.ok(await button(first, '添加服务').evaluate((el) => el.matches(':focus')))
+  assert.equal(await first.getByRole('alert').count(), 0)
+  assert.deepEqual(writes, ['add', 'remove'])
+  assert.deepEqual(app.mcp.view().servers, [])
+}
+
+test('全局 MCP 的新增回执迟到，不能恢复另一窗口已移除的服务', (t) => lateAdd(t, true))
+
+test('项目 MCP 的新增回执迟到，不能恢复另一窗口已移除的服务', (t) => lateAdd(t, false))

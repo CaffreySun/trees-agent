@@ -1,6 +1,6 @@
 import { Globe, LoaderCircle, Pencil, RefreshCw, Terminal } from 'lucide-react'
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { McpServer, McpView, ProjectMcpChange } from '../protocol/mcp.ts'
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import type { McpServer, ProjectMcpChange } from '../protocol/mcp.ts'
 import { describe } from './client.ts'
 import { useT } from './i18n.tsx'
 import { ConfirmServer, changeTarget, OAuth } from './McpAuth.tsx'
@@ -14,6 +14,7 @@ import {
   sourceOf,
   Target,
   transport,
+  useMcpList,
 } from './McpShared.tsx'
 import { matchTools, ToolList, ToolPolicy } from './McpTools.tsx'
 import { DefinitionToolbar } from './McpTransfer.tsx'
@@ -38,7 +39,7 @@ function Server({
   pending,
   run,
   save,
-  saved,
+  reload,
 }: {
   server: McpServer
   servers: McpServer[]
@@ -46,7 +47,7 @@ function Server({
   pending?: Pending
   run: (action: ProjectMcpChange) => void
   save: (action: ProjectMcpChange) => Promise<void>
-  saved: (result: McpView) => void
+  reload: () => void
 }) {
   const tr = useT()
   const dialogs = useDialogs()
@@ -215,7 +216,7 @@ function Server({
               <button
                 type="button"
                 disabled={!canChange}
-                onClick={() => open(<OAuth server={server} saved={saved} />)}
+                onClick={() => open(<OAuth server={server} reload={reload} />)}
               >
                 {tr(oauth?.status === 'authorized' ? 'mcp.renew' : 'mcp.oauth')}
               </button>
@@ -273,7 +274,7 @@ function Server({
           <button
             type="button"
             disabled={!canChange}
-            onClick={() => open(<ToolPolicy server={server} saved={saved} />)}
+            onClick={() => open(<ToolPolicy server={server} save={save} />)}
           >
             {tr('mcp.policy')}
           </button>
@@ -290,7 +291,15 @@ export function McpSettings() {
   const { space, online, refresh } = useProjectSettings()
   const { open } = useDialogs()
   const allowed = space.trusted && !space.readOnly
-  const [view, setView] = useState<McpView>()
+  const {
+    view,
+    error: readError,
+    beginWrite,
+    reload,
+  } = useMcpList(
+    allowed && online,
+    useCallback((signal) => mcpView(space, signal), [space]),
+  )
   const [pending, setPending] = useState<Pending>()
   const [error, fail] = useState('')
   const [search, setSearch] = useState('')
@@ -306,14 +315,11 @@ export function McpSettings() {
   useLayoutEffect(() => {
     if (!pending && query && document.activeElement === document.body) searchInput.current?.focus()
   }, [pending, query])
-  function saved(result: McpView) {
-    generation.current++
-    setView(result)
-    fail('')
-  }
   async function save(action: ProjectMcpChange) {
+    const apply = beginWrite()
     try {
-      saved(await mcpPost(space, '/mcp', action))
+      apply(await mcpPost(space, '/mcp', action))
+      fail('')
     } catch (error) {
       refresh()
       throw error
@@ -322,11 +328,12 @@ export function McpSettings() {
   async function run(action: ProjectMcpChange) {
     if (!allowed || !online || !('id' in action)) return
     const start = ++generation.current
+    const apply = beginWrite()
     setPending({ id: action.id, kind: action.kind })
     fail('')
     try {
       const result = await mcpPost(space, '/mcp', action)
-      if (generation.current === start) setView(result)
+      if (generation.current === start) apply(result)
     } catch (e) {
       if (generation.current !== start) return
       fail(describe(e))
@@ -338,22 +345,7 @@ export function McpSettings() {
       }
     }
   }
-  useEffect(() => {
-    if (!allowed || !online) return
-    const abort = new AbortController()
-    const current = generation.current
-    // Directory changes can report package preparation before the original
-    // request finishes. A cancelled operation must never restore its old view.
-    mcpView(space, abort.signal).then(
-      (result) => {
-        if (!abort.signal.aborted && generation.current === current) setView(result)
-      },
-      (error) => {
-        if (!abort.signal.aborted && generation.current === current) fail(describe(error))
-      },
-    )
-    return () => abort.abort()
-  }, [allowed, online, space])
+  const problem = error || readError
   return (
     <>
       {!allowed ? (
@@ -380,12 +372,12 @@ export function McpSettings() {
                   }
             }
           />
-          {error && (
+          {problem && (
             <p role="alert" className="negative">
-              {error}
+              {problem}
             </p>
           )}
-          {!view && !error && online && <p role="status">{tr('common.loading')}</p>}
+          {!view && !problem && online && <p role="status">{tr('common.loading')}</p>}
           {view && !servers.length && <p className="muted">{tr('mcp.empty')}</p>}
           {!!servers.length && (
             <input
@@ -409,7 +401,7 @@ export function McpSettings() {
               pending={pending}
               run={run}
               save={save}
-              saved={saved}
+              reload={reload}
             />
           ))}
         </>

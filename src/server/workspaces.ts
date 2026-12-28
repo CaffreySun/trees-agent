@@ -150,7 +150,8 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
   if (primary && !attached) await attach(primary, initial)
   location = host?.saved.location
   if (primary || host?.saved.projects.length) persist()
-  const home = host && !host.single ? await host.openSettings(notify) : undefined
+  const home =
+    host && !host.single ? await host.openSettings(notify) : await primary?.openSettings?.(notify)
   function get(name?: string) {
     const item = name ? entries.get(name) : entries.values().next().value
     requireThat(item && !closed, 'missing_workspace')
@@ -159,7 +160,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
   }
   function checked(name: string | undefined, grant: unknown) {
     const entry = get(name)
-    if (host)
+    if (host || grant !== undefined)
       requireThat(name && typeof grant === 'string' && entry.project?.grant === grant, 'stale_grant')
     return entry
   }
@@ -185,6 +186,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
     const closing = entry.app.close()
     entry.project?.approvals.close()
     entries.delete(entry.id)
+    if (!entries.size) globalGrant = newId()
     try {
       await entry.api.close()
     } finally {
@@ -321,7 +323,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       recentUnavailable = true
     }
     const global =
-      home && !closed && !entries.size
+      home && !closed
         ? {
             ...home.view(),
             grant: globalGrant,
@@ -353,6 +355,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
   return {
     add,
     get,
+    checked,
     desktop,
     list: async () => (await desktop()).spaces,
     // The saved interface language, read through the open settings database.
@@ -481,13 +484,18 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       locale?: Locale,
     ) {
       if (url.pathname.startsWith('/v1/global/')) {
-        requireThat(home && !closed && !name && !entries.size && grant === globalGrant, 'stale_grant')
-        return settingsRequest(home.settings, method, url.pathname.replace('/v1/global/', '/v1/'), input)
+        requireThat(home && !closed && name === undefined && grant === globalGrant, 'stale_grant')
+        const path = url.pathname.replace('/v1/global/', '/v1/')
+        if (path === '/v1/mcp' && method === 'GET') return home.mcp.view()
+        if (path === '/v1/mcp' && method === 'POST') return home.mcp.change(input)
+        if (path === '/v1/mcp/preview' && method === 'POST') return home.mcp.preview(input)
+        if (path === '/v1/mcp/export' && method === 'POST') return home.mcp.export(input)
+        return settingsRequest(home.settings, method, path, input)
       }
       const write = method !== 'GET'
       const review = /^\/v1\/approvals\/([0-9a-f]{64})$/.exec(url.pathname)?.[1]
       const mcp = url.pathname === '/v1/mcp'
-      const item = write || review || mcp ? checked(name, grant) : get(name)
+      const item = write || review || mcp || grant !== undefined ? checked(name, grant) : get(name)
       if (item.project) checkProject(item.project.path)
       if (write) item.writes++
       try {

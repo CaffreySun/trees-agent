@@ -280,6 +280,13 @@ export async function serve<Primary extends App | undefined>(
     const selected = req.headers['x-trees-workspace']
     requireThat(!Array.isArray(selected), 'invalid_workspace')
     const grant = req.headers['x-trees-grant']
+    // A supplied grant must belong to this route, even on reads and legacy
+    // SDK hosts where an absent workspace would otherwise select a project.
+    // Managed opens validate a preview inside the project queue, including
+    // when the selected workspace has just been closed in another window.
+    const preview = options.projects && method === 'POST' && url.pathname === '/v1/workspaces'
+    if (grant !== undefined && !url.pathname.startsWith('/v1/global/') && !preview)
+      spaces.checked(selected, grant)
     // Names and notices generated for this request follow its language, and
     // later background work follows the language of the latest request.
     const locale = requestLanguage(await spaces.language(), req.headers['accept-language'])

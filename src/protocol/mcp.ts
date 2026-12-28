@@ -84,7 +84,16 @@ export type McpAction =
   | ({ kind: 'test' | 'enable'; id: string; revision?: string; confirmed: true } & McpCredentials)
   | { kind: 'disable' | 'remove'; id: string; revision?: string; confirmed: true }
 
-export type McpChange =
+// Shared definitions have their own revision. They never take credentials,
+// project override ids, connection actions or tool permissions.
+export type GlobalMcpChange = { scope: 'global'; confirmed: true } & (
+  | { kind: 'add'; config: McpConfig }
+  | { kind: 'import'; items: { config: McpConfig; replaceId?: string }[] }
+  | { kind: 'edit'; id: string; revision: string; config: McpConfig }
+  | { kind: 'remove'; id: string; revision: string }
+)
+
+export type ProjectMcpChange =
   | McpAction
   | ({ kind: 'edit'; id: string; confirmed: true } & McpDefinition)
   | {
@@ -97,6 +106,8 @@ export type McpChange =
   | { kind: 'unlock'; id: string; revision: string; passphrase: string; confirmed: true }
   | { kind: 'refresh' | 'forget' | 'logout'; id: string; revision: string; confirmed: true }
   | { kind: 'cancelOAuth'; id: string; flowId: string; confirmed: true }
+
+export type McpChange = ProjectMcpChange | GlobalMcpChange
 
 export type McpOAuthRequest = McpRemember & {
   id: string
@@ -125,8 +136,16 @@ export type McpDestination = {
 export type McpContentRequest = McpDestination & { selection: McpSelection; confirmed: true }
 export type McpPreview = McpDestination & McpContent & { server: string; kind: McpSelection['kind'] }
 
-// Paths are relative to /v1. GET /mcp returns McpView. Each POST requires the
-// current workspace grant, including operations on shared definitions.
+// Paths are relative to /v1/global for a global grant. GET /mcp returns
+// McpView with disabled definitions and no project state.
+export type GlobalMcpRoutes = {
+  '/mcp': { body: GlobalMcpChange; reply: McpView }
+  '/mcp/preview': { body: { scope: 'global'; text: string }; reply: McpImportPreview }
+  '/mcp/export': { body: { format: McpFormat; ids: string[] }; reply: { text: string } }
+}
+
+// Paths relative to /v1 use the workspace grant, including legacy clients
+// managing shared definitions from an authorized project.
 export type McpRoutes = {
   '/mcp': { body: McpChange; reply: McpView }
   '/mcp/preview': { body: { scope: McpScope; text: string }; reply: McpImportPreview }

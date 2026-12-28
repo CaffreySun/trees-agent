@@ -740,6 +740,107 @@ test('全局服务只共享定义，编辑撤销跨项目审批和旧授权，�
   assert.equal(approved?.authorization?.target, local)
 })
 
+test('从全局设置编辑和删除定义会停止各项目旧审批，清除已关闭项目的凭据且不沿用许可', async (t) => {
+  const token = 'private-' + randomUUID()
+  const api = await books(t, () => 'unexpected', token)
+  const { home, dataDir, open } = setup(t, ({ messages }) =>
+    messages.at(-1)?.role === 'tool' ? frames('完成') : frames('', [read('A')]),
+  )
+  const other = join(home, '乙')
+  const inactive = join(home, '丙')
+  mkdirSync(other)
+  mkdirSync(inactive)
+  const a = await open()
+  const b = await open(other)
+  const settings = await a.openSettings?.(() => {})
+  assert.ok(settings)
+  try {
+    const global = settings.mcp
+    const config = { name, transport: 'http', url: api.url }
+    const scope = 'global'
+    const create = { kind: 'add', confirmed: true, scope, config }
+    await global.change(create)
+    const local = await add(b, api.url + '/keep', '手册')
+    await enable(b, local, token)
+    const vault = join(dataDir, 'mcp-credentials')
+    const keep = () => b.mcp.view().servers.find((x) => x.id === local)
+    const before = keep()
+    assert.equal(before?.status, 'enabled')
+    for (const kind of ['edit', 'remove']) {
+      const initial = global.view()
+      const [{ id, revision }] = initial.servers
+      const c = await open(inactive)
+      for (const app of [a, b, c]) {
+        const enabled = await app.mcp.change({
+          kind: 'enable',
+          id,
+          confirmed: true,
+          token,
+          remember: true,
+          passphrase: randomUUID(),
+        })
+        const row = enabled.servers.find((x) => x.id === id)
+        assert.equal(row?.status, 'enabled')
+        assert.equal(row.auth?.remembered?.locked, false)
+        assert.notEqual(row.revision, revision)
+        await app.mcp.change({
+          kind: 'policy',
+          id,
+          confirmed: true,
+          revision: row.revision,
+          policy: { default: 'allow', tools: { read: 'ask' }, readOnly: [] },
+        })
+      }
+      await c.close()
+      assert.equal(readdirSync(vault).length, 3)
+      const sessions = await Promise.all([a, a, b].map((app) => app.sessions.create({ name: '审批' })))
+      for (const session of sessions) await session.send({ to: session.initialBranchId, text: name })
+      const approvals = [
+        [a, await pending(t, a, 2)],
+        [b, await pending(t, b)],
+      ] as const
+      assert.deepEqual(global.view(), initial)
+      assert.ok(!readFileSync(join(dataDir, 'mcp-global.json'), 'utf8').includes(token))
+      const result = await global.change({
+        kind,
+        scope,
+        id,
+        revision,
+        confirmed: true,
+        ...(kind === 'edit' && { config }),
+      })
+      assert.equal(readdirSync(vault).length, 0)
+      for (const [app, requests] of approvals) {
+        assert.deepEqual(app.mcp.approvals.list(), [])
+        for (const old of requests)
+          assert.throws(() => app.mcp.approvals.decide(old.id, true), { code: 'stale_approval' })
+        await assert.rejects(app.mcp.change({ kind: 'enable', id, confirmed: true, token }), {
+          code: 'mcp_unavailable',
+        })
+      }
+      await Promise.all(sessions.map((s) => s.idle()))
+      assert.deepEqual(api.calls, [])
+      assert.deepEqual(keep(), before)
+      if (kind === 'remove') {
+        assert.deepEqual(result.servers, [])
+        await global.change(create)
+      }
+      const [fresh] = global.view().servers
+      assert.notEqual(fresh.id, id)
+      const reopened = await open(inactive)
+      for (const app of [a, b, reopened]) {
+        const row = app.mcp.view().servers.find((x) => x.id === fresh.id)
+        assert.equal(row?.status, 'disabled')
+        assert.equal(row.auth?.remembered, undefined)
+        assert.deepEqual(row.policy, { default: 'ask', tools: {}, readOnly: [] })
+      }
+      await reopened.close()
+    }
+  } finally {
+    settings.close()
+  }
+})
+
 test('同名覆盖需核对另一作用域的 ID，移除覆盖不重启，导入遇到冲突整批不写', async (t) => {
   const api = await books(t, () => 'unexpected')
   const { open, home } = setup(t, () => frames('完成'))

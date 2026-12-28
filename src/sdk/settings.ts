@@ -13,6 +13,7 @@ import {
 } from './configuration.ts'
 import type { AppOptions } from './index.ts'
 import { languagePreference } from './language.ts'
+import { globalMcp } from './mcp-definitions.ts'
 import { containsCredential, secret } from './model-settings.ts'
 
 export function settingsFor<T extends object>(
@@ -134,8 +135,17 @@ export async function openServiceSettings(
     },
   })
   const catalog = openCatalogDatabase(config.data)
+  const mcp = globalMcp(
+    config.data,
+    () => {
+      verify()
+      requireThat(!options.allowEffect, 'read_only')
+    },
+    notify,
+  )
   return {
     newCatalog: catalog.created,
+    mcp,
     settings: settingsFor(config, {
       catalog,
       adapter,
@@ -150,6 +160,7 @@ export async function openServiceSettings(
     },
     close() {
       stop.abort()
+      mcp.close()
       catalog.close()
     },
   }

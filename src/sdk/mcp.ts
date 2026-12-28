@@ -5,8 +5,8 @@ import type { Locale } from '../i18n/types.ts'
 import { approvalQueue } from '../policy/project-access.ts'
 import type { McpConfig, McpCredentials, McpPolicy, McpServer, McpView } from '../protocol/mcp.ts'
 import { connectMcp, type McpClient } from './mcp-client.ts'
-import { exportMcpConfigs, parseMcpImport } from './mcp-config.ts'
-import { forgetRemovedMcpTarget, mcpCredentials } from './mcp-credentials.ts'
+import { mcpCredentials } from './mcp-credentials.ts'
+import { definitionTransfers } from './mcp-definitions.ts'
 import { mcpAuthorization, mcpContent, safeCode } from './mcp-operations.ts'
 import { defaultPolicy, mcpPolicies } from './mcp-policies.ts'
 import type { McpBinding } from './mcp-runtime.ts'
@@ -16,7 +16,7 @@ import type { McpTransport } from './mcp-transport.ts'
 import { HttpTransport } from './mcp-transport-http.ts'
 import { SseTransport } from './mcp-transport-sse.ts'
 import { isMcpNpx, prepareMcpStdio } from './mcp-transport-stdio.ts'
-import { checked, checkedAction, checkedOAuth, exportRequest, importRequest } from './mcp-validation.ts'
+import { checkedAction, checkedOAuth } from './mcp-validation.ts'
 
 type Status = Pick<McpServer, 'status' | 'tools' | 'error' | 'catalog' | 'preparing'>
 type Connection = {
@@ -36,17 +36,11 @@ export function projectMcp(options: {
 }) {
   const { notify, verify } = options
   const credentials = mcpCredentials({ data: options.data, identity: options.identity, verify: list })
-  const settings = mcpSettings(
-    options.data,
-    options.identity,
-    verify,
+  const settings = mcpSettings(options.data, access, notify, {
+    identity: options.identity,
     invalidate,
-    notify,
-    (scope, item) =>
-      scope === 'global'
-        ? forgetRemovedMcpTarget({ data: options.data, verify: access }, item)
-        : credentials.forget(item),
-  )
+    forget: credentials.forget,
+  })
   const login = mcpAuthorization(credentials, changed, target)
   const unlocking = new Map<string, AbortController>()
   const policies = mcpPolicies(options.data, options.identity, verify)
@@ -131,26 +125,6 @@ export function projectMcp(options: {
         }
       }),
     })
-  }
-  function preview(input: unknown) {
-    const rows = list()
-    const { scope, text } = checked(importRequest, input)
-    const preview = parseMcpImport(text)
-    for (const row of preview.items) {
-      if (row.config) Object.assign(row, settings.conflicts(scope, row.config, rows))
-    }
-    return preview
-  }
-  function exportDefinitions(input: unknown) {
-    const rows = list()
-    const { ids, format } = checked(exportRequest, input)
-    const configs = ids.map((id) => {
-      const row = rows.find((item) => item.id === id)
-      requireThat(row, 'mcp_unavailable')
-      requireThat(!row.invalidDefinition, 'invalid_mcp_config')
-      return row.config
-    })
-    return { text: exportMcpConfigs(configs, format) }
   }
   function invalidate(item: McpBinding, removed: boolean) {
     const task = stop(item.id)
@@ -394,8 +368,7 @@ export function projectMcp(options: {
   return {
     view,
     change,
-    preview,
-    export: exportDefinitions,
+    ...definitionTransfers(settings, list),
     oauth,
     async content(input: unknown) {
       access()

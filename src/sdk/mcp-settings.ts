@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { id, requireThat, TreesError } from '../core/ledger.ts'
 import { isMcpConfig, mcpName, mcpNameKey } from '../policy/mcp.ts'
 import type { McpConfig, McpDefinition, McpScope } from '../protocol/mcp.ts'
+import { forgetRemovedMcpTarget } from './mcp-credentials.ts'
 import type { McpBinding } from './mcp-runtime.ts'
 import { readRegular, replacePrivateFile } from './regular-file.ts'
 
@@ -107,7 +108,7 @@ function definitions(path: string, check: () => void) {
 // or a manual file change still fails the snapshot check before the next effect.
 type Listener = (
   scope: McpScope,
-  project: string,
+  project: string | undefined,
   removed: McpBinding[],
   contents: string,
 ) => Promise<unknown>[]
@@ -115,20 +116,27 @@ const subscribers = new Map<string, Set<Listener>>()
 
 export function mcpSettings(
   data: string,
-  identity: string,
   check: () => void,
-  invalidate: (target: McpBinding, removed: boolean) => Promise<unknown> | undefined,
   notify: () => void,
-  erase: (scope: McpScope, target: McpBinding) => Promise<void>,
+  project?: {
+    identity: string
+    invalidate: (target: McpBinding, removed: boolean) => Promise<unknown> | undefined
+    forget: (target: McpBinding) => Promise<void>
+  },
 ) {
-  const files = {
-    project: definitions(join(data, 'mcp-' + identity + '.json'), check),
-    global: definitions(join(data, 'mcp-global.json'), check),
+  const identity = project?.identity
+  const shared = definitions(join(data, 'mcp-global.json'), check)
+  const privateFile = project && definitions(join(data, 'mcp-' + identity + '.json'), check)
+  function fileFor(scope: McpScope) {
+    if (scope === 'global') return shared
+    requireThat(privateFile, 'missing_workspace')
+    return privateFile
   }
   let previous: McpEntry[] | undefined
   function list(): McpEntry[] {
-    const local = files.project.list()
-    const global = files.global.list()
+    const global = shared.list()
+    if (!privateFile) return global.map((row) => visible(row, 'global'))
+    const local = privateFile.list()
     const rows: McpEntry[] = [
       ...local.map((row) => ({
         ...visible(row, 'project'),
@@ -143,12 +151,12 @@ export function mcpSettings(
     previous = rows
     return rows
   }
-  const changed: Listener = (scope, project, removed, contents) => {
-    if (scope === 'project' && project !== identity) return []
-    files[scope].reload(contents)
+  const changed: Listener = (scope, source, removed, contents) => {
+    if (scope === 'project' && source !== identity) return []
+    fileFor(scope).reload(contents)
     const stopping: Promise<unknown>[] = []
     function revoke(row: McpBinding, deleted: boolean) {
-      const task = invalidate(row, deleted)
+      const task = project?.invalidate(row, deleted)
       if (task) stopping.push(task)
     }
     const old = previous
@@ -181,8 +189,14 @@ export function mcpSettings(
   async function cleanup(scope: McpScope, removed: McpBinding[]) {
     if (!removed.length) return
     try {
-      for (const target of removed) await erase(scope, target)
-      const file = files[scope]
+      const file = fileFor(scope)
+      for (const target of removed) {
+        if (scope === 'global') await forgetRemovedMcpTarget({ data, verify: check }, target)
+        else {
+          requireThat(project, 'missing_workspace')
+          await project.forget(target)
+        }
+      }
       const next = file.list()
       if (!file.pending().length) return
       requireThat(
@@ -196,7 +210,7 @@ export function mcpSettings(
     }
   }
   async function write(scope: McpScope, next: McpBinding[]) {
-    const file = files[scope]
+    const file = fileFor(scope)
     const before = file.list()
     if (file.pending().length) {
       await cleanup(scope, file.pending())
@@ -218,7 +232,7 @@ export function mcpSettings(
   }
   function apply(scope: McpScope, items: (McpDefinition & { replaceId?: string })[], editId?: string) {
     const rows = list()
-    const next = [...files[scope].list()]
+    const next = [...fileFor(scope).list()]
     for (const { config, replaceId, otherScopeId } of items) {
       const collision = conflicts(scope, config, rows)
       requireThat(collision.otherScopeId === otherScopeId, 'stale_mcp')
@@ -242,7 +256,9 @@ export function mcpSettings(
     remove(row: McpEntry) {
       return write(
         row.scope,
-        files[row.scope].list().filter((x) => x.id !== row.id),
+        fileFor(row.scope)
+          .list()
+          .filter((x) => x.id !== row.id),
       )
     },
     close() {

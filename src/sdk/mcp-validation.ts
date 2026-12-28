@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { requireThat } from '../core/ledger.ts'
 import { isMcpConfig, mcpEndpoint } from '../policy/mcp.ts'
-import type { McpChange, McpConfig, McpOAuthRequest } from '../protocol/mcp.ts'
+import type { GlobalMcpChange, McpConfig, McpOAuthRequest, ProjectMcpChange } from '../protocol/mcp.ts'
 
 const visible = z.string().regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]*$/u)
 const configSchema = z.custom<McpConfig>(isMcpConfig).transform((config) => structuredClone(config))
@@ -38,6 +38,20 @@ const connect = {
 }
 const temporary = { remember: z.literal(false).optional() }
 const remember = { remember: z.literal(true), passphrase }
+const shared = { scope: z.literal('global'), confirmed }
+const globalChange = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('add'), ...shared, config: configSchema }),
+  z.strictObject({ kind: z.literal('edit'), ...shared, id, revision, config: configSchema }),
+  z.strictObject({ kind: z.literal('remove'), ...shared, id, revision }),
+  z.strictObject({
+    kind: z.literal('import'),
+    ...shared,
+    items: z
+      .array(z.strictObject({ config: configSchema, replaceId: id.optional() }))
+      .min(1)
+      .max(16),
+  }),
+])
 const change = z.union([
   z.strictObject({ kind: z.literal('add'), confirmed, scope: scope.optional(), ...definition }),
   z.strictObject({ kind: z.literal('edit'), id, confirmed, ...definition }),
@@ -105,5 +119,6 @@ export function checked<T>(schema: z.ZodType<T>, body: unknown): T {
   requireThat(result.success, 'invalid_mcp_config')
   return result.data
 }
-export const checkedAction = (body: unknown): McpChange => checked(change, body)
+export const checkedAction = (body: unknown): ProjectMcpChange => checked(change, body)
+export const checkedGlobalAction = (body: unknown): GlobalMcpChange => checked(globalChange, body)
 export const checkedOAuth = (body: unknown): McpOAuthRequest => checked(oauth, body)

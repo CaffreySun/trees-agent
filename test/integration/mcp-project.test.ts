@@ -681,3 +681,229 @@ test('服务回显认证值只留下安全错误，取消在途操作后迟到�
     if (file.isFile()) assert.ok(!readFileSync(join(file.parentPath, file.name)).includes(token))
   }
 })
+
+test('全局服务只共享定义，编辑撤销跨项目审批和旧授权，保留未改服务', async (t) => {
+  const api = await books(t, ({ args }) => String(args.id))
+  const { home, open } = setup(t, ({ messages }) => {
+    const last = messages.at(-1)
+    return last?.role === 'tool'
+      ? frames('完成')
+      : frames('', [read('A', JSON.parse(last?.content ?? '{}').text)])
+  })
+  const other = join(home, '乙')
+  mkdirSync(other)
+  const a = await open(),
+    b = await open(other)
+  const config = { name, transport: 'http', url: api.url }
+  const {
+    servers: [shared],
+  } = await a.mcp.change({ kind: 'add', confirmed: true, scope: 'global', config })
+  const local = await add(b, api.url + '/other', '手册')
+  await enable(a, shared.id)
+  assert.equal(b.mcp.view().servers.find((x) => x.id === shared.id)?.status, 'disabled')
+  await enable(b, shared.id)
+  await enable(b, local)
+  const s = await b.sessions.create({ name: '审批' })
+  const branch = s.initialBranchId
+  await s.send({ to: branch, text: name })
+  const [old] = await pending(t, b)
+  const changed = await a.mcp.change({
+    kind: 'edit',
+    confirmed: true,
+    id: shared.id,
+    config: { ...config, url: api.url + '/new' },
+  })
+  const fresh = changed.servers[0]
+  assert.notEqual(fresh.id, shared.id)
+  assert.deepEqual(b.mcp.approvals.list(), [])
+  assert.throws(() => b.mcp.approvals.decide(old.id, true), { code: 'stale_approval' })
+  await s.idle()
+  assert.equal(api.calls.length, 0)
+  assert.deepEqual(
+    b.mcp.view().servers.map((x) => [x.id, x.status]),
+    [
+      [local, 'enabled'],
+      [fresh.id, 'disabled'],
+    ],
+  )
+  await s.send({ to: branch, text: '手册' })
+  b.mcp.approvals.decide((await pending(t, b))[0].id, true)
+  await s.idle()
+  assert.deepEqual(
+    api.calls.map((x) => x.path),
+    ['/mcp/other'],
+  )
+  const approved = (await s.history({ current: branch })).flatMap((x) => x.calls ?? []).at(-1)
+  assert.equal(approved?.authorization?.decision, 'approved')
+  assert.equal(approved?.authorization?.target, local)
+})
+
+test('同名覆盖需核对另一作用域的 ID，移除覆盖不重启，导入遇到冲突整批不写', async (t) => {
+  const api = await books(t, () => 'unexpected')
+  const { open, home } = setup(t, () => frames('完成'))
+  const a = await open()
+  const other = join(home, '乙')
+  mkdirSync(other)
+  const b = await open(other)
+  const config = { name: 'Café', transport: 'http', url: api.url }
+  const {
+    servers: [shared],
+  } = await a.mcp.change({ kind: 'add', confirmed: true, config, scope: 'global' })
+  const addLocal = { kind: 'add', confirmed: true, config: { ...config, name: 'CAFE\u0301' } }
+  await assert.rejects(a.mcp.change(addLocal), { code: 'stale_mcp' })
+  await enable(a, shared.id)
+  await enable(b, shared.id)
+  const {
+    servers: [local, hidden],
+  } = await a.mcp.change({ ...addLocal, otherScopeId: shared.id })
+  assert.equal(local.overrides, shared.id)
+  assert.equal(hidden.shadowedBy, local.id)
+  assert.equal(hidden.status, 'disabled')
+  assert.equal(b.mcp.view().servers[0].status, 'enabled')
+  await assert.rejects(a.mcp.change({ kind: 'enable', confirmed: true, id: shared.id }), {
+    code: 'mcp_unavailable',
+  })
+  const batch = {
+    kind: 'import',
+    confirmed: true,
+    scope: 'project',
+    items: [{ config: { ...config, name: 'Another' } }, { config, otherScopeId: shared.id }],
+  }
+  await assert.rejects(a.mcp.change(batch), { code: 'duplicate_mcp_server' })
+  assert.equal(a.mcp.view().servers.length, 2)
+  await assert.rejects(
+    a.mcp.change({ ...batch, items: [{ config, replaceId: randomUUID(), otherScopeId: shared.id }] }),
+    { code: 'stale_mcp' },
+  )
+  await assert.rejects(a.mcp.change({ ...batch, items: [{ config, policy: { default: 'allow' } }] }), {
+    code: 'invalid_mcp_config',
+  })
+  const applied = await a.mcp.change({
+    ...batch,
+    items: [batch.items[0], { ...batch.items[1], replaceId: local.id }],
+  })
+  assert.equal(applied.servers.length, 3)
+  assert.notEqual(applied.servers[0].id, local.id)
+  await a.mcp.change({ kind: 'remove', confirmed: true, id: applied.servers[0].id })
+  const visible = a.mcp.view().servers.find((x) => x.id === shared.id)
+  assert.equal(visible?.shadowedBy, undefined)
+  assert.equal(visible?.status, 'disabled')
+  assert.equal(api.methods.length, 4)
+})
+
+test('策略按项目和工具核对，未知操作逐次询问，策略变更使排队批准失效并保留判定', async (t) => {
+  const api = await books(t, ({ args }) => String(args.id))
+  const { open } = setup(t, ({ messages }) => {
+    const last = messages.at(-1)
+    return last?.role === 'tool'
+      ? frames('完成')
+      : frames('', [read(JSON.parse(last?.content ?? '{}').text)])
+  })
+  const a = await open()
+  const id = await add(a, api.url)
+  await enable(a, id)
+  const current = () => a.mcp.view().servers[0]
+  const first = current().revision
+  const set = (
+    mode: string,
+    tools: Record<string, string> = {},
+    readOnly: string[] = [],
+    revision = current().revision,
+  ) =>
+    a.mcp.change({
+      kind: 'policy',
+      id,
+      revision,
+      policy: { default: mode, tools, readOnly },
+      confirmed: true,
+    })
+  const s = await a.sessions.create({ name: '授权' })
+  const branch = s.initialBranchId
+  const send = (text: string) => s.send({ to: branch, text })
+  await set('allow')
+  await assert.rejects(set('deny', {}, [], first), { code: 'stale_mcp' })
+  await assert.rejects(set('allow', { unknown: 'allow' }), { code: 'stale_mcp' })
+  await send('allow')
+  await s.idle()
+  await set('allow', { read: 'deny' })
+  await send('deny')
+  await s.idle()
+  await set('ask-write')
+  await send('unknown')
+  const [old] = await pending(t, a)
+  await set('ask-write', {}, ['read'])
+  assert.throws(() => a.mcp.approvals.decide(old.id, true), { code: 'stale_approval' })
+  await s.idle()
+  await send('reviewed')
+  await s.idle()
+  await set('deny', { read: 'ask' })
+  await send('refuse')
+  a.mcp.approvals.decide((await pending(t, a))[0].id, false)
+  await s.idle()
+  assert.deepEqual(
+    api.calls.map((x) => x.args.id),
+    ['allow', 'reviewed'],
+  )
+  await a.close()
+  const reopened = await open()
+  const saved = await reopened.sessions.open(s.id)
+  assert.deepEqual(
+    (await saved.history({ current: branch }))
+      .flatMap((row) => row.calls ?? [])
+      .map((c) => [c.authorization?.policy, c.authorization?.decision]),
+    [
+      ['allow', 'automatic'],
+      ['deny', 'denied'],
+      ['ask-write', 'cancelled'],
+      ['ask-write', 'automatic'],
+      ['ask', 'denied'],
+    ],
+  )
+  assert.equal(reopened.mcp.view().servers[0].policy?.default, 'ask')
+})
+
+test('按服务和关键词筛选后再分页，禁用工具不进入清单', async (t) => {
+  const tools = ['hidden', 'a', 'b', 'unrelated'].map((name) => ({
+    ...tool,
+    name,
+    description: name === 'unrelated' ? 'other' : 'Find Book ' + '界'.repeat(3000),
+  }))
+  const api = await endpoint(t, (r, res) => {
+    if (r.method !== 'tools/list') return false
+    json(res, reply(r, { ttlMs: 0, cacheScope: 'private', tools }))
+    return true
+  })
+  const { open } = setup(t, (_, i) =>
+    i < 2
+      ? frames('', [{ name: 'mcp_list_tools', args: { server: name, query: '  bOoK ', cursor: i } }])
+      : frames('完成'),
+  )
+  const a = await open()
+  const id = await add(a, api.target.url)
+  await enable(a, id)
+  await enable(a, await add(a, api.target.url, '另一个'))
+  await a.mcp.change({
+    kind: 'policy',
+    id,
+    confirmed: true,
+    revision: a.mcp.view().servers[0].revision,
+    policy: { default: 'ask', tools: { hidden: 'deny' }, readOnly: [] },
+  })
+  const s = await a.sessions.create({ name: '关键词' })
+  await s.send({ to: s.initialBranchId, text: 'search' })
+  await s.idle()
+  const results = (await s.history({ current: s.initialBranchId }))
+    .flatMap((row) => row.calls ?? [])
+    .map((c) => JSON.parse(c.text ?? '{}'))
+  assert.deepEqual(
+    results.map((x) => x.cursor),
+    [1, undefined],
+  )
+  assert.deepEqual(
+    results.flatMap((x) => x.tools.map((v: { server: string; name: string }) => [v.server, v.name])),
+    [
+      [name, 'a'],
+      [name, 'b'],
+    ],
+  )
+})

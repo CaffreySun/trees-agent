@@ -49,11 +49,13 @@ export function output(
         return true
       })
     },
-    progress(callId, text) {
+    progress(callId, text, authorization) {
+      const decision = authorization && { ...authorization }
       return update((d, e) => {
         const c = activeCall(d, e, callId)
         if (c.state !== 'running') return false
         c.progress = text.slice(-1024)
+        if (decision) c.authorization = decision
         return true
       })
     },

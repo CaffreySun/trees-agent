@@ -233,6 +233,13 @@ export interface Outcome {
 }
 export interface Call extends Invocation {
   progress?: string
+  /** Host decision, saved before dispatch and independent of the external result. */
+  authorization?: {
+    target: string
+    revision: string
+    policy: string
+    decision: 'approved' | 'automatic' | 'denied' | 'cancelled'
+  }
   exitCode?: number
   omitted?: boolean
   state: Outcome['state'] | 'pending' | 'running' | 'unknown' | 'skipped'
@@ -262,7 +269,7 @@ export interface Turn {
   executionId: string
   signal: AbortSignal
   records: Line[]
-  progress(callId: string, text: string): Promise<boolean>
+  progress(callId: string, text: string, authorization?: Call['authorization']): Promise<boolean>
   respond(text: string, calls?: Invocation[], activity?: string): Promise<string | false>
   invoke(id: string, textBeforeTools?: string): Promise<Outcome>
   startCall(id: string): Promise<boolean>

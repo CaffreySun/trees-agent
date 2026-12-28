@@ -44,6 +44,8 @@ export type McpAuthView = {
 // creates a new id. A revision also changes on refresh, policy or link changes.
 export type McpServer = McpConfig & {
   id: string
+  /** A quarantined saved entry. Only edit or remove by id. Target fields are empty. */
+  invalidDefinition?: true
   scope?: McpScope
   shadowedBy?: string
   overrides?: string

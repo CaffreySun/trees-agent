@@ -196,13 +196,13 @@ export function projectMcp(options: {
       [...Object.keys(next.tools), ...next.readOnly].every((name) => known.has(name)),
       'stale_mcp',
     )
-    policies.save(item, link.enabled.client.tools, next, list())
+    policies.save(item, link.enabled.client, next, list())
     activate(item, link, link.enabled.client, next)
   }
   function publish(item: McpEntry, link: Connection, client: McpClient) {
     const definitions = client.tools
     const tools = reviewTools(item.config.name, definitions)
-    const policy = policies.restore(item, definitions, list())
+    const policy = policies.restore(item, client, list())
     statuses.set(item.id, { status: 'enabled', tools, catalog: client.catalog })
     activate(item, link, client, policy)
   }
@@ -291,7 +291,7 @@ export function projectMcp(options: {
         const catalog = client.catalog
         // A test can be the first discovery that sees a changed definition.
         // A later reconnect must not revive the old automatic grant.
-        policies.restore(item, client.tools, list())
+        policies.restore(item, client, list())
         await client.close()
         client = undefined
         signal.throwIfAborted()

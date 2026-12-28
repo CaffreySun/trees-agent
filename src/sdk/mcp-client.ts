@@ -1,5 +1,5 @@
 import { Client, SdkError, SdkErrorCode, SdkHttpError, type Tool } from '@modelcontextprotocol/client'
-import { requireThat, TreesError } from '../core/ledger.ts'
+import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
 import type { McpCatalog, McpContent, McpSelection, McpTarget, McpToolSummary } from '../protocol/mcp.ts'
 import { discoverCatalog, mcpSummary, readContent } from './mcp-content.ts'
 import type { McpConnectOptions } from './mcp-runtime.ts'
@@ -10,6 +10,7 @@ import { StdioTransport } from './mcp-transport-stdio.ts'
 export type McpTool = McpToolSummary & { inputSchema: Record<string, unknown> }
 export type McpClient = {
   tools: McpTool[]
+  toolFingerprint(name: string): string
   catalog: McpCatalog
   refresh(signal: AbortSignal): Promise<void>
   read(selection: McpSelection, signal: AbortSignal): Promise<McpContent>
@@ -114,15 +115,18 @@ function transportFor(target: McpTarget | McpTransport, token?: string) {
 
 async function discover(sdk: Client, transport: McpTransport, signal: AbortSignal) {
   transport.beginDiscovery()
-  const definitions = new Map<string, Tool>()
+  const definitions = new Map<string, { tool: Tool; fingerprint: string }>()
   const tools: McpTool[] = []
   if (sdk.getServerCapabilities()?.tools) {
     const page = await sdk.listTools(undefined, { signal, timeout: connectTimeout, cacheMode: 'bypass' })
     requireThat(page.tools.length <= 256, invalid)
-    for (const { name, description, inputSchema, annotations } of page.tools) {
+    for (const definition of page.tools) {
+      const { name, description, inputSchema, annotations } = definition
       requireThat(!definitions.has(name) && inputSchema.type === 'object', invalid)
-      const tool = { ...mcpSummary({ name, description }), inputSchema }
-      definitions.set(name, tool)
+      const tool = { ...mcpSummary({ name, description }), inputSchema: structuredClone(inputSchema) }
+      // Bind policy to the entire SDK definition without publishing its extra
+      // metadata or installing the server's output schema as a validator.
+      definitions.set(name, { tool, fingerprint: fingerprint(definition) })
       const readOnlyHint = annotations?.readOnlyHint
       tools.push({ ...tool, ...(readOnlyHint !== undefined && { readOnlyHint }) })
     }
@@ -208,6 +212,11 @@ export async function connectMcp(
     get tools() {
       return structuredClone(inventory.tools)
     },
+    toolFingerprint(name) {
+      const entry = inventory.definitions.get(name)
+      requireThat(entry, 'stale_mcp')
+      return entry.fingerprint
+    },
     get catalog() {
       return structuredClone(inventory.catalog)
     },
@@ -239,7 +248,7 @@ export async function connectMcp(
     },
     call(name, args, source) {
       return request(source, async (signal) => {
-        const toolDefinition = inventory.definitions.get(name)
+        const toolDefinition = inventory.definitions.get(name)?.tool
         requireThat(toolDefinition, 'mcp_call_failed')
         const snapshot = structuredClone(args)
         if (!stdio && sdk.getProtocolEra() === 'modern')

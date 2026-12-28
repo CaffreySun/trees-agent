@@ -122,21 +122,70 @@ The `--calls` option applies to new sessions and sessions without a limit. Reope
 
 ## MCP tools
 
-Trees can use tools from existing services as an [MCP client](https://modelcontextprotocol.io/). In a writable project, open **Settings → MCP**, check the project name and choose **Add server**. For example, name your documentation service “Library”.
+Open **Settings → MCP** in a trusted, writable project and check its name. Trees can use external tools, resources and prompts as an [MCP client](https://modelcontextprotocol.io/). Existing project entries still work. Opening a repository does not load server definitions from its files.
 
-| Transport | What to enter |
+### Add or import a server
+
+Enter one server at a time, paste a configuration or choose a file. Trees accepts Claude Code `mcpServers` JSON, VS Code `servers` JSON and Codex `[mcp_servers.name]` TOML. The example below needs a trusted server already listening at this loopback address.
+
+```json
+{"mcpServers":{"Library":{"type":"http","url":"http://127.0.0.1:3000/mcp"}}}
+```
+
+1. Review the program, arguments, working directory, URL, environment variables and headers. Check unsupported fields and unresolved variables. Rename, skip or explicitly replace conflicting entries. Cancelling leaves the configuration unchanged. Importing never connects or grants permission.
+2. Choose project or global scope. Each project must separately enable, sign in to and authorize a global server. A project definition takes precedence over a global one with the same name. Removing the override leaves the global server disabled. Editing or removing a global definition disconnects projects using it and revokes their pending approvals.
+3. Saved servers start disabled. Export entries with distinct names. Exports retain ordinary values and variable names and omit credentials and grants. Check paths, arguments, private URLs and ordinary fields before sharing.
+
+| Export format | Secrets and variables |
 | --- | --- |
-| Local process (`stdio`) | The project must allow commands. Enter a program name or absolute path, with one argument per line. For example, use `node` and the absolute path of a server script you have reviewed. Trees starts it in a separate temporary directory without a shell. Use an executable on Windows. |
-| Streamable HTTP | Enter the HTTPS endpoint supplied by the service, or a loopback URL such as `http://127.0.0.1:3000/mcp`. Trees rejects redirects, query strings and fragments. If required, supply a temporary Bearer token when testing or enabling. Enter it again for each new connection. |
+| Claude Code JSON | Variable references, with names such as `TREES_MCP_SECRET_1` as placeholders for missing secrets. |
+| VS Code JSON | Environment variable references or password prompts. |
+| Codex TOML | Bearer tokens and headers can reference variables. Local secrets become references to environment variables of the same name. Use JSON for renamed local variables or legacy SSE. |
 
-**Testing and enabling a local server both start the program with your system permissions.** It can access files and the network before you approve any tool call. Only connect to programs and endpoints you trust. Trees ignores server declarations in the project and saves your entries in plain text in its own data directory. Keep secrets out of names, URLs, programs and arguments. Trees rejects common credential options such as `--token`, but cannot detect every secret.
+Remove real credentials from the source before importing it. The preview replaces recognized secrets with placeholders, but custom fields can look like ordinary values. An imported variable name might refer to an existing secret on your machine. Review each source and destination before testing or enabling a server.
 
-1. New servers start disabled. Choose **Test connection** and review the target. Trees lists the tools and disconnects. Review the descriptions, then choose **Enable** to make the tools discoverable across sessions and branches in this project.
-2. Ask one branch to “Look up API A in Library” and another to look up API B. For each call, review the project, session, branch, server, tool and full arguments. Allow once or deny. Unanswered requests expire after five minutes. Approved arguments go to the external service. Tool descriptions, arguments and results may reach the model and your local history.
-3. Expand the tool record in the requesting branch to see the result. Trees keeps up to 64 KiB of text and structured data per call. [Send a summary](#send-a-summary) to share findings with the main branch. If a call times out, disconnects or is cancelled, check the external service before trying again, especially for writes. Reconnecting or reopening a session never automatically resends the call.
-4. **Disable** disconnects the server and revokes pending approvals. **Remove** also deletes its configuration. Existing history remains. Enable the server again after closing the project, changing its permissions or restarting the background service. Closing the browser alone leaves the project running.
+| Transport | What to check |
+| --- | --- |
+| Local process (`stdio`) | Allow commands in the project. Enter a program name or absolute path, such as `node`, and one argument per line, such as the absolute path to a reviewed script. The default working directory is temporary. You may select a different one. On Windows, preparing an `npx` package may require network access. You can cancel preparation. |
+| Streamable HTTP | Use the service's HTTPS URL or a loopback address like the example above. Responses can be JSON or SSE streams. Trees rejects URL credentials, query strings, fragments and redirects. |
+| Legacy HTTP+SSE | Choose this only for services requiring the older two-endpoint transport. A connection failure never switches to this mode automatically. |
 
-Tools support [both standard transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports), including servers that use the older initialization handshake. Streamable HTTP accepts JSON or SSE responses. The older dual-endpoint HTTP+SSE transport, OAuth sign-in, resources and prompt templates are outside this release.
+**Testing and enabling a local server both start it with your OS permissions.** It can reach files and the network before any tool approval. Review programs, packages and endpoints first. Trees stores definitions in plain text outside the project. Keep secrets out of names, URLs, programs, arguments and ordinary fields. Trees rejects common credential options but cannot detect every secret.
+
+### Try Edge on Windows
+
+With Microsoft Edge, Node.js and npm installed, run `trees . --allow-shell --single-workspace` in a trusted project directory. Open the workbench link from the terminal. Under **Settings → MCP**, paste and preview this JSON.
+
+```json
+{
+  "mcpServers": {
+    "playwright-edge": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@0.0.88", "--browser", "msedge", "--headless", "--isolated"]
+    }
+  }
+}
+```
+
+Check the package name and pinned version. Save it globally or for this project. Choose **Test connection** and look for `browser_tabs` before enabling the server. Preparation can take up to two minutes and can be cancelled. Trees uses a fresh installation directory each time and can reuse cached downloads. The example opens an isolated headless browser. Ask a branch to “List tabs with playwright-edge”. Check the tool name `browser_tabs` and the arguments `{"action":"list"}` before approving. A fresh instance typically shows only `about:blank`. Disable the server when done.
+
+### Sign in and enable
+
+- Ordinary values are saved with the configuration. Use a secret field or environment variable reference for sensitive environment values and headers. Check which variable goes to which target. Enter only the token for Bearer authentication.
+- Temporary credentials stay out of saved settings. To remember a credential, encrypt it with a passphrase. Unlock it after restarting. Check any storage warning before proceeding. Forgetting removes saved credentials for that server in this project.
+- For OAuth, check the service and issuer, then sign in through the browser. For a preregistered client, enter the client ID supplied by the provider. A client secret also requires the exact issuer URL, including its path. You can cancel, authorize again or sign out. After sign-in, confirm enabling the server separately.
+- Clearing a locked OAuth grant affects only this machine. To attempt remote revocation, unlock first and then sign out of OAuth. Check the provider’s authorization settings for support and confirmation. Forgetting credentials or removing the server cannot guarantee remote revocation either.
+- **Test connection** lists capabilities and disconnects. **Enable** makes the service available to sessions and branches in this project. Enable it again after closing the project, changing permissions or restarting the background service. Closing the browser alone leaves the project running.
+
+### Review calls and use content
+
+Find tools by service and keyword. Check the server name when tools share a name. Refreshing the catalog cancels outstanding approvals. By default, each call needs approval and expires in five minutes. You can set a server default and override individual tools. Choose to ask every time, allow, disable, or ask only for writes and unknown operations. That last option skips approval only for tools you have explicitly reviewed as read-only. A server's annotation cannot grant access. New or changed tool definitions cannot inherit automatic approval on reconnect.
+
+Ask one branch to “Look up API A in Library” and another to look up API B. Check the project, session, branch, server, tool and arguments before approving. The service receives approved arguments. Descriptions, arguments and results may reach the model and local history. Expand the record in the requesting branch to see up to 64 KiB of text and structured data per call. [Send a summary](#send-a-summary) to share findings.
+
+Next to the current branch’s message box, choose **+ → MCP resources and prompts**. Search for a resource or template, supply any arguments and preview the result. This works even for servers without tools. Check the source and text. Choose **Insert into draft**, edit the text and send it when ready. Switching branches or cancelling does not insert a late response into another draft. For binary content or previews exceeding 64 KiB, select text or narrow the request.
+
+**Disabling, disconnecting, timing out or cancelling cannot undo a request already sent.** Check the external service before trying again, especially for writes. Reconnecting or reopening a session never automatically repeats the call. Disabling disconnects and cancels pending approvals. Removing the definition preserves existing history.
 
 ## Permissions and data
 

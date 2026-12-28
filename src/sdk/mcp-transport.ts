@@ -1,5 +1,6 @@
 import {
   type JSONRPCMessage,
+  METHOD_NOT_FOUND,
   parseJSONRPCMessage,
   type Transport,
   type TransportSendOptions,
@@ -9,6 +10,7 @@ import { requireThat, TreesError } from '../core/ledger.ts'
 export const maxMessageBytes = 1024 * 1024
 export const maxConcurrent = 32
 export const invalid = 'mcp_invalid_response'
+const lists = new Set(['tools/list', 'resources/list', 'resources/templates/list', 'prompts/list'])
 
 export function encode(message: JSONRPCMessage) {
   const body = JSON.stringify(message)
@@ -38,14 +40,14 @@ export function decode(text: string) {
 }
 
 export abstract class McpTransport implements Transport {
+  readonly legacySse: boolean = false
   onmessage?: Transport['onmessage']
   onclose?: Transport['onclose']
   onerror?: Transport['onerror']
   failure?: TreesError
   protected closing?: Promise<void>
   protected version?: string
-  private discoveryBytes = 0
-  private cursors = new Set<string>()
+  private pages = new Map<string, { bytes: number; cursors: Set<string> }>()
 
   abstract start(): Promise<void>
   abstract send(message: JSONRPCMessage, options?: TransportSendOptions): Promise<void>
@@ -55,14 +57,25 @@ export abstract class McpTransport implements Transport {
     this.version = version
   }
 
+  // One discovery may walk several independent lists. A subsequent refresh
+  // can legitimately return exactly the same opaque cursors as the first walk.
+  beginDiscovery() {
+    this.pages.clear()
+  }
+
   protected deliver(message: JSONRPCMessage, method: string) {
-    if (method === 'tools/list') {
-      this.discoveryBytes += Buffer.byteLength(JSON.stringify(message))
-      requireThat(this.discoveryBytes <= 2 * maxMessageBytes, invalid)
+    if (lists.has(method) && !('method' in message)) {
+      const walk = this.pages.get(method) ?? { bytes: 0, cursors: new Set<string>() }
+      this.pages.set(method, walk)
+      walk.bytes += Buffer.byteLength(JSON.stringify(message))
+      requireThat(walk.bytes <= 2 * maxMessageBytes, invalid)
+      // A method missing part way through a walk cannot mean an empty list.
+      if ('error' in message && message.error.code === METHOD_NOT_FOUND)
+        requireThat(!walk.cursors.size, invalid)
       if ('result' in message && typeof message.result.nextCursor === 'string') {
         const cursor = message.result.nextCursor
-        requireThat(!this.cursors.has(cursor), invalid)
-        this.cursors.add(cursor)
+        requireThat(!walk.cursors.has(cursor), invalid)
+        walk.cursors.add(cursor)
       }
     }
     this.onmessage?.(message)
@@ -76,6 +89,7 @@ export abstract class McpTransport implements Transport {
 
   close() {
     if (!this.closing) {
+      this.pages.clear()
       this.closing = this.dispose().catch(() => {})
       this.onclose?.()
     }

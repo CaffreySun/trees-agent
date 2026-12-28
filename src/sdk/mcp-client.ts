@@ -1,13 +1,18 @@
 import { Client, SdkError, SdkErrorCode, SdkHttpError, type Tool } from '@modelcontextprotocol/client'
 import { requireThat, TreesError } from '../core/ledger.ts'
-import type { McpTarget } from '../protocol/mcp.ts'
-import { invalid, type McpTransport, maxConcurrent } from './mcp-transport.ts'
+import type { McpCatalog, McpContent, McpSelection, McpTarget, McpToolSummary } from '../protocol/mcp.ts'
+import { discoverCatalog, mcpSummary, readContent } from './mcp-content.ts'
+import type { McpConnectOptions } from './mcp-runtime.ts'
+import { invalid, McpTransport, maxConcurrent } from './mcp-transport.ts'
 import { HttpTransport } from './mcp-transport-http.ts'
 import { StdioTransport } from './mcp-transport-stdio.ts'
 
-export type McpTool = { name: string; description?: string; inputSchema: Record<string, unknown> }
+export type McpTool = McpToolSummary & { inputSchema: Record<string, unknown> }
 export type McpClient = {
   tools: McpTool[]
+  catalog: McpCatalog
+  refresh(signal: AbortSignal): Promise<void>
+  read(selection: McpSelection, signal: AbortSignal): Promise<McpContent>
   call(
     name: string,
     args: Record<string, unknown>,
@@ -87,22 +92,62 @@ function resultText(result: Awaited<ReturnType<Client['callTool']>>) {
   }
 }
 
+// Extended targets must first be resolved and authorized by the project host.
+function transportFor(target: McpTarget | McpTransport, token?: string) {
+  if (target instanceof McpTransport) {
+    requireThat(token === undefined, 'invalid_mcp_config')
+    return target
+  }
+  if (target.transport === 'http') {
+    requireThat(
+      target.headers === undefined && target.bearer === undefined && target.legacySse === undefined,
+      'invalid_mcp_config',
+    )
+    return new HttpTransport(target.url, token)
+  }
+  requireThat(
+    target.cwd === undefined && target.env === undefined && token === undefined,
+    'invalid_mcp_config',
+  )
+  return new StdioTransport(target.command, target.args)
+}
+
+async function discover(sdk: Client, transport: McpTransport, signal: AbortSignal) {
+  transport.beginDiscovery()
+  const definitions = new Map<string, Tool>()
+  const tools: McpTool[] = []
+  if (sdk.getServerCapabilities()?.tools) {
+    const page = await sdk.listTools(undefined, { signal, timeout: connectTimeout, cacheMode: 'bypass' })
+    requireThat(page.tools.length <= 256, invalid)
+    for (const { name, description, inputSchema, annotations } of page.tools) {
+      requireThat(!definitions.has(name) && inputSchema.type === 'object', invalid)
+      const tool = { ...mcpSummary({ name, description }), inputSchema }
+      definitions.set(name, tool)
+      const readOnlyHint = annotations?.readOnlyHint
+      tools.push({ ...tool, ...(readOnlyHint !== undefined && { readOnlyHint }) })
+    }
+  }
+  const catalog = await discoverCatalog(sdk, signal)
+  return { definitions, tools, catalog }
+}
+
 export async function connectMcp(
-  target: McpTarget,
-  options: { token?: string; signal: AbortSignal; onDisconnect: () => void },
+  target: McpTarget | McpTransport,
+  options: McpConnectOptions,
 ): Promise<McpClient> {
   const { signal: source, onDisconnect } = options
-  const transport: McpTransport =
-    target.transport === 'http'
-      ? new HttpTransport(target.url, options.token)
-      : new StdioTransport(target.command, target.args)
+  const transport = transportFor(target, options.token)
+  const stdio = transport instanceof StdioTransport
   const sdk = new Client(
     { name: 'trees-agent', version: '1.0' },
     {
-      versionNegotiation: {
-        mode: 'auto',
-        probe: { timeoutMs: target.transport === 'stdio' ? 1500 : connectTimeout, maxRetries: 0 },
-      },
+      // Explicit two-endpoint SSE servers can silently ignore server/discover.
+      versionNegotiation: transport.legacySse
+        ? { mode: 'legacy' }
+        : {
+            mode: 'auto',
+            probe: { timeoutMs: stdio ? 1500 : connectTimeout, maxRetries: 0 },
+          },
       listMaxPages: 16,
       inputRequired: { autoFulfill: false },
       logger: {},
@@ -121,32 +166,13 @@ export async function connectMcp(
     void transport.close()
   }
   signal.addEventListener('abort', stop, { once: true })
-  const definitions = new Map<string, Tool>()
+  let inventory: Awaited<ReturnType<typeof discover>>
   try {
     signal.throwIfAborted()
     await sdk.connect(transport, { signal, timeout: connectTimeout })
-    const { tools } = await sdk.listTools(undefined, {
-      signal,
-      timeout: connectTimeout,
-      cacheMode: 'bypass',
-    })
+    inventory = await discover(sdk, transport, signal)
     signal.throwIfAborted()
     if (transport.failure) throw transport.failure
-    requireThat(tools.length <= 256, invalid)
-    for (const { name, description, inputSchema } of tools) {
-      // Approval and execution must use the same identifier. Never normalize a server's name.
-      requireThat(
-        name.length > 0 &&
-          name.length <= 128 &&
-          name === name.trim() &&
-          name.isWellFormed() &&
-          !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(name),
-        invalid,
-      )
-      requireThat(!definitions.has(name) && inputSchema.type === 'object', invalid)
-      const tool = { name, ...(description !== undefined && { description }), inputSchema }
-      definitions.set(name, tool)
-    }
     connected = true
   } catch (error) {
     const reason = failure(transport.failure ?? error, signal, source, 'mcp_connection_failed')
@@ -157,18 +183,66 @@ export async function connectMcp(
     discovery.dispose()
   }
 
-  return {
-    tools: structuredClone([...definitions.values()]),
-    async call(name, args, source) {
-      const toolDefinition = definitions.get(name)
+  let refreshing = false
+  async function request<T>(source: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
+    requireThat(connected, 'mcp_disconnected')
+    requireThat(!refreshing, 'mcp_busy')
+    requireThat(active < maxConcurrent, 'mcp_call_failed')
+    const { signal, dispose } = deadline(source, callTimeout)
+    active++
+    try {
+      signal.throwIfAborted()
+      const result = await run(signal)
+      signal.throwIfAborted()
       requireThat(connected, 'mcp_disconnected')
-      requireThat(toolDefinition && active < maxConcurrent, 'mcp_call_failed')
-      const { signal, dispose } = deadline(source, callTimeout)
-      active++
+      return result
+    } catch (error) {
+      throw failure(transport.failure ?? error, signal, source, 'mcp_call_failed')
+    } finally {
+      active--
+      dispose()
+    }
+  }
+
+  return {
+    get tools() {
+      return structuredClone(inventory.tools)
+    },
+    get catalog() {
+      return structuredClone(inventory.catalog)
+    },
+    async refresh(source) {
+      requireThat(connected, 'mcp_disconnected')
+      requireThat(!refreshing && active < maxConcurrent, 'mcp_busy')
+      refreshing = true
+      const { signal, dispose } = deadline(source, connectTimeout)
       try {
         signal.throwIfAborted()
+        const next = await discover(sdk, transport, signal)
+        signal.throwIfAborted()
+        requireThat(connected, 'mcp_disconnected')
+        inventory = next
+      } catch (error) {
+        throw failure(transport.failure ?? error, signal, source, 'mcp_connection_failed')
+      } finally {
+        refreshing = false
+        dispose()
+      }
+    },
+    read(selection, source) {
+      return request(source, async (signal) => {
+        const { catalog } = inventory
+        const content = await readContent(sdk, catalog, selection, signal)
+        requireThat(inventory.catalog === catalog, 'stale_mcp')
+        return content
+      })
+    },
+    call(name, args, source) {
+      return request(source, async (signal) => {
+        const toolDefinition = inventory.definitions.get(name)
+        requireThat(toolDefinition, 'mcp_call_failed')
         const snapshot = structuredClone(args)
-        if (transport instanceof HttpTransport && sdk.getProtocolEra() === 'modern')
+        if (!stdio && sdk.getProtocolEra() === 'modern')
           checkHeaderValues(toolDefinition.inputSchema, snapshot)
         // An explicit snapshot disables the SDK's automatic header-mismatch replay.
         const result = await sdk.callTool(
@@ -177,12 +251,7 @@ export async function connectMcp(
         )
         signal.throwIfAborted()
         return resultText(result)
-      } catch (error) {
-        throw failure(transport.failure ?? error, signal, source, 'mcp_call_failed')
-      } finally {
-        active--
-        dispose()
-      }
+      })
     },
     async close() {
       connected = false

@@ -48,7 +48,7 @@ type Pending = {
 // No EventSource reconnects. Each POST must succeed before its independently
 // streamed reply can satisfy the SDK request.
 export class SseTransport extends McpTransport {
-  readonly legacySse = true
+  override readonly legacySse = true
   private url: URL
   private auth: ReturnType<typeof httpAuth>
   private post?: URL

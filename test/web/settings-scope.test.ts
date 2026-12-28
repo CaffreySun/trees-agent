@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
+import { build } from 'esbuild'
 import type { Locator, Page, Request } from 'playwright-core'
 import { type App, createWorkspaceOpener } from '../../src/sdk/index.ts'
 import { projectPath } from '../../src/server/projects.ts'
@@ -220,8 +221,10 @@ test('从同名项目行查看各自的指令、技能和 MCP 来源，只向选
     assert.equal(path(request), '/v1/mcp')
     assert.equal(request.headers()['x-trees-workspace'], target.id)
     assert.equal(request.headers()['x-trees-grant'], target.grant)
-    await project.getByText('Catalog-' + key, { exact: true }).waitFor()
-    await project.getByText(shared, { exact: true }).waitFor()
+    const local = project.getByRole('region', { name: 'Catalog-' + key, exact: true })
+    const reusable = project.getByRole('region', { name: shared, exact: true })
+    await local.getByText('本项目', { exact: true }).waitFor()
+    await reusable.getByText('全局', { exact: true }).waitFor()
     assert.ok(!(await project.innerText()).includes('Catalog-' + other))
     await page.keyboard.press('Escape')
     await project.waitFor({ state: 'detached' })
@@ -277,7 +280,7 @@ test('双窗口在乙中修改甲的权限，迟到的旧授权请求不能修�
     const after = (await server.desktop()).spaces
     assert.equal(after.find((s) => s.id === red.id)?.access, 'read')
     assert.equal(after.find((s) => s.id === blue.id)?.grant, blue.grant)
-    await page.getByRole('status').filter({ hasText: '项目或权限已变更' }).waitFor()
+    await page.getByRole('status').filter({ hasText: 'red/app 已改为只读' }).waitFor()
     await button(page, '确认改为只读').waitFor({ state: 'hidden' })
     const restored = await open('red')
     assert.notEqual(restored.grant, red.grant)
@@ -322,7 +325,7 @@ test('另一窗口关闭甲后，迟到的甲服务列表不能替换乙的设�
   await controls(owner, '关闭项目').click()
   await dialog(second, '关闭项目').getByText(root('red'), { exact: true }).waitFor()
   await click(second, '确认关闭项目')
-  await page.getByRole('status').filter({ hasText: '项目或权限已变更' }).waitFor()
+  await page.getByRole('status').filter({ hasText: '已关闭「red/app」的项目设置' }).waitFor()
   await project.waitFor({ state: 'detached' })
   await click(page, '项目可读写')
   const next = dialog(page, '项目设置')
@@ -336,4 +339,70 @@ test('另一窗口关闭甲后，迟到的甲服务列表不能替换乙的设�
   const visible = await next.innerText()
   assert.ok(visible.includes('Catalog-blue'))
   assert.ok(!visible.includes('Catalog-red') && !visible.includes(root('red')))
+})
+
+test('全局设置和子弹窗无法取得项目上下文，项目设置能取得指定目标', async (t) => {
+  const { app, window } = await bench(t, undefined, { projectAccess: 'write' })
+  await app.sessions.create({ name: 'Sandbox' })
+  const page = await window()
+  await button(page, '设置').waitFor()
+  // Observe the real React providers at the dialog boundary. This in-memory
+  // bundle leaves the workbench, the original Modal and the other tests intact.
+  const bundle = await build({
+    entryPoints: ['src/web/main.tsx'],
+    write: false,
+    bundle: true,
+    minify: true,
+    format: 'esm',
+    target: 'es2022',
+    jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    plugins: [
+      {
+        name: 'dialog-context',
+        setup(builder) {
+          builder.onResolve({ filter: /^\.\/ui\.tsx$/, namespace: 'file' }, () => ({
+            path: 'ui',
+            namespace: 'observe',
+          }))
+          builder.onLoad({ filter: /.*/, namespace: 'observe' }, () => ({
+            loader: 'tsx',
+            resolveDir: resolve('src/web'),
+            contents: `
+            import { createContext, useContext } from 'react'
+            import * as ui from './ui.tsx'
+            export * from './ui.tsx'
+            // Hosts before #12 have no project settings provider.
+            const Project = Reflect.get(ui,'ProjectSettingsContext') ?? createContext(null)
+            export function Modal(props) {
+              const site = useContext(ui.SiteContext)
+              const tree = useContext(ui.TreeContext)
+              const project = useContext(Project)
+              const active = [site && 'site',tree && 'tree',project && 'project'].filter(Boolean)
+              return <ui.Modal {...props}>
+                <span hidden data-context={active.join(',')}/>
+                {props.children}
+              </ui.Modal>
+            }
+          `,
+          }))
+        },
+      },
+    ],
+  })
+  await page.route('**/app.js', (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text }),
+  )
+  await page.reload()
+  await page.getByRole('textbox', { name: '消息', exact: true }).waitFor()
+  const contexts = (name: string) =>
+    dialog(page, name).locator('[data-context]').getAttribute('data-context')
+  await click(page, '设置')
+  assert.equal(await contexts('设置'), '')
+  await click(page, '断开本窗口')
+  assert.equal(await contexts('断开本窗口'), '')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await click(page, '项目可读写')
+  assert.equal(await contexts('项目设置'), 'project')
 })

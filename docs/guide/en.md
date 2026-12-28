@@ -4,7 +4,7 @@
 
 This guide describes the current source tree. See the [changelog](../../CHANGELOG.md) for features included in each preview. [Install the preview with npm](#install-the-cli) or start from source. For a hands-on introduction to the conversation tree, [try a fork](#try-a-fork).
 
-[Models](#models) · [Permissions and data](#permissions-and-data) · [Development](#development)
+[Models](#models) · [MCP tools](#mcp-tools) · [Permissions and data](#permissions-and-data) · [Development](#development)
 
 ## Quick start
 
@@ -119,6 +119,24 @@ The launching process can supply one custom connection. Set `TREES_API_KEY` via 
 | `--calls`, `--parallelism` | Session calls are unlimited by default. A specified limit covers tasks, summaries and history questions across all branches of a session. You can add more calls. Each workspace allows four concurrent model requests by default. Call counts do not predict cost. |
 
 The `--calls` option applies to new sessions and sessions without a limit. Reopening a session with a saved limit preserves both the limit and the number of calls used.
+
+## MCP tools
+
+Trees can use tools from existing services as an [MCP client](https://modelcontextprotocol.io/). In a writable project, open **Settings → MCP**, check the project name and choose **Add server**. For example, name your documentation service “Library”.
+
+| Transport | What to enter |
+| --- | --- |
+| Local process (`stdio`) | The project must allow commands. Enter a program name or absolute path, with one argument per line. For example, use `node` and the absolute path of a server script you have reviewed. Trees starts it in a separate temporary directory without a shell. Use an executable on Windows. |
+| Streamable HTTP | Enter the HTTPS endpoint supplied by the service, or a loopback URL such as `http://127.0.0.1:3000/mcp`. Trees rejects redirects, query strings and fragments. If required, supply a temporary Bearer token when testing or enabling. Enter it again for each new connection. |
+
+**Testing and enabling a local server both start the program with your system permissions.** It can access files and the network before you approve any tool call. Only connect to programs and endpoints you trust. Trees ignores server declarations in the project and saves your entries in plain text in its own data directory. Keep secrets out of names, URLs, programs and arguments. Trees rejects common credential options such as `--token`, but cannot detect every secret.
+
+1. New servers start disabled. Choose **Test connection** and review the target. Trees lists the tools and disconnects. Review the descriptions, then choose **Enable** to make the tools discoverable across sessions and branches in this project.
+2. Ask one branch to “Look up API A in Library” and another to look up API B. For each call, review the project, session, branch, server, tool and full arguments. Allow once or deny. Unanswered requests expire after five minutes. Approved arguments go to the external service. Tool descriptions, arguments and results may reach the model and your local history.
+3. Expand the tool record in the requesting branch to see the result. Trees keeps up to 64 KiB of text and structured data per call. [Send a summary](#send-a-summary) to share findings with the main branch. If a call times out, disconnects or is cancelled, check the external service before trying again, especially for writes. Reconnecting or reopening a session never automatically resends the call.
+4. **Disable** disconnects the server and revokes pending approvals. **Remove** also deletes its configuration. Existing history remains. Enable the server again after closing the project, changing its permissions or restarting the background service. Closing the browser alone leaves the project running.
+
+Tools support [both standard transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports), including servers that use the older initialization handshake. Streamable HTTP accepts JSON or SSE responses. The older dual-endpoint HTTP+SSE transport, OAuth sign-in, resources and prompt templates are outside this release.
 
 ## Permissions and data
 

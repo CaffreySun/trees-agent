@@ -163,15 +163,19 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       requireThat(name && typeof grant === 'string' && entry.project?.grant === grant, 'stale_grant')
     return entry
   }
+  function pendingApprovals(entry: Entry) {
+    return [...(entry.project?.approvals.list() ?? []), ...entry.app.mcp.approvals.list()]
+  }
   async function describe(entry: Entry) {
     const { project } = entry
     if (project) checkProject(project.path)
+    const pending = pendingApprovals(entry)
     return {
       ...(await entry.app.workspace()),
       canOpen: host ? !host.single : !!open,
       access: project?.access,
       grant: project?.grant,
-      approvals: project?.approvals.list().map(({ id }) => fingerprint(id)),
+      approvals: project || pending.length ? pending.map(({ id }) => fingerprint(id)) : undefined,
     }
   }
   async function detach(entry: Entry) {
@@ -383,7 +387,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
         requireThat(
           !item.changing &&
             !item.writes &&
-            !item.project?.approvals.list().length &&
+            !pendingApprovals(item).length &&
             !(await item.app.busy({ includeStorage: true })),
           'workspace_busy',
         )
@@ -482,19 +486,26 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       }
       const write = method !== 'GET'
       const review = /^\/v1\/approvals\/([0-9a-f]{64})$/.exec(url.pathname)?.[1]
-      const item = write || review ? checked(name, grant) : get(name)
+      const mcp = url.pathname === '/v1/mcp'
+      const item = write || review || mcp ? checked(name, grant) : get(name)
       if (item.project) checkProject(item.project.path)
       if (write) item.writes++
       try {
+        if (mcp && method === 'GET') return item.app.mcp.view()
+        if (mcp && method === 'POST') return await item.app.mcp.change(input)
         if (method === 'GET' && review) {
-          const pending = item.project?.approvals.list().find(({ id }) => fingerprint(id) === review)
+          const pending = pendingApprovals(item).find(({ id }) => fingerprint(id) === review)
           requireThat(pending, 'stale_approval')
           return pending
         }
         if (method === 'POST' && url.pathname === '/v1/approvals') {
-          requireThat(item.project, 'invalid_workspace')
           const { id, allow } = parse(z.strictObject({ confirmed, id: key, allow: z.boolean() }), input)
-          item.project.approvals.decide(id, allow)
+          if (item.app.mcp.approvals.list().some((pending) => pending.id === id))
+            item.app.mcp.approvals.decide(id, allow)
+          else {
+            requireThat(item.project, 'stale_approval')
+            item.project.approvals.decide(id, allow)
+          }
           return { ok: true }
         }
         return await item.api.handle(method, url, input, locale)

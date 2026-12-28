@@ -21,7 +21,8 @@ import {
   recentProjects,
   workbenchState,
 } from '../../src/server/projects.ts'
-import { fixture, frames } from '../support/completions.ts'
+import { capture, fixture, frames } from '../support/completions.ts'
+import { books } from '../support/mcp.ts'
 
 test('空工作台能先配置全局模型和外观，不能借此访问文件、会话或修改项目', async (t) => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-empty-')))
@@ -469,4 +470,210 @@ test('仅最后聚焦的配对窗口收到切换请求，其他窗口代答无�
   assert.equal((await first('windows/ack', answer)).status, 409)
   await a.reader.cancel()
   await b.reader.cancel()
+})
+
+test('项目自带的 MCP 配置不执行，服务管理要有当前授权，取消命令权限后本地目标不可启动', async (t) => {
+  const { client, server, b, home } = await setup(t)
+  const call = await client()
+  const [locked] = (await server.desktop()).spaces
+  const marker = join(home, 'unexpected.txt')
+  const config = {
+    name: 'library',
+    transport: 'stdio',
+    command: process.execPath,
+    args: ['-e', "require('node:fs').writeFileSync(" + JSON.stringify(marker) + ",'started')"],
+  }
+  mkdirSync(join(b, '.trees'))
+  for (const file of [join(b, '.mcp.json'), join(b, '.trees', 'settings.json')]) {
+    writeFileSync(file, JSON.stringify({ mcpServers: { library: config } }))
+  }
+  const space = await server.terminal(projectPath(b), 'trusted')
+  const add = { kind: 'add', config, confirmed: true }
+  assert.deepEqual(await (await call('mcp', undefined, space)).json(), { servers: [] })
+  assert.deepEqual(await (await call('mcp', add, locked)).json(), { code: 'read_only' })
+  assert.equal((await call('mcp', undefined, { id: space.id })).status, 409)
+  assert.equal((await call('mcp', add, { ...space, grant: locked.grant })).status, 409)
+  for (const invalid of [
+    { ...add, confirmed: false },
+    { ...add, token: 'do-not-store' },
+    { ...add, config: { ...config, command: './from-project' } },
+    ...[
+      'http://example.invalid',
+      'https://user:secret@example.invalid',
+      'https://example.invalid?a=b',
+      'file:///mcp',
+    ].map((url) => ({
+      ...add,
+      config: { transport: 'http', name: 'books', url },
+    })),
+  ]) {
+    assert.deepEqual(await (await call('mcp', invalid, space)).json(), { code: 'invalid_mcp_config' })
+  }
+  const {
+    servers: [local],
+  } = await (await call('mcp', add, space)).json()
+  assert.equal(local.status, 'disabled')
+  assert.equal(existsSync(marker), false)
+  assert.deepEqual(
+    await (await call('mcp', { ...add, config: { ...config, name: 'Library' } }, space)).json(),
+    { code: 'duplicate_mcp_server' },
+  )
+  const write = await server.terminal(projectPath(b), 'write')
+  const start = { kind: 'enable', id: local.id, confirmed: true }
+  assert.equal((await call('mcp', start, space)).status, 409)
+  for (const kind of ['test', 'enable'])
+    assert.deepEqual(await (await call('mcp', { ...start, kind }, write)).json(), {
+      code: 'shell_disabled',
+    })
+  assert.equal(existsSync(marker), false)
+  assert.deepEqual(await (await call('mcp', { ...start, kind: 'remove' }, write)).json(), {
+    servers: [],
+  })
+  assert.equal(existsSync(marker), false)
+})
+
+test('直接请求 MCP 接口不能保存凭据参数，普通参数仍可原样重开', async (t) => {
+  const { client, server, b } = await setup(t)
+  const call = await client()
+  const target = projectPath(b)
+  const space = await server.terminal(target, 'trusted')
+  const save = async (args: string[], command = process.execPath) =>
+    (
+      await call(
+        'mcp',
+        {
+          kind: 'add',
+          confirmed: true,
+          config: { name: 'local', transport: 'stdio', command, args },
+        },
+        space,
+      )
+    ).json()
+  for (const args of [
+    ['--token', 'synthetic'],
+    ['--password=synthetic'],
+    ['--API-KEY:synthetic'],
+    ['--access_token', 'synthetic'],
+    ['--header', 'Authorization: Bearer synthetic'],
+    ['--header', 'Authorization', 'Basic synthetic'],
+    ['--header=X-Api-Key: synthetic'],
+    ['--url=https://user:synthetic@localhost'],
+    ['https://localhost/?token=synthetic'],
+    ['MCP_CLIENT_SECRET=synthetic'],
+    ['Bearer synthetic'],
+  ])
+    assert.deepEqual(await save(args), { code: 'invalid_mcp_config' }, args[0])
+  assert.deepEqual(await save([], process.execPath + ' --token=synthetic'), {
+    code: 'invalid_mcp_config',
+  })
+  assert.deepEqual(await (await call('mcp', undefined, space)).json(), { servers: [] })
+  const args = [
+    '--max-tokens',
+    '400',
+    '--tokenizer',
+    'token',
+    'docs/password.txt',
+    '--secret-file',
+    'local.cfg',
+  ]
+  const saved = await save(args)
+  assert.deepEqual(saved.servers[0].args, args)
+  const reopened = await server.terminal(target, 'write')
+  assert.deepEqual(await (await call('mcp', undefined, reopened)).json(), saved)
+})
+
+test('MCP 服务端与工作台共用地址和名称边界，按 Unicode 字符计数，同名只保存一个', async (t) => {
+  const { client, b, server } = await setup(t)
+  const call = await client()
+  const space = await server.terminal(projectPath(b), 'write')
+  const save = async (name: string, url = 'http://[::1]:3000/mcp') =>
+    (
+      await call(
+        'mcp',
+        {
+          kind: 'add',
+          confirmed: true,
+          config: { transport: 'http', name, url },
+        },
+        space,
+      )
+    ).json()
+  for (const url of [
+    'https://@localhost',
+    'https://:@localhost',
+    'https:///localhost',
+    'https://localhost?',
+    'https://localhost#',
+    'http://127.0.0.2',
+    'https://localhost/\u202e',
+  ]) {
+    assert.deepEqual(await save('docs', url), { code: 'invalid_mcp_config' }, url)
+  }
+  const wide = '𠮷'.repeat(48)
+  for (const name of ['', ' A', ' A ', 'A/B', 'a\u202e', wide + 'A']) {
+    assert.deepEqual(await save(name), { code: 'invalid_mcp_config' })
+  }
+  assert.equal((await save(wide)).servers[0].name, wide)
+  assert.equal((await save('CAFÉ')).servers.length, 2)
+  assert.deepEqual(await save('cafe\u0301'), { code: 'duplicate_mcp_server' })
+})
+
+test('MCP 审批绑定项目、会话和分支，项目降权撤销正在等待的审批且执行请求为零', async (t) => {
+  const api = await books(t, () => 'unexpected')
+  const args = { server: 'books', tool: 'read', arguments: { id: 'private-query' } }
+  const f = capture(({ messages }) =>
+    messages.at(-1)?.role === 'tool' ? frames('结束') : frames('', [{ name: 'mcp_call_tool', args }]),
+  )
+  const { client, server, b } = await setup(t, undefined, f.fetch)
+  const call = await client()
+  const [other] = (await server.desktop()).spaces
+  const target = await server.terminal(projectPath(b), 'write')
+  const config = { name: 'books', transport: 'http', url: api.url }
+  const {
+    servers: [item],
+  } = await (await call('mcp', { kind: 'add', config, confirmed: true }, target)).json()
+  const enable = { kind: 'enable', id: item.id, confirmed: true }
+  const connected = await (await call('mcp', enable, target)).json()
+  assert.equal(connected.servers[0].status, 'enabled')
+  const session = await (await call('sessions', { name: '审批', operationId: 'create' }, target)).json()
+  const { sessionId, initialBranchId, epoch } = session
+  const sent = await call(
+    'sessions/' + sessionId + '/commands',
+    {
+      sessionId,
+      epoch,
+      operationId: 'send',
+      body: { kind: 'send', to: initialBranchId, text: '查书' },
+    },
+    target,
+  )
+  assert.ok((await sent.json()).messageId)
+  const ref = await t.waitFor(
+    async () => {
+      const spaces = (await server.desktop()).spaces
+      const current = spaces.find((s) => s.id === target.id)
+      assert.equal(current?.approvals?.length, 1)
+      assert.ok(!JSON.stringify(spaces).includes('private-query'))
+      return current.approvals[0]
+    },
+    { timeout: 5000 },
+  )
+  const path = 'approvals/' + ref
+  assert.equal((await call(path, undefined, other)).status, 409)
+  const approval = await (await call(path, undefined, target)).json()
+  assert.equal(approval.sessionId, sessionId)
+  assert.equal(approval.branch, initialBranchId)
+  assert.deepEqual(approval.mcp, { server: 'books', tool: 'read' })
+  assert.deepEqual(JSON.parse(approval.command), args.arguments)
+  const allow = { id: approval.id, allow: true, confirmed: true }
+  assert.equal((await call('approvals', allow, other)).status, 409)
+  await assert.rejects(server.prepareUpgrade(), { code: 'workspace_busy' })
+  assert.deepEqual(api.calls, [])
+  const revoked = await server.terminal(projectPath(b), 'read')
+  assert.equal((await call('approvals', allow, target)).status, 409)
+  assert.equal((await call('approvals', allow, revoked)).status, 409)
+  assert.deepEqual(await (await call('mcp', undefined, revoked)).json(), { code: 'read_only' })
+  const restored = await server.terminal(projectPath(b), 'write')
+  assert.equal((await (await call('mcp', undefined, restored)).json()).servers[0].status, 'disabled')
+  assert.deepEqual(api.calls, [])
 })

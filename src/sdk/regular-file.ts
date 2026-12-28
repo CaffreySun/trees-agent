@@ -20,10 +20,22 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { requireThat } from '../core/ledger.ts'
+import { id, requireThat } from '../core/ledger.ts'
 import { maxFileBytes } from '../policy/files.ts'
 
 const flags = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+export function replacePrivateFile(path: string, content: string, check: () => void) {
+  const temp = path + '.' + id()
+  writeFileSync(temp, content + '\n', { mode: 0o600, flag: 'wx', flush: true })
+  try {
+    check()
+    renameSync(temp, path)
+  } catch (error) {
+    unlinkSync(temp)
+    throw error
+  }
+}
+
 export const digest = (content: Buffer | string) => createHash('sha256').update(content).digest('hex')
 
 // Callers pass canonical paths. Validate the opened file as well as the path,

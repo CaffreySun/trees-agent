@@ -1,5 +1,6 @@
 import { isUtf8 } from 'node:buffer'
 import {
+  type BigIntStats,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -11,10 +12,14 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { createCodingTools, createLocalBashOperations } from '@earendil-works/pi-coding-agent'
-import { requireThat } from '../core/ledger.ts'
+import { fingerprint, requireThat } from '../core/ledger.ts'
 import { checkRevision, maxFileBytes, permitsPath, uniqueEdits } from '../policy/files.ts'
 import type { ApproveCommand } from '../policy/project-access.ts'
 import { digest, readRegular, writeRegular } from './regular-file.ts'
+
+export function projectIdentity(root: string, file: BigIntStats) {
+  return fingerprint([root, String(file.dev), String(file.ino), String(file.birthtimeNs)])
+}
 
 const locks = new Map<string, Promise<void>>()
 async function serialized<T>(path: string, work: () => Promise<T>) {
@@ -401,5 +406,14 @@ export function workspaceTools(directory: string, options: Permissions) {
       AgentTool
     >
   }
-  return { root, checkRoot, browse, allowedPath, forBranch, enabled, toolSchemas }
+  return {
+    root,
+    identity: projectIdentity(root, identity),
+    checkRoot,
+    browse,
+    allowedPath,
+    forBranch,
+    enabled,
+    toolSchemas,
+  }
 }

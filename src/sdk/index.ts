@@ -27,6 +27,7 @@ import {
   openConfiguration,
 } from './configuration.ts'
 import { lifecycle } from './lifecycle.ts'
+import { projectMcp } from './mcp.ts'
 import { openServiceSettings, settingsFor } from './settings.ts'
 import { workspaceTools } from './workspace-tools.ts'
 
@@ -158,6 +159,16 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     files.checkRoot()
   }
   const uploads = attachmentStore(data, workspaceId, config.checkData)
+  const mcp = projectMcp({
+    data,
+    identity: files.identity,
+    // An embedder's file/command allow-list does not grant access to new external effects.
+    readOnly: config.readOnly || !!options.allowEffect,
+    allowShell: config.allowShell,
+    locale: hostLocale,
+    verify,
+    notify,
+  })
   const adapter = createPi({
     parallelism: options.parallelism,
     responseLimits: options.responseLimits,
@@ -165,14 +176,19 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     retry: config.retry,
     connection: (model) => config.connection(model),
     attachment: (id) => uploads.prompt(id),
-    toolSchemas: files.toolSchemas,
+    get toolSchemas() {
+      return [...files.toolSchemas, ...mcp.schemas()]
+    },
     instructions: () => {
       verify()
       return config.instructions()
     },
     tools: (io) => {
       verify()
-      return Object.values(files.forBranch(io.branch, io.sessionId)).filter(files.enabled)
+      return [
+        ...Object.values(files.forBranch(io.branch, io.sessionId)).filter(files.enabled),
+        ...mcp.tools(io),
+      ]
     },
     fetch: async (url, init) => {
       verify()
@@ -408,6 +424,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const life = lifecycle({ catalog, acquire, dispose, pathFor, notify })
   await life.recover()
   return {
+    mcp: { view: mcp.view, change: mcp.change, approvals: mcp.approvals },
     async workspace() {
       requireThat(!closed, 'closed')
       files.checkRoot()
@@ -528,7 +545,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       stopChecks.abort()
       listeners.clear()
       try {
-        const results = await Promise.allSettled([...sessions.keys()].map(dispose))
+        const results = await Promise.allSettled([mcp.close(), ...[...sessions.keys()].map(dispose)])
         const failed = results.find((x) => x.status === 'rejected')
         if (failed) throw failed.reason
       } finally {

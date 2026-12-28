@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
@@ -6,7 +6,8 @@ import { permitsPath } from '../policy/files.ts'
 import { type Access, approvalQueue } from '../policy/project-access.ts'
 import { checkDataSeparation } from '../sdk/configuration.ts'
 import type { createWorkspaceOpener } from '../sdk/index.ts'
-import { readRegular } from '../sdk/regular-file.ts'
+import { readRegular, replacePrivateFile } from '../sdk/regular-file.ts'
+import { projectIdentity } from '../sdk/workspace-tools.ts'
 
 export const directoryName = z
   .string()
@@ -30,7 +31,7 @@ export function projectPath(path: string): ProjectPath {
     requireThat(file.isDirectory(), 'invalid_workspace')
     return {
       directory,
-      identity: fingerprint([directory, String(file.dev), String(file.ino), String(file.birthtimeNs)]),
+      identity: projectIdentity(directory, file),
     }
   } catch (error) {
     if (error instanceof TreesError) throw error
@@ -49,18 +50,6 @@ const savedTrust = projectSchema.extend({ decision: z.uuidv4() })
 const recentEntries = z.array(z.union([directoryName, savedTrust])).max(20)
 type Recent = z.infer<typeof recentEntries>[number]
 const rootOf = (item: Recent) => (typeof item === 'string' ? item : item.directory)
-
-function replaceFile(path: string, content: string, check: () => void) {
-  const temp = path + '.' + id()
-  writeFileSync(temp, content + '\n', { mode: 0o600, flag: 'wx', flush: true })
-  try {
-    check()
-    renameSync(temp, path)
-  } catch (error) {
-    unlinkSync(temp)
-    throw error
-  }
-}
 
 export function recentProjects(data: string, check: () => void) {
   const path = join(data, 'recent.json')
@@ -96,7 +85,7 @@ export function recentProjects(data: string, check: () => void) {
     } else if (action === 'touch') {
       next.unshift(entries.find((item) => rootOf(item) === root) ?? root)
     } else if (action === 'once') next.unshift(root)
-    replaceFile(path, JSON.stringify(next.slice(0, 20)), check)
+    replacePrivateFile(path, JSON.stringify(next.slice(0, 20)), check)
   }
   return { list: () => read().map(rootOf), update, reuse }
 }
@@ -132,7 +121,7 @@ export function workbenchState(data: string, check: () => void) {
       verify()
       const content = JSON.stringify(workbenchSchema.parse(state))
       requireThat(Buffer.byteLength(content) < limit, 'storage_full')
-      replaceFile(path, content, verify)
+      replacePrivateFile(path, content, verify)
     },
   }
 }

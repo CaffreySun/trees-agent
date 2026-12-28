@@ -2,6 +2,11 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Connect MCP servers per project over stdio or Streamable HTTP. Review each call and see its result in the requesting branch. [Guide](./docs/guide/en.md#mcp-tools) · [#10](https://github.com/CaffreySun/trees-agent/issues/10)
+- 在项目中连接本地或远程 MCP 服务，逐次确认工具调用，在发起分支查看结果。[使用说明](./docs/guide/zh-CN.md#mcp-工具) · [#10](https://github.com/CaffreySun/trees-agent/issues/10)
+
 ## 0.4.13-preview.12 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.12`

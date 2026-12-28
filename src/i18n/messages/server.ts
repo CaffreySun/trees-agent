@@ -15,6 +15,13 @@ const en = {
   'server.list.join': ', ',
   'server.folderPicker.prompt': 'Trees · Choose a project folder, then confirm in the workbench',
   'server.activity.preparingTools': 'Preparing tool arguments',
+  'server.mcp.waiting': 'Waiting for your approval',
+  'server.mcp.calling': 'Calling the external service',
+  'server.mcp.denied':
+    'This call was denied or expired. Nothing was sent. Do not retry without permission.',
+  'server.mcp.unavailable':
+    'The MCP tool is unavailable. Check the project and connection before trying again.',
+  'server.mcp.invalid': 'Check the tool name and arguments. Nothing was sent.',
 } as const
 
 export type ServerKey = keyof typeof en
@@ -28,6 +35,11 @@ const zhCN: Record<ServerKey, Message> = {
   'server.list.join': '、',
   'server.folderPicker.prompt': 'Trees · 选择项目文件夹，返回工作台后确认打开',
   'server.activity.preparingTools': '准备工具参数',
+  'server.mcp.waiting': '等待你确认',
+  'server.mcp.calling': '正在调用外部服务',
+  'server.mcp.denied': '已拒绝或确认已过期，未发送执行请求。未经许可请勿重试。',
+  'server.mcp.unavailable': 'MCP 工具当前不可用。请核对项目和连接状态。',
+  'server.mcp.invalid': '请检查工具名和参数，未发送执行请求。',
 }
 
 export const server = { en, zhCN }

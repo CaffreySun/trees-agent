@@ -1,0 +1,641 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { type TestContext, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { type App, openTrees } from '../../src/sdk/index.ts'
+import { capture, fixture, frames } from '../support/completions.ts'
+import { books } from '../support/mcp.ts'
+import { endpoint, json, type Request, reply, tool } from '../support/mcp-client-server.ts'
+
+const name = '文档库'
+const read = (id: string, server = name) => ({
+  name: 'mcp_call_tool',
+  args: { server, tool: 'read', arguments: { id } },
+})
+function setup(t: TestContext, reply: Parameters<typeof capture>[0]) {
+  const home = mkdtempSync(join(tmpdir(), 'trees-mcp-app-'))
+  const workspace = join(home, '示例 A')
+  const dataDir = join(home, 'data')
+  mkdirSync(workspace)
+  const provider = capture(reply)
+  const apps: App[] = []
+  t.after(async () => {
+    for (const app of apps) await app.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  async function open(path = workspace, allowShell = false) {
+    const app = await openTrees({
+      home,
+      workspace: path,
+      dataDir,
+      trusted: true,
+      allowShell,
+      connections: [{ id: 'local', ...fixture }],
+      fetch: provider.fetch,
+    })
+    apps.push(app)
+    return app
+  }
+  return { home, workspace, dataDir, provider, open }
+}
+async function add(app: App, url: string, server = name) {
+  const { servers } = await app.mcp.change({
+    kind: 'add',
+    confirmed: true,
+    config: { transport: 'http', url, name: server },
+  })
+  const added = servers.find((s) => s.name === server)
+  assert.equal(added?.status, 'disabled')
+  assert.ok(added)
+  return added.id
+}
+async function enable(app: App, id: string, token?: string) {
+  const { servers } = await app.mcp.change({ kind: 'enable', id, token, confirmed: true })
+  const service = servers.find((s) => s.id === id)
+  assert.equal(service?.status, 'enabled', service?.error)
+}
+async function pending(t: TestContext, app: App, count = 1) {
+  return t.waitFor(
+    () => {
+      const list = app.mcp.approvals.list()
+      assert.equal(list.length, count)
+      return list
+    },
+    { timeout: 6000, interval: 10 },
+  )
+}
+
+test('同名 MCP 工具按服务区分，内置读取仍生效，凭据不进入模型、历史和项目配置', async (t) => {
+  const token = 'books-' + randomUUID()
+  const api = await books(t, ({ path }) => (path.endsWith('/B') ? 'beta-52' : 'alpha-27'), token)
+  const { provider, open, dataDir, workspace } = setup(t, ({ messages }, index) => {
+    const call = [
+      { name: 'mcp_list_tools', args: {} },
+      read('id'),
+      read('id', '手册'),
+      { name: 'read', args: { path: 'page.txt' } },
+    ][index]
+    if (call) return frames('', [{ ...call, id: 'call' + index }])
+    const answers = messages
+      .filter((m) => m.role === 'tool')
+      .slice(-3)
+      .map((m) => JSON.parse(m.content).text)
+    return frames(answers.join(','))
+  })
+  writeFileSync(join(workspace, 'page.txt'), 'local-14')
+  const app = await open()
+  const a = await add(app, api.url)
+  const b = await add(app, api.url + '/B', '手册')
+  assert.deepEqual(api.methods, [])
+  const session = await app.sessions.create({ name: '书单' })
+  const branch = session.initialBranchId
+  const before = await session.contextUsage(branch)
+  const tested = await app.mcp.change({ kind: 'test', id: a, token, confirmed: true })
+  assert.equal(tested.servers[0].status, 'tested')
+  assert.equal(tested.servers[0].tools[0].name, 'read')
+  assert.equal((await session.contextUsage(branch)).input, before.input)
+  await enable(app, a, token)
+  await enable(app, b, token)
+  const after = await session.contextUsage(branch)
+  assert.ok(after.input && before.input && after.input > before.input)
+  assert.equal(api.methods.filter((x) => x === 'tools/list').length, 3)
+  await session.send({ to: branch, text: '查询两个服务并读取本地文件' })
+  for (const [index, server] of [name, '手册'].entries()) {
+    const [request] = await pending(t, app)
+    assert.equal(request.sessionId, session.id)
+    assert.equal(request.branch, branch)
+    assert.deepEqual(request.mcp, { server, tool: 'read' })
+    assert.deepEqual(JSON.parse(request.command), { id: 'id' })
+    assert.equal(api.calls.length, index)
+    app.mcp.approvals.decide(request.id, true)
+    assert.throws(() => app.mcp.approvals.decide(request.id, true), { code: 'stale_approval' })
+  }
+  await session.idle()
+  const history = await session.history({ current: branch })
+  assert.deepEqual(
+    api.calls.map((x) => x.path),
+    ['/mcp', '/mcp/B'],
+  )
+  const discovery = provider.packets[1].messages.at(-1)
+  assert.ok(discovery)
+  const catalog = JSON.parse(JSON.parse(discovery.content).text)
+  assert.deepEqual(
+    catalog.tools.map((x: { server: string }) => x.server),
+    [name, '手册'],
+  )
+  assert.equal(catalog.tools[0].inputSchema.properties.id.type, 'string')
+  assert.equal(history.at(-1)?.text, 'alpha-27,beta-52,local-14')
+  assert.deepEqual(
+    history.flatMap((x) => x.calls ?? []).map((x) => [x.name, x.state]),
+    [
+      ['mcp_list_tools', 'done'],
+      ['mcp_call_tool', 'done'],
+      ['mcp_call_tool', 'done'],
+      ['read', 'done'],
+    ],
+  )
+  const file = readdirSync(dataDir).find((x) => x.startsWith('mcp-'))
+  assert.ok(file)
+  const settings = readFileSync(join(dataDir, file), 'utf8')
+  assert.ok(!JSON.stringify([history, provider.packets, app.mcp.view(), settings]).includes(token))
+  assert.ok(!JSON.stringify(provider.packets).includes(api.url))
+})
+
+test('工具清单按字节分页，拒绝无法放入一页的定义及能伪造审批显示的工具名', async (t) => {
+  let tools = ['a', 'b'].map((name) => ({ ...tool, name, description: '界'.repeat(3000) }))
+  const api = await endpoint(t, (r, res) => {
+    if (r.method !== 'tools/list') return false
+    json(res, reply(r, { ttlMs: 0, cacheScope: 'private', tools }))
+    return true
+  })
+  const { open } = setup(t, (_, i) =>
+    i < 2
+      ? frames('', [{ name: 'mcp_list_tools', args: { server: name, cursor: i } }])
+      : frames('已核对'),
+  )
+  const app = await open()
+  const id = await add(app, api.target.url)
+  await enable(app, id)
+  const session = await app.sessions.create({ name: '工具清单' })
+  const branch = session.initialBranchId
+  await session.send({ to: branch, text: '列出工具' })
+  await session.idle()
+  const calls = (await session.history({ current: branch })).flatMap((row) => row.calls ?? [])
+  assert.equal(calls.length, 2)
+  for (const [i, call] of calls.entries()) {
+    assert.equal(call.state, 'done')
+    assert.ok(call.text && Buffer.byteLength(call.text) <= 16 * 1024)
+    const page = JSON.parse(call.text)
+    assert.equal(page.cursor, i === 0 ? 1 : undefined)
+    assert.deepEqual(page.tools, [{ ...tools[i], server: name }])
+  }
+  await app.mcp.change({ kind: 'disable', confirmed: true, id })
+  for (const entry of [
+    { ...tool, description: '界'.repeat(6000) },
+    { ...tool, name: 'read\u202eexe' },
+  ]) {
+    tools = [entry]
+    const { servers } = await app.mcp.change({ kind: 'enable', confirmed: true, id })
+    assert.equal(servers[0].status, 'failed')
+    assert.deepEqual(servers[0].tools, [])
+  }
+  assert.equal(api.methods().includes('tools/call'), false)
+})
+
+test('配置被替换后，旧审批和连接不能执行，清单损坏不影响内置工具', async (t) => {
+  const api = await books(t, () => 'unexpected')
+  const { open, dataDir, workspace } = setup(t, ({ messages }) => {
+    const last = messages.at(-1)
+    assert.ok(last)
+    if (last.role === 'tool') return frames('完成')
+    return frames('', [
+      JSON.parse(last.content).text === '本地'
+        ? { name: 'read', args: { path: 'note.txt' } }
+        : read('stale'),
+    ])
+  })
+  const app = await open()
+  const id = await add(app, api.url)
+  await enable(app, id)
+  const session = await app.sessions.create({ name: '拒绝旧配置' })
+  const branch = session.initialBranchId
+  await session.send({ to: branch, text: '外部' })
+  const [request] = await pending(t, app)
+  const file = readdirSync(dataDir).find((x) => x.startsWith('mcp-'))
+  assert.ok(file)
+  const path = join(dataDir, file)
+  writeFileSync(path, '[]')
+  app.mcp.approvals.decide(request.id, true)
+  await session.idle()
+  assert.deepEqual(api.calls, [])
+  assert.deepEqual(app.mcp.approvals.list(), [])
+  await assert.rejects(app.mcp.change({ kind: 'enable', id, confirmed: true }), {
+    code: 'settings_changed',
+  })
+  await assert.rejects(add(app, api.url, '新服务'), { code: 'settings_changed' })
+  assert.equal(readFileSync(path, 'utf8'), '[]')
+  await app.close()
+  writeFileSync(path, '{')
+  writeFileSync(join(workspace, 'note.txt'), 'local-only')
+  const reopened = await open()
+  assert.throws(() => reopened.mcp.view(), { code: 'invalid_mcp_config' })
+  const restored = await reopened.sessions.open(session.id)
+  await restored.send({ to: branch, text: '本地' })
+  await restored.idle()
+  assert.equal(
+    (await restored.history({ current: branch })).flatMap((x) => x.calls ?? []).at(-1)?.text,
+    'local-only',
+  )
+})
+
+test('审批刚通过即移除并同名重建，旧请求不发送，关闭应用撤销新审批', async (t) => {
+  const api = await books(t, () => 'unexpected')
+  const { open } = setup(t, ({ messages }) =>
+    messages.at(-1)?.role === 'tool' ? frames('结束') : frames('', [read('X')]),
+  )
+  const app = await open()
+  const first = await add(app, api.url)
+  await enable(app, first)
+  const session = await app.sessions.create({ name: '撤销' })
+  const send = () => session.send({ to: session.initialBranchId, text: '查询' })
+  await send()
+  const [old] = await pending(t, app)
+  app.mcp.approvals.decide(old.id, true)
+  await app.mcp.change({ kind: 'remove', id: first, confirmed: true })
+  const second = await add(app, api.url + '/new')
+  assert.notEqual(first, second)
+  await enable(app, second)
+  await session.idle()
+  await send()
+  const [fresh] = await pending(t, app)
+  assert.throws(() => app.mcp.approvals.decide(old.id, true), { code: 'stale_approval' })
+  await app.close()
+  assert.throws(() => app.mcp.approvals.decide(fresh.id, true), { code: 'stale_approval' })
+  assert.deepEqual(api.calls, [])
+  assert.deepEqual(app.mcp.approvals.list(), [])
+  const reopened = await open()
+  assert.equal(reopened.mcp.view().servers[0].status, 'disabled')
+  assert.equal(api.methods.filter((x) => x === 'tools/list').length, 2)
+})
+
+test('stdio 测试和启用各建一条连接，进程退出撤销同服务的其他审批，不补发操作', async (t) => {
+  const { home, workspace, open } = setup(t, ({ messages }) => {
+    const last = messages.at(-1)
+    assert.ok(last)
+    if (last.role === 'tool') return frames('已核对')
+    const doc = JSON.parse(last.content).text
+    return frames('', [
+      { name: 'mcp_call_tool', args: { server: name, tool: 'readDoc', arguments: { doc } } },
+    ])
+  })
+  const log = join(home, 'stdio.log')
+  const fixture = fileURLToPath(new URL('../support/mcp-client-server.ts', import.meta.url))
+  const config = { name, transport: 'stdio', command: process.execPath, args: [fixture, log] }
+  const app = await open(workspace, true)
+  const {
+    servers: [{ id }],
+  } = await app.mcp.change({ kind: 'add', config, confirmed: true })
+  const requests = (): Request[] =>
+    readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((x) => JSON.parse(x))
+  const tested = await app.mcp.change({ kind: 'test', confirmed: true, id })
+  assert.equal(tested.servers[0].status, 'tested')
+  assert.deepEqual(
+    requests().map((x) => x.method),
+    ['server/discover', 'tools/list'],
+  )
+  await enable(app, id)
+  const s = await app.sessions.create({ name: '本机资料' })
+  const a = s.initialBranchId
+  const b = (await s.fork({ from: { start: a } })).branchId
+  await s.send({ to: a, text: 'normal' })
+  app.mcp.approvals.decide((await pending(t, app))[0].id, true)
+  await s.idle()
+  assert.equal((await s.history({ current: a })).flatMap((row) => row.calls ?? [])[0].text, 'doc normal')
+  await Promise.all([s.send({ to: a, text: 'exit' }), s.send({ to: b, text: 'never' })])
+  const list = await pending(t, app, 2)
+  const exit = list.find((x) => x.branch === a)
+  const other = list.find((x) => x.branch === b)
+  assert.ok(exit && other)
+  app.mcp.approvals.decide(exit.id, true)
+  await s.idle()
+  assert.throws(() => app.mcp.approvals.decide(other.id, true), { code: 'stale_approval' })
+  assert.equal(app.mcp.view().servers[0].error, 'mcp_disconnected')
+  await enable(app, id)
+  await app.close()
+  assert.deepEqual(
+    requests()
+      .filter((x) => x.method === 'tools/call')
+      .map((x) => x.params?.arguments?.doc),
+    ['normal', 'exit'],
+  )
+  assert.equal(requests().filter((x) => x.method === 'tools/list').length, 3)
+})
+
+test('发现时重复启用被拒绝，取消或关闭会断开探测并撤销连接', async (t) => {
+  const waiting: ReturnType<typeof Promise.withResolvers<void>>[] = []
+  const api = await endpoint(t, (request, response) => {
+    if (request.method !== 'tools/list') return false
+    const closed = Promise.withResolvers<void>()
+    waiting.push(closed)
+    response.once('close', () => closed.resolve())
+    return true
+  })
+  const { open } = setup(t, () => frames('结束'))
+  const app = await open()
+  const id = await add(app, api.target.url)
+  const start = { kind: 'enable', id, confirmed: true }
+  const first = app.mcp.change(start)
+  await t.waitFor(() => assert.equal(waiting.length, 1))
+  assert.equal(app.mcp.view().servers[0].status, 'connecting')
+  await assert.rejects(app.mcp.change(start), { code: 'mcp_busy' })
+  await app.mcp.change({ kind: 'disable', confirmed: true, id })
+  await waiting[0].promise
+  assert.equal((await first).servers[0].status, 'disabled')
+  const second = assert.rejects(app.mcp.change(start), { code: 'closed' })
+  await t.waitFor(() => assert.equal(waiting.length, 2))
+  await Promise.all([app.close(), second, waiting[1].promise])
+  assert.deepEqual(api.methods(), ['server/discover', 'tools/list', 'server/discover', 'tools/list'])
+})
+
+test('两个分支使用相同的模型调用编号，B 先返回时两边的历史和模型输入仍各自独立', async (t) => {
+  const release = Promise.withResolvers<void>()
+  const answers = { A: randomUUID(), B: randomUUID() }
+  const order: string[] = []
+  const api = await books(t, async ({ args }) => {
+    const id = args.id === 'A' ? 'A' : 'B'
+    if (id === 'A') await release.promise
+    order.push(id)
+    return answers[id]
+  })
+  const { open, provider } = setup(t, ({ messages }) => {
+    const last = messages.at(-1)
+    assert.ok(last)
+    if (last.role === 'tool') return frames('查询结果 ' + JSON.parse(last.content).text)
+    return frames('', [{ ...read(JSON.parse(last.content).text), id: 'same-call' }])
+  })
+  const app = await open()
+  await enable(app, await add(app, api.url))
+  const s = await app.sessions.create({ name: '查两册' })
+  const a = s.initialBranchId
+  const b = (await s.fork({ from: { start: a } })).branchId
+  try {
+    await Promise.all([s.send({ to: a, text: 'A' }), s.send({ to: b, text: 'B' })])
+    const requests = await pending(t, app, 2)
+    for (const [index, branch] of [a, b].entries()) {
+      const item = requests.find((x) => x.branch === branch)
+      assert.ok(item)
+      app.mcp.approvals.decide(item.id, true)
+      await t.waitFor(() => assert.equal(api.calls.length, index + 1), { timeout: 5000, interval: 10 })
+    }
+    await t.waitFor(
+      async () => assert.equal((await s.history({ current: b })).at(-1)?.text, '查询结果 ' + answers.B),
+      { timeout: 5000 },
+    )
+    assert.deepEqual(order, ['B'])
+    assert.ok(!JSON.stringify(await s.history({ current: a })).includes(answers.B))
+  } finally {
+    release.resolve()
+  }
+  await s.idle()
+  assert.deepEqual(order, ['B', 'A'])
+  for (const [branch, own, other] of [
+    [a, answers.A, answers.B],
+    [b, answers.B, answers.A],
+  ]) {
+    const history = await s.history({ current: branch })
+    assert.equal(history.at(-1)?.text, '查询结果 ' + own)
+    const calls = history.flatMap((x) => x.calls ?? [])
+    assert.equal(calls.length, 1)
+    assert.deepEqual([calls[0].name, calls[0].state, calls[0].text], ['mcp_call_tool', 'done', own])
+    assert.deepEqual(calls[0].args, read(branch === a ? 'A' : 'B').args)
+    const followup = provider.packets.filter((p) => JSON.stringify(p).includes(own))
+    assert.equal(followup.length, 1)
+    assert.ok(!JSON.stringify([history, followup]).includes(other))
+  }
+})
+
+test('停用、拒绝、旧授权和替换项目目录都不能触发外部操作', async (t) => {
+  const api = await books(t, () => 'should not execute')
+  const { open, workspace, home, provider } = setup(t, ({ messages }) =>
+    messages.at(-1)?.role === 'tool' ? frames('结束') : frames('', [read('X')]),
+  )
+  const app = await open()
+  const id = await add(app, api.url)
+  await enable(app, id)
+  const s = await app.sessions.create({ name: '否决' })
+  const branch = s.initialBranchId
+  for (const deny of [true, false]) {
+    await s.send({ to: branch, text: deny ? '拒绝' : '停用' })
+    const [item] = await pending(t, app)
+    if (deny) app.mcp.approvals.decide(item.id, false)
+    else await app.mcp.change({ kind: 'disable', id, confirmed: true })
+    await s.idle()
+    assert.deepEqual(app.mcp.approvals.list(), [])
+    assert.throws(() => app.mcp.approvals.decide(item.id, true), { code: 'stale_approval' })
+    assert.deepEqual(api.calls, [])
+  }
+  const history = await s.history({ current: branch })
+  const failed = history.flatMap((x) => x.calls ?? [])
+  assert.deepEqual(
+    failed.map((x) => x.state),
+    ['error', 'error'],
+  )
+  assert.match(failed[0].text ?? '', /拒绝/)
+  await s.send({ to: branch, text: '停用后再次请求' })
+  await s.idle()
+  assert.equal(
+    provider.packets.at(-1)?.tools?.some((x) => x.function.name.startsWith('mcp_')),
+    false,
+  )
+  const other = join(home, 'B')
+  mkdirSync(other)
+  const b = await open(other)
+  assert.deepEqual(b.mcp.view().servers, [])
+  await assert.rejects(b.mcp.change({ id, kind: 'enable', confirmed: true }), {
+    code: 'mcp_unavailable',
+  })
+  await app.close()
+  const restored = await open()
+  assert.equal(restored.mcp.view().servers[0].status, 'disabled')
+  await restored.close()
+  renameSync(workspace, workspace + '-old')
+  mkdirSync(workspace)
+  assert.deepEqual((await open()).mcp.view().servers, [])
+  assert.equal(api.methods.filter((x) => x === 'tools/list').length, 1)
+  assert.deepEqual(api.calls, [])
+})
+
+test('外部服务已经执行但丢失回复时，其他分支可读文件，重连与重开均不重放', async (t) => {
+  const writes: string[] = []
+  const api = await books(t, ({ args }) => {
+    writes.push(String(args.id))
+    return args.id === 'first' ? 'saved-once' : undefined
+  })
+  const { open, workspace } = setup(t, ({ messages }) => {
+    const last = messages.at(-1)
+    assert.ok(last)
+    if (last.role === 'tool') return frames('已核对回执')
+    const text = JSON.parse(last.content).text
+    if (text === 'local') return frames('', [{ name: 'read', args: { path: 'note.txt' } }])
+    return frames('', [read(text)])
+  })
+  writeFileSync(join(workspace, 'note.txt'), 'local-still-works')
+  const app = await open()
+  const id = await add(app, api.url)
+  await enable(app, id)
+  const s = await app.sessions.create({ name: '中途断线' })
+  const a = s.initialBranchId
+  const b = (await s.fork({ from: { start: a } })).branchId
+  for (const text of ['first', 'lost']) {
+    await s.send({ to: a, text })
+    app.mcp.approvals.decide((await pending(t, app))[0].id, true)
+    await s.idle()
+  }
+  const calls = (await s.history({ current: a })).flatMap((x) => x.calls ?? [])
+  assert.deepEqual(
+    calls.map((c) => c.state),
+    ['done', 'error'],
+  )
+  assert.match(calls[1].text ?? '', /核实外部操作结果/)
+  assert.equal(app.mcp.view().servers[0].error, 'mcp_disconnected')
+  assert.deepEqual(writes, ['first', 'lost'])
+  await s.send({ to: b, text: 'local' })
+  await s.idle()
+  assert.equal(
+    (await s.history({ current: b })).flatMap((x) => x.calls ?? [])[0].text,
+    'local-still-works',
+  )
+  await app.mcp.change({ kind: 'disable', confirmed: true, id })
+  await enable(app, id)
+  await s.release()
+  const same = await app.sessions.open(s.id)
+  await same.idle()
+  assert.deepEqual(app.mcp.approvals.list(), [])
+  await app.close()
+  const next = await open()
+  const restored = await next.sessions.open(s.id)
+  await enable(next, id)
+  await restored.idle()
+  // The SQLite JSON snapshot omits optional fields whose value is undefined.
+  assert.deepEqual(
+    (await restored.history({ current: a })).flatMap((x) => x.calls ?? []),
+    JSON.parse(JSON.stringify(calls)),
+  )
+  assert.deepEqual(next.mcp.approvals.list(), [])
+  assert.deepEqual(writes, ['first', 'lost'])
+})
+
+test('两个服务同时执行，停用一个不影响另一个，旧结果不能在重新启用后写入', async (t) => {
+  const release = Promise.withResolvers<void>()
+  const ongoing = Promise.withResolvers<void>()
+  const api = await books(t, async ({ path }) => {
+    if (path.endsWith('/B')) {
+      await ongoing.promise
+      return 'book-B'
+    }
+    await release.promise
+    return 'cancelled-A'
+  })
+  const { open, provider } = setup(t, ({ messages }) => {
+    const last = messages.at(-1)
+    assert.ok(last)
+    if (last.role === 'tool') return frames('完成')
+    const target = JSON.parse(last.content).text
+    return frames('', [read(target, target)])
+  })
+  const app = await open()
+  const id = await add(app, api.url, 'A')
+  await enable(app, id)
+  await enable(app, await add(app, api.url + '/B', 'B'))
+  const s = await app.sessions.create({ name: '并行' })
+  const a = s.initialBranchId
+  const b = (await s.fork({ from: { start: a } })).branchId
+  try {
+    await Promise.all([s.send({ to: a, text: 'A' }), s.send({ to: b, text: 'B' })])
+    for (const item of await pending(t, app, 2)) app.mcp.approvals.decide(item.id, true)
+    await t.waitFor(() => assert.equal(api.calls.length, 2), { timeout: 5000 })
+    await app.mcp.change({ kind: 'disable', id, confirmed: true })
+    await enable(app, id)
+    ongoing.resolve()
+    await s.idle()
+    assert.deepEqual(
+      api.replies.map((x) => x.args.id),
+      ['B'],
+    )
+  } finally {
+    ongoing.resolve()
+    release.resolve()
+  }
+  await t.waitFor(() => assert.equal(api.replies.length, 2))
+  const history = await s.history({ current: a })
+  const failed = history.flatMap((row) => row.calls ?? [])[0]
+  assert.equal(failed.state, 'error')
+  assert.match(failed.text ?? '', /已取消/)
+  assert.ok(!JSON.stringify([provider.packets, history]).includes('cancelled-A'))
+  assert.equal((await s.history({ current: b })).flatMap((row) => row.calls ?? [])[0].text, 'book-B')
+  assert.equal(api.calls.length, 2)
+})
+
+test('服务回显认证值只留下安全错误，取消在途操作后迟到的结果不能覆盖新的调用', async (t) => {
+  const token = 'only-for-transport-' + randomUUID()
+  const release = Promise.withResolvers<void>()
+  const api = await books(
+    t,
+    async ({ args }) => {
+      if (args.id === 'echo') return 'echo ' + token
+      if (args.id === 'late') await release.promise
+      return 'result:' + args.id
+    },
+    token,
+  )
+  const { open, provider, dataDir } = setup(t, ({ messages }) => {
+    const last = messages.at(-1)
+    assert.ok(last)
+    if (last.role === 'tool') return frames('已查看')
+    return frames('', [read(JSON.parse(last.content).text)])
+  })
+  const app = await open()
+  const id = await add(app, api.url)
+  await enable(app, id, token)
+  const s = await app.sessions.create({ name: '回显与取消' })
+  const branch = s.initialBranchId
+  async function allow(text: string) {
+    await s.send({ to: branch, text })
+    const [request] = await pending(t, app)
+    assert.ok(!JSON.stringify(request).includes(token))
+    app.mcp.approvals.decide(request.id, true)
+  }
+  await allow('echo')
+  await s.idle()
+  try {
+    await allow('late')
+    await t.waitFor(() => assert.equal(api.calls.length, 2), { timeout: 5000 })
+    await s.control({ kind: 'stop', branch, guard: await s.guard(branch, 'stop') })
+    await s.idle()
+    await s.send({ to: branch, text: 'fresh' })
+    assert.deepEqual(app.mcp.approvals.list(), [])
+    await s.control({ kind: 'drain', branch, guard: await s.guard(branch, 'drain') })
+    const [fresh] = await pending(t, app)
+    assert.deepEqual(JSON.parse(fresh.command), { id: 'fresh' })
+    app.mcp.approvals.decide(fresh.id, true)
+    await s.idle()
+  } finally {
+    release.resolve()
+  }
+  await t.waitFor(() => assert.equal(api.replies.length, 3))
+  assert.deepEqual(
+    api.replies.map((x) => x.args.id),
+    ['echo', 'fresh', 'late'],
+  )
+  const records = await s.history({ current: branch })
+  const calls = records.flatMap((x) => x.calls ?? [])
+  assert.equal(calls[0].state, 'error')
+  assert.match(calls[0].text ?? '', /无效响应/)
+  assert.equal(calls[1].state, 'unknown')
+  assert.equal(calls[2].text, 'result:fresh')
+  assert.deepEqual(
+    api.calls.map((x) => x.args.id),
+    ['echo', 'late', 'fresh'],
+  )
+  const visible = JSON.stringify([records, provider.packets, app.mcp.view()])
+  assert.ok(!visible.includes(token))
+  assert.ok(!visible.includes('result:late'))
+  await app.close()
+  for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
+    if (file.isFile()) assert.ok(!readFileSync(join(file.parentPath, file.name)).includes(token))
+  }
+})

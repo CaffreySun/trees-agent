@@ -1265,3 +1265,126 @@ test('仅破坏性提示或输出结构变化也撤销免询，其余工具照�
     [tool.name],
   )
 })
+
+test('过期的 MCP 审批不能迟到批准，发起分支记录拒绝且服务零执行', async (t) => {
+  const api = await books(t, () => 'unexpected')
+  const { open } = setup(t, (_packet, index) => (index ? frames('完成') : frames('', [read('expire')])))
+  const a = await open()
+  await enable(a, await add(a, api.url))
+  const session = await a.sessions.create({ name: '过期' })
+  const branch = session.initialBranchId
+  const ready = Promise.withResolvers<void>()
+  const off = a.subscribe(() => {
+    if (a.mcp.approvals.list().length) ready.resolve()
+  })
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+  try {
+    await session.send({ to: branch, text: '发起调用' })
+    await ready.promise
+    const [request] = a.mcp.approvals.list()
+    assert.deepEqual(request.mcp, { server: name, tool: 'read' })
+    assert.equal(request.expires - now, 300_000)
+    t.mock.timers.tick(299_999)
+    assert.deepEqual(a.mcp.approvals.list(), [request])
+    t.mock.timers.tick(1)
+    assert.deepEqual(a.mcp.approvals.list(), [])
+    assert.throws(() => a.mcp.approvals.decide(request.id, true), { code: 'stale_approval' })
+  } finally {
+    off()
+    t.mock.timers.reset()
+  }
+  await session.idle()
+  const [call] = (await session.history({ current: branch })).flatMap((row) => row.calls ?? [])
+  assert.equal(call.authorization?.decision, 'denied')
+  assert.equal(api.methods.includes('tools/call'), false)
+})
+
+test('隔离含明文凭据的旧 MCP 目标，其他定义照常使用，仅明确修复或删除才改变旧条目', async (t) => {
+  const api = await books(t, () => 'unexpected')
+  const { open, workspace, dataDir } = setup(t, () => frames('完成'))
+  const first = await open()
+  const safe = await add(first, api.url)
+  await first.close()
+  const filename = readdirSync(dataDir).find((file) => /^mcp-.*\.json$/.test(file))
+  assert.ok(filename)
+  const file = join(dataDir, filename)
+  const secret = 'synthetic-' + randomUUID()
+  const entries = [
+    '--secret-access-key',
+    '--private-key',
+    '--secret-key',
+    '--access-key',
+    '--passwd',
+  ].map((flag, index) => ({
+    id: randomUUID(),
+    config: {
+      name: 'old-' + index,
+      transport: 'stdio',
+      command: 'old-private-path',
+      args: [flag, secret],
+    },
+  }))
+  const remote = {
+    id: randomUUID(),
+    config: { name: '--passwd synthetic', transport: 'http', url: api.url + '/old-path' },
+  }
+  const before = JSON.stringify([...JSON.parse(readFileSync(file, 'utf8')), ...entries, remote])
+  writeFileSync(file, before)
+  const a = await open(workspace, true)
+  const view = a.mcp.view()
+  assert.equal(JSON.stringify(view).includes(secret), false)
+  assert.equal(JSON.stringify(view).includes('old-private-path'), false)
+  assert.equal(view.servers.length, 7)
+  const hidden = view.servers.slice(1)
+  assert.equal(hidden.at(-1)?.name, 'MCP ' + remote.id)
+  assert.equal(hidden[0].name, 'old-0')
+  for (const row of hidden) {
+    const { id } = row
+    assert.equal(row.invalidDefinition, true)
+    assert.equal(row.status, 'disabled')
+    assert.equal(row.auth, undefined)
+    assert.equal(row.policy, undefined)
+    if (row.transport === 'stdio') {
+      assert.equal(row.command, '')
+      assert.deepEqual(row.args, [])
+    } else assert.equal(row.url, '')
+    for (const kind of ['test', 'enable']) {
+      await assert.rejects(a.mcp.change({ kind, id, confirmed: true }), { code: 'invalid_mcp_config' })
+    }
+    for (const format of ['claude', 'vscode', 'codex']) {
+      assert.throws(() => a.mcp.export({ format, ids: [safe, id] }), { code: 'invalid_mcp_config' })
+    }
+  }
+  assert.deepEqual(api.methods, [])
+  assert.equal(readFileSync(file, 'utf8'), before)
+  await enable(a, safe)
+  const [old] = entries
+  const config = { name: old.config.name, transport: 'http', url: api.url }
+  const replace = {
+    kind: 'import',
+    scope: 'project',
+    confirmed: true,
+    items: [{ config, replaceId: old.id }],
+  }
+  await assert.rejects(a.mcp.change(replace), { code: 'invalid_mcp_config' })
+  await add(a, api.url, 'another')
+  const readRows = () => JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(readRows().slice(1, 7), [...entries, remote])
+  const repaired = await a.mcp.change({ kind: 'edit', id: old.id, confirmed: true, config })
+  assert.equal(repaired.servers[0].status, 'enabled')
+  assert.notEqual(repaired.servers[1].id, old.id)
+  assert.equal(repaired.servers[1].invalidDefinition, undefined)
+  assert.equal(repaired.servers[1].policy?.default, 'ask')
+  await a.mcp.change({ kind: 'remove', id: remote.id, confirmed: true })
+  assert.deepEqual(readRows().slice(2, -1), entries.slice(1))
+  for (const entry of entries.slice(1))
+    await a.mcp.change({ kind: 'remove', id: entry.id, confirmed: true })
+  assert.equal(readFileSync(file, 'utf8').includes(secret), false)
+  await a.close()
+  const restored = await open()
+  assert.deepEqual(
+    restored.mcp.view().servers.map((s) => s.name),
+    [name, 'old-0', 'another'],
+  )
+})

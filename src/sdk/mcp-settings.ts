@@ -2,19 +2,50 @@ import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { id, requireThat, TreesError } from '../core/ledger.ts'
-import { mcpNameKey } from '../policy/mcp.ts'
+import { isMcpConfig, mcpName, mcpNameKey } from '../policy/mcp.ts'
 import type { McpConfig, McpDefinition, McpScope } from '../protocol/mcp.ts'
 import type { McpBinding } from './mcp-runtime.ts'
-import { configSchema } from './mcp-validation.ts'
 import { readRegular, replacePrivateFile } from './regular-file.ts'
 
 const limit = 16
 const maxBytes = 1024 * 1024
-const saved = z.array(z.strictObject({ id: z.uuidv4(), config: configSchema })).max(limit)
+// Only the private file reader accepts an older shape. Keep the original for
+// unrelated writes and for erasing a retired credential by its exact binding.
+const stored = z.discriminatedUnion('transport', [
+  z.looseObject({
+    transport: z.literal('stdio'),
+    name: z.string(),
+    command: z.string(),
+    args: z.array(z.string()),
+  }),
+  z.looseObject({ transport: z.literal('http'), name: z.string(), url: z.string() }),
+])
+const saved = z.array(z.strictObject({ id: z.uuidv4(), config: stored })).max(limit)
 // A failed erasure must be retriable after restart without restoring a removed target.
 const manifest = z.strictObject({ servers: saved, pendingRemoval: saved })
-const nameOf = (row: McpBinding) => mcpNameKey(row.config.name)
-export type McpEntry = McpBinding & { scope: McpScope; shadowedBy?: string; overrides?: string }
+const displayName = ({ id, config }: McpBinding) => (mcpName(config.name) ? config.name : 'MCP ' + id)
+const nameOf = (row: McpBinding) => mcpNameKey(displayName(row))
+export type McpEntry = McpBinding & {
+  scope: McpScope
+  shadowedBy?: string
+  overrides?: string
+  invalidDefinition?: true
+}
+
+function visible(row: McpBinding, scope: McpScope): McpEntry {
+  const transport = row.config.transport
+  if (isMcpConfig(row.config)) return { ...row, scope }
+  const name = displayName(row)
+  return {
+    id: row.id,
+    scope,
+    invalidDefinition: true,
+    config:
+      transport === 'stdio'
+        ? { name, transport: 'stdio', command: '', args: [] }
+        : { name, transport: 'http', url: '' },
+  }
+}
 
 function definitions(path: string, check: () => void) {
   let snapshot: string | undefined
@@ -100,13 +131,11 @@ export function mcpSettings(
     const global = files.global.list()
     const rows: McpEntry[] = [
       ...local.map((row) => ({
-        ...row,
-        scope: 'project' as const,
+        ...visible(row, 'project'),
         overrides: global.find((other) => nameOf(other) === nameOf(row))?.id,
       })),
       ...global.map((row) => ({
-        ...row,
-        scope: 'global' as const,
+        ...visible(row, 'global'),
         shadowedBy: local.find((other) => nameOf(other) === nameOf(row))?.id,
       })),
     ]
@@ -193,8 +222,11 @@ export function mcpSettings(
     for (const { config, replaceId, otherScopeId } of items) {
       const collision = conflicts(scope, config, rows)
       requireThat(collision.otherScopeId === otherScopeId, 'stale_mcp')
-      if (replaceId) requireThat(collision.conflictId === replaceId, 'stale_mcp')
-      else requireThat(!collision.conflictId || collision.conflictId === editId, 'duplicate_mcp_server')
+      if (replaceId) {
+        requireThat(collision.conflictId === replaceId, 'stale_mcp')
+        requireThat(!rows.find((row) => row.id === replaceId)?.invalidDefinition, 'invalid_mcp_config')
+      } else
+        requireThat(!collision.conflictId || collision.conflictId === editId, 'duplicate_mcp_server')
       const original = replaceId ?? editId
       const index = original ? next.findIndex((row) => row.id === original) : next.length
       requireThat(index >= 0, 'stale_mcp')

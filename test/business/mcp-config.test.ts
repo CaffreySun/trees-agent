@@ -57,6 +57,28 @@ test('旧配置兼容，新增字段须严格区分本地和远程，不接受�
     assert.equal(isMcpConfig(value), false)
 })
 
+test('拒绝明文凭据选项的分离值、赋值和常见拼写，保留文件名和计数参数', () => {
+  for (const name of [
+    'secret-access-key',
+    'private-key',
+    'secret-key',
+    'access-key',
+    'passwd',
+    'client-secret',
+    'api-key',
+    'access-token',
+  ]) {
+    const camel = name.replace(/-([a-z])/g, (_, initial: string) => initial.toUpperCase())
+    for (const key of [name, name.replaceAll('-', '_'), camel, name.toUpperCase()]) {
+      for (const args of [[`--${key}`, 'sample'], [`--${key}=sample`], ['--set', `${key}=sample`]]) {
+        assert.equal(isMcpConfig({ ...local, args }), false, key)
+      }
+    }
+  }
+  const args = ['private-key.mjs', 'access_key.json', '--max-tokens', '512', '--token-count=5']
+  assert.ok(isMcpConfig({ ...local, args }))
+})
+
 test('环境及头只允许受控字段，拦截大小写冲突、保留项、加载钩子、原型键和控制符', () => {
   for (const key of [
     'PATH',

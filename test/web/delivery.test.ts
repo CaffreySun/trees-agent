@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import type { Locator } from 'playwright-core'
 import { bench, button, click, shot } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 
@@ -155,16 +157,25 @@ test('正文按引用接收时，原件和引用在同一条来信中，模型�
   await page.getByText('收到附件', { exact: true }).waitFor()
   const entry = page.locator('.from-entry')
   const quote = entry.getByRole('button', { name: /^原文引用/ })
+  async function checkDownload(scope: Locator) {
+    const download = scope.getByRole('button', { name: '下载 编号.txt', exact: true })
+    await download.waitFor()
+    const [saved] = await Promise.all([page.waitForEvent('download'), download.click()])
+    assert.equal(saved.suggestedFilename(), '编号.txt')
+    assert.deepEqual(readFileSync(await saved.path()), Buffer.from('T-417'))
+  }
   await quote.waitFor()
-  await entry.getByRole('button', { name: '下载 编号.txt' }).waitFor()
+  await checkDownload(entry)
   const input = JSON.stringify(provider.packets.find((packet) => packet.model === 'small')?.messages)
   assert.match(input, /T-417/)
   assert.match(input, /read_tree/)
   assert.doesNotMatch(input, /额外验收条款/)
+  await page.reload()
+  await page.getByRole('heading', { name: '验收方', exact: true }).waitFor()
   await quote.click()
   const details = page.getByRole('dialog', { name: '消息投递' })
   await details.getByText(raw, { exact: true }).waitFor()
-  await details.getByRole('button', { name: '下载 编号.txt' }).waitFor()
+  await checkDownload(details)
 })
 
 test('单条 Agent 消息在工作台确认接收原文引用，Pi 工具按同一来源分页读取', async (t) => {

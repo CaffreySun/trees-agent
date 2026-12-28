@@ -339,4 +339,80 @@ for (const locale of ['zh-CN', 'en-US']) {
     assert.ok(await enable.isEnabled())
     assert.equal(app.mcp.view().servers[0].status, 'disabled')
   })
+
+  test(`全局 MCP 配置达到上限或已被移除时，不提示修改项目权限和工具（${locale}）`, async (t) => {
+    const english = locale === 'en-US'
+    const { app, window } = await bench(t, undefined, {
+      projectAccess: 'write',
+      browserLocale: locale,
+    })
+    await app.mcp.change({
+      kind: 'import',
+      scope: 'global',
+      confirmed: true,
+      items: Array.from({ length: 16 }, (_, index) => ({
+        config: { name: 'Global ' + index, transport: 'http', url: 'https://example.org/' + index },
+      })),
+    })
+    const first = await window(1180)
+    const second = await window(1180)
+    const entry = (page: Page) => page.getByRole('region', { name: 'Global 0', exact: true })
+    for (const page of [first, second]) {
+      await click(page, english ? 'Settings' : '设置')
+      await click(page, 'MCP')
+      await entry(page).waitFor()
+    }
+    const add = english ? 'Add server' : '添加服务'
+    await click(first, add)
+    const modal = first.getByRole('dialog').last()
+    const url = modal.getByLabel(english ? 'Server URL' : '服务地址')
+    await modal.getByLabel(english ? 'Server name' : '服务名称').fill('Overflow')
+    await url.fill('https://example.org')
+    await modal.getByRole('button', { name: add }).click()
+    const limit = await modal.getByRole('alert').innerText()
+    assert.equal(await url.inputValue(), 'https://example.org')
+    await first.keyboard.press('Escape')
+    await entry(first)
+      .getByRole('button', { name: english ? 'Edit server' : '编辑服务' })
+      .click()
+    await url.fill('https://example.org/change')
+    await entry(second)
+      .getByRole('button', { name: english ? 'Remove' : '移除' })
+      .click()
+    await click(second, english ? 'Confirm removal' : '确认移除')
+    await entry(second).waitFor({ state: 'detached' })
+    await modal.getByRole('button', { name: english ? 'Save changes' : '保存更改' }).click()
+    const stale = await modal.getByRole('alert').innerText()
+    assert.equal(await url.inputValue(), 'https://example.org/change')
+    assert.deepEqual(
+      { limit, stale },
+      english
+        ? {
+            limit: 'Global MCP limit reached. Reduce the number or size of the definitions.',
+            stale: 'The server, configuration or permissions changed. Refresh and review again.',
+          }
+        : {
+            limit: '全局 MCP 配置已达上限，请减少配置项或缩小配置内容。',
+            stale: '服务、配置或权限已变更。请刷新后重新核对。',
+          },
+    )
+    assert.equal(app.mcp.view().servers.length, 15)
+  })
+
+  test(`宿主限制全局 MCP 时，不提示修改项目权限（${locale}）`, async (t) => {
+    const english = locale === 'en-US'
+    const { window } = await bench(t, undefined, { allowEffect: () => false, browserLocale: locale })
+    const page = await window(1180)
+    await click(page, english ? 'Settings' : '设置')
+    const loaded = page.waitForResponse('**/v1/global/mcp')
+    await click(page, 'MCP')
+    assert.deepEqual(await (await loaded).json(), { code: 'read_only' })
+    assert.equal(
+      await page.getByRole('dialog').getByRole('alert').innerText(),
+      english
+        ? 'This host restricts access to global MCP definitions.'
+        : '当前宿主限制了对全局 MCP 配置的访问。',
+    )
+    assert.ok(await button(page, english ? 'Add server' : '添加服务').isDisabled())
+  })
 }

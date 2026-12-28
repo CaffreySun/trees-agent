@@ -5,9 +5,16 @@ import { globalRequest } from './client.ts'
 import { useT } from './i18n.tsx'
 import { ServerEditor } from './McpEditor.tsx'
 import { mcpLabel } from './McpName.tsx'
-import { type DefinitionForm, mcpFault, ServerDialog, Target, useMcpList } from './McpShared.tsx'
+import {
+  type DefinitionForm,
+  DefinitionModal,
+  describeGlobalMcp,
+  ServerDialog,
+  Target,
+  useMcpList,
+} from './McpShared.tsx'
 import { DefinitionToolbar } from './McpTransfer.tsx'
-import { Modal, useDialogs, useSettings } from './ui.tsx'
+import { useDialogs, useSettings } from './ui.tsx'
 
 const shared = { scope: 'global', confirmed: true } as const
 
@@ -74,17 +81,17 @@ function Definition({
             open(
               <GlobalForm
                 render={(target) => (
-                  <Modal
+                  <DefinitionModal
+                    target={target}
                     title={tr('mcp.remove')}
                     submit={tr('mcp.confirmRemove')}
                     danger
                     disabled={!target.online}
                     onSubmit={() => save({ ...shared, kind: 'remove', id, revision })}
                   >
-                    <strong>{tr('mcp.definitions')}</strong>
                     <Target server={server} />
                     <p className="negative">{tr('mcp.removeGlobal')}</p>
-                  </Modal>
+                  </DefinitionModal>
                 )}
               />,
             )
@@ -104,6 +111,7 @@ export function GlobalMcpSettings() {
   const { view, error, beginWrite, reload } = useMcpList(
     online,
     useCallback((signal) => globalRequest<McpView>(space, '/mcp', undefined, signal), [space]),
+    describeGlobalMcp,
   )
   const [search, setSearch] = useState('')
   const servers = view?.servers.filter((s) => s.scope === 'global') ?? []
@@ -112,11 +120,7 @@ export function GlobalMcpSettings() {
 
   async function save(action: GlobalMcpChange) {
     const apply = beginWrite()
-    try {
-      apply(await globalRequest<McpView>(space, '/mcp', action))
-    } catch (error) {
-      throw mcpFault(error)
-    }
+    apply(await globalRequest<McpView>(space, '/mcp', action))
   }
 
   return (
@@ -131,21 +135,10 @@ export function GlobalMcpSettings() {
         open={(render) => open(<GlobalForm render={render} />)}
         add={({ config }) => save({ ...shared, kind: 'add', config })}
         preview={(text, signal) =>
-          globalRequest<McpImportPreview>(
-            space,
-            '/mcp/preview',
-            { scope: 'global', text },
-            signal,
-          ).catch((error) => {
-            throw mcpFault(error)
-          })
+          globalRequest<McpImportPreview>(space, '/mcp/preview', { scope: 'global', text }, signal)
         }
         apply={(items) => save({ ...shared, kind: 'import', items })}
-        exportText={(body) =>
-          globalRequest<{ text: string }>(space, '/mcp/export', body).catch((error) => {
-            throw mcpFault(error)
-          })
-        }
+        exportText={(body) => globalRequest<{ text: string }>(space, '/mcp/export', body)}
         refresh={online ? reload : undefined}
       />
       {error && (

@@ -15,13 +15,14 @@ import { counterpart, OverrideNotice, ServerEditor } from './McpEditor.tsx'
 import { McpName } from './McpName.tsx'
 import {
   type DefinitionForm,
+  DefinitionModal,
   type DefinitionTarget,
-  Destination,
+  describeGlobalMcp,
   focusStep,
   sourceOf,
   Target,
 } from './McpShared.tsx'
-import { CopyText, Icon, Modal } from './ui.tsx'
+import { CopyText, Icon } from './ui.tsx'
 
 const formats = ['claude', 'vscode', 'codex'] as const
 type Row = McpImportItem & { selected: boolean; key: string }
@@ -192,13 +193,18 @@ function ImportServers({
       setFormat(result.format)
     } catch (e) {
       if (!controller.signal.aborted)
-        fail(describe(e instanceof Fault ? e : new Fault('invalid_mcp_config')))
+        fail(
+          scope === 'global'
+            ? describeGlobalMcp(e)
+            : describe(e instanceof Fault ? e : new Fault('invalid_mcp_config')),
+        )
     } finally {
       setReading(false)
     }
   }
   return (
-    <Modal
+    <DefinitionModal
+      target={target}
       medium
       title={tr('mcp.import')}
       submit={format ? tr('mcp.confirmImport', { count: items.length }) : undefined}
@@ -233,7 +239,6 @@ function ImportServers({
           : undefined
       }
     >
-      <Destination target={target} />
       {!format ? (
         <>
           {scope === 'global' && <p className="muted">{tr('mcp.globalHint')}</p>}
@@ -368,7 +373,7 @@ function ImportServers({
           )}
         </>
       )}
-    </Modal>
+    </DefinitionModal>
   )
 }
 
@@ -393,7 +398,8 @@ function ExportServers({
     setTimeout(() => URL.revokeObjectURL(link.href), 0)
   }
   return (
-    <Modal
+    <DefinitionModal
+      target={target}
       medium
       title={tr('mcp.export')}
       submit={text ? undefined : tr('mcp.preview')}
@@ -418,7 +424,6 @@ function ExportServers({
             }
       }
     >
-      <Destination target={target} />
       <p className="muted">{tr('mcp.exportHelp')}</p>
       {text ? (
         <>
@@ -465,6 +470,6 @@ function ExportServers({
           )}
         </>
       )}
-    </Modal>
+    </DefinitionModal>
   )
 }

@@ -4,6 +4,9 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 
 ## Unreleased · 未发布
 
+- Import and export MCP definitions, reuse them across projects, sign in with OAuth and set tool permissions per project. Preview resources and prompts in the current branch before sending. [Guide](./docs/guide/en.md#mcp-tools) · [#11](https://github.com/CaffreySun/trees-agent/issues/11)
+- 支持导入导出和跨项目复用 MCP 配置，按项目登录、设置工具权限，在当前分支预览资源和提示模板后再发送。[使用说明](./docs/guide/zh-CN.md#mcp-工具) · [#11](https://github.com/CaffreySun/trees-agent/issues/11)
+
 - Connect MCP servers per project over stdio or Streamable HTTP. Review each call and see its result in the requesting branch. [Guide](./docs/guide/en.md#mcp-tools) · [#10](https://github.com/CaffreySun/trees-agent/issues/10)
 - 在项目中连接本地或远程 MCP 服务，逐次确认工具调用，在发起分支查看结果。[使用说明](./docs/guide/zh-CN.md#mcp-工具) · [#10](https://github.com/CaffreySun/trees-agent/issues/10)
 

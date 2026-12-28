@@ -50,6 +50,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json && node scripts/build.mjs",
     "test:web": "npm run typecheck && npm run build && node scripts/test.mjs web",
+    "test:web:required": "npm run test:web -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/release/require-settings.mjs --test-reporter-destination=stderr",
     "lint": "biome check src test scripts",
     "format": "biome check --write src test scripts",
     "test": "node scripts/test.mjs business",
@@ -60,7 +61,8 @@
     "test:model:web": "npm run typecheck && npm run build && node scripts/test.mjs live-web",
     "test:model": "npm run typecheck && node scripts/test.mjs model",
     "test:design": "node --test docs/verification/business.test.mjs && node docs/verification/protocol.check.ts && node docs/verification/coverage.mjs",
-    "check": "npm run typecheck && npm run lint && npm test && npm run test:workflow",
+    "check:settings": "node scripts/check-settings.mjs",
+    "check": "npm run typecheck && npm run lint && npm test && npm run check:settings && npm run test:workflow",
     "prepack": "npm run build",
     "test:package": "node --test test/package/install.test.ts"
   },

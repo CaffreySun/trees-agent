@@ -60,10 +60,9 @@ export function updateChangelog(log, version, notes) {
   return log.slice(0, start) + '\n' + notes + entries
 }
 
-async function prepare() {
-  const { CHANNEL, BUMP, EXPECTED_VERSION, GITHUB_OUTPUT, RUNNER_TEMP } = process.env
-  const out = join(RUNNER_TEMP, 'release')
-  mkdirSync(out, { recursive: true })
+// The write-capable job independently derives the same five edits from main.
+// Never apply a patch supplied by an artifact to a privileged checkout.
+export function planVersion(channel, bump, expected) {
   const pkg = JSON.parse(read('package.json'))
   const lock = JSON.parse(read('package-lock.json'))
   const previous = pkg.version
@@ -72,22 +71,13 @@ async function prepare() {
   assert.equal(pkg.publishConfig.access, 'public')
   assert.equal(lock.version, previous)
   assert.equal(lock.packages[''].version, previous)
-  const { version, tag } = nextRelease(previous, CHANNEL, BUMP, EXPECTED_VERSION)
-  const response = await fetch('https://registry.npmjs.org/trees-agent', {
-    signal: AbortSignal.timeout(30000),
-  })
-  assert(response.ok, 'Cannot read npm metadata')
-  const registry = await response.json()
-  assert(registry.versions[previous], 'Source version has not been published')
-  assert(!registry.versions[version], 'Version already published')
-  assert(!git('tag', '--list', 'v' + version), 'Release tag already exists')
+  const { version, tag } = nextRelease(previous, channel, bump, expected)
   const base =
     git('tag', '--list', 'v' + previous) ||
     git('log', '-1', '--format=%H', '-S' + previous, '--', 'package.json')
   assert(base, 'Missing previous release boundary')
   git('merge-base', '--is-ancestor', base, 'HEAD')
-  if (CHANNEL === 'stable') {
-    assert.equal(registry['dist-tags'].rc, previous, 'Only promote the active RC')
+  if (channel === 'stable') {
     git(
       'diff',
       '--exit-code',
@@ -104,22 +94,43 @@ async function prepare() {
   const subjects = git('log', '--no-merges', '--format=%s', base + '..HEAD')
     .split('\n')
     .filter(Boolean)
-  const notes = releaseNotes(CHANNEL, version, subjects)
-  writeFileSync('CHANGELOG.md', updateChangelog(read('CHANGELOG.md'), version, notes))
-  writeFileSync(join(out, 'notes.md'), notes)
-  pkg.version = version
-  pkg.publishConfig.tag = tag
-  lock.version = version
-  lock.packages[''].version = version
-  save('package.json', pkg)
-  save('package-lock.json', lock)
-  for (const path of ['docs/guide/en.md', 'docs/guide/zh-CN.md']) {
-    const text = read(path)
-    assert(text.includes(previous), 'Update the version in ' + path)
-    writeFileSync(path, text.replaceAll(previous, version))
+  const notes = releaseNotes(channel, version, subjects)
+  function apply() {
+    writeFileSync('CHANGELOG.md', updateChangelog(read('CHANGELOG.md'), version, notes))
+    pkg.version = version
+    pkg.publishConfig.tag = tag
+    lock.version = version
+    lock.packages[''].version = version
+    save('package.json', pkg)
+    save('package-lock.json', lock)
+    for (const path of ['docs/guide/en.md', 'docs/guide/zh-CN.md']) {
+      const text = read(path)
+      assert(text.includes(previous), 'Update the version in ' + path)
+      writeFileSync(path, text.replaceAll(previous, version))
+    }
   }
+  return { previous, version, tag, notes, apply }
+}
+
+async function prepare() {
+  const { CHANNEL, BUMP, EXPECTED_VERSION, GITHUB_OUTPUT, RUNNER_TEMP } = process.env
+  const out = join(RUNNER_TEMP, 'release')
+  mkdirSync(out, { recursive: true })
+  const { previous, version, tag, notes, apply } = planVersion(CHANNEL, BUMP, EXPECTED_VERSION)
+  const response = await fetch('https://registry.npmjs.org/trees-agent', {
+    signal: AbortSignal.timeout(30000),
+  })
+  assert(response.ok, 'Cannot read npm metadata')
+  const registry = await response.json()
+  assert(registry.versions[previous], 'Source version has not been published')
+  assert(!registry.versions[version], 'Version already published')
+  assert(!git('tag', '--list', 'v' + version), 'Release tag already exists')
+  if (CHANNEL === 'stable')
+    assert.equal(registry['dist-tags'].rc, previous, 'Only promote the active RC')
   const latest = registry['dist-tags'].latest
   assert(/^[0-9]+\.[0-9]+\.[0-9]+(?:-(preview|rc)\.[0-9]+)?$/.test(latest))
+  apply()
+  writeFileSync(join(out, 'notes.md'), notes)
   appendFileSync(GITHUB_OUTPUT, 'version=' + version + '\ntag=' + tag + '\nlatest=' + latest + '\n')
   console.log(previous, '→', version, '(' + tag + ')')
 }

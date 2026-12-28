@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { type TestContext, test } from 'node:test'
 import { openTrees } from '../../src/sdk/index.ts'
 import { serve } from '../../src/server/http.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
@@ -177,7 +177,10 @@ test('附件经工作区上传后随消息交给模型，图片、文本和无�
   assert.equal(recent.at(-2)?.text, '重开后核对')
 })
 
-test('Agent 凭原 ID 转发图片、文本和二进制文件，分叉可只发附件，其他工作区的 ID 无效', async (t) => {
+const screenshot =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+async function forwarding(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), 'trees-forward-'))
   const workspace = join(home, 'review')
   const another = join(home, 'other')
@@ -193,22 +196,60 @@ test('Agent 凭原 ID 转发图片、文本和二进制文件，分叉可只发�
     rmSync(home, { recursive: true, force: true })
   })
   const s = await app.sessions.create({ name: '原样转发' })
-  const source = s.initialBranchId
-  const from = { start: source }
+  const from = { start: s.initialBranchId }
   const { branchId: to } = await s.fork({ from, name: '接收' })
   await s.control({ kind: 'stop', branch: to, guard: await s.guard(to, 'stop') })
   const data = Buffer.from('E417 synthetic')
   const note = app.attachments.create({ name: 'note.txt', data })
   const foreign = other.attachments.create({ name: 'note.txt', data })
-  const image = app.attachments.create({
-    name: 'screen.png',
-    data: Buffer.from('89504e470d0a1a0a010203', 'hex'),
-  })
+  const image = app.attachments.create({ name: 'screen.png', data: Buffer.from(screenshot, 'base64') })
+  return { app, s, from, to, calls, provider, note, foreign, image }
+}
+
+test('Agent 凭原 ID 向另一分支转发附件，接收方读到原图和文本内容', async (t) => {
+  const { app, s, from, to, calls, provider, note, foreign, image } = await forwarding(t)
   const binary = app.attachments.create({ name: 'trace.zip', data: Buffer.from([0, 1, 2]) })
   const attachments = [image, note, binary]
   const ids = attachments.map((file) => file.id)
+  calls.push({
+    name: 'send_to_trees_branch',
+    id: 'send',
+    args: { to, message: { text: '核对', attachments: ids } },
+  })
+  await s.send({ to: from.start, text: '转发', attachments })
+  await s.idle()
+  const [send] = (await s.history({ current: from.start })).flatMap((r) => r.calls ?? [])
+  const pending = (await s.snapshot()).branches.find((b) => b.id === to)?.queue
+  assert.equal(pending?.length, 1, send?.text)
+  const [id] = pending ?? []
+  const queued = await s.delivery(id)
+  assert.equal(queued.state, 'queued')
+  assert.deepEqual(queued.attachments, attachments)
+
+  const before = provider.packets.length
+  await s.control({ kind: 'drain', branch: to, guard: await s.guard(to, 'drain') })
+  await s.idle()
+  assert.equal((await s.delivery(id)).state, 'written')
+  const [received] = await s.history({ current: to })
+  assert.equal(received.messageId, id)
+  assert.equal(received.text, '核对')
+  assert.deepEqual(received.attachments, attachments)
+  assert.equal(provider.packets.length, before + 1)
+  const contents = JSON.stringify(provider.packets[before].messages)
+  assert.ok(contents.includes(id))
+  assert.ok(contents.includes(JSON.stringify('data:image/png;base64,' + screenshot)))
+  assert.match(contents, /E417 synthetic/)
+  assert.match(contents, /trace\.zip.*cannot be read/)
+  assert.doesNotMatch(contents, new RegExp(foreign.id))
+  assert.deepEqual(app.attachments.content(note.id).data, Buffer.from('E417 synthetic'))
+})
+
+test('Agent 分叉可只发附件，拒绝未知、跨工作区、重复和超量的附件 ID', async (t) => {
+  const { s, from, to, calls, note, foreign, image } = await forwarding(t)
   const name = 'send_to_trees_branch'
+  const missing = '00000000-0000-4000-8000-000000000000'
   calls.push(
+    { name, id: 'missing', args: { to, message: { attachments: [note.id, missing] } } },
     { name, id: 'foreign', args: { to, message: { attachments: [foreign.id] } } },
     { name, id: 'duplicate', args: { to, message: { attachments: [note.id, note.id] } } },
     {
@@ -221,43 +262,26 @@ test('Agent 凭原 ID 转发图片、文本和二进制文件，分叉可只发�
       id: 'invalidFork',
       args: { from, name: '无效分支', task: { attachments: [note.id, foreign.id] } },
     },
-    { name, id: 'send', args: { to, message: { text: '核对', attachments: ids } } },
     {
       name: 'fork_trees_branch',
       id: 'fork',
       args: { from, name: '截图', task: { attachments: [image.id] } },
     },
   )
-  await s.send({ to: source, text: '转发', attachments })
+  await s.send({ to: from.start, text: '转发', attachments: [image, note] })
   await s.idle()
   const snapshot = await s.snapshot()
   const fork = snapshot.branches.find((b) => b.name === '截图')
   assert.ok(fork)
   assert.equal(snapshot.branches.length, 3)
   assert.deepEqual((await s.history({ current: fork.id }))[0].attachments, [image])
-  const pending = snapshot.branches.find((b) => b.id === to)?.queue
-  assert.equal(pending?.length, 1)
-  const [id] = pending ?? []
-  const queued = await s.delivery(id)
-  assert.equal(queued.state, 'queued')
-  assert.deepEqual(queued.attachments, attachments)
-  const outputs = (await s.history({ current: source })).flatMap((r) => r.calls ?? [])
+  assert.deepEqual(snapshot.branches.find((b) => b.id === to)?.queue, [])
+  const outputs = (await s.history({ current: from.start })).flatMap((r) => r.calls ?? [])
+  assert.match(outputs.find((c) => c.id === 'missing')?.text ?? '', /invalid_attachment/)
   assert.match(outputs.find((c) => c.id === 'foreign')?.text ?? '', /invalid_attachment/)
   assert.match(outputs.find((c) => c.id === 'duplicate')?.text ?? '', /expected unique items/)
   assert.match(outputs.find((c) => c.id === 'tooMany')?.text ?? '', /expected at most 20/)
   assert.match(outputs.find((c) => c.id === 'invalidFork')?.text ?? '', /invalid_attachment/)
-  await s.control({ kind: 'drain', branch: to, guard: await s.guard(to, 'drain') })
-  await s.idle()
-  assert.equal((await s.delivery(id)).state, 'written')
-  const received = (await s.history({ current: to }))[0]
-  assert.equal(received.text, '核对')
-  assert.deepEqual(received.attachments, attachments)
-  const contents = JSON.stringify(provider.packets.at(-1)?.messages)
-  assert.match(contents, /data:image\/png;base64,/)
-  assert.match(contents, /E417 synthetic/)
-  assert.match(contents, /trace\.zip/)
-  assert.doesNotMatch(contents, new RegExp(foreign.id))
-  assert.deepEqual(app.attachments.content(note.id).data, data)
 })
 
 test('用户直接投递只带附件，拒绝伪造元数据，重复提交只排队一次且可取消', async (t) => {
@@ -284,10 +308,8 @@ test('用户直接投递只带附件，拒绝伪造元数据，重复提交只�
     guard: await s.guard(branch, 'sendDirect'),
     operationId: 'file-only',
   }
-  await assert.rejects(
-    s.control({ ...cmd, attachments: [{ ...file, name: 'fake.txt' }] }),
-    /invalid_attachment/,
-  )
+  const forged: typeof cmd = { ...cmd, attachments: [{ ...file, name: 'fake.txt' }] }
+  await assert.rejects(s.control(forged), /invalid_attachment/)
   const receipt = await s.control(cmd)
   assert.deepEqual(await s.control(cmd), receipt)
   const queue = (await s.snapshot()).branches.find((b) => b.id === to)?.queue

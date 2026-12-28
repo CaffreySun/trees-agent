@@ -62,3 +62,23 @@ npm run verify:fix -- 229c120 2120f1b test/web/mcp.test.ts:135 "外部 MCP 服�
 npm run verify:fix -- b1135ba 3f56ead test/web/mcp.test.ts:204 "MCP 审批分别保留服务名和工具名的第二个空格，重开窄窗历史仍可辨认"
 npm run verify:fix -- 3f56ead 5545cee test/web/mcp.test.ts:509 "审批成功后目录刷新前两个入口都排除已办请求，失败可重试，旧窗口不能批准下一笔"
 ```
+
+## MCP 配置、许可与登录
+
+2026 年 12 月 28 日在 Windows、Node.js 24.14.1 和桌面 Edge 上复查 [#11](https://github.com/CaffreySun/trees-agent/issues/11)。使用临时项目、实际本机进程、回环服务、合成凭据和受控模型响应。按[对照两个提交](../standards/Issue协作流程.md#对照两个提交)准备环境。下面四项均在 `7290397` 的指定断言失败，在 `f8b3862` 通过。
+
+```sh
+npm run verify:fix -- 7290397 f8b3862 test/integration/mcp-config.test.ts:204 "命令行凭据值不进导入预览，直接保存、批量导入和三种导出均拒绝"
+npm run verify:fix -- 7290397 f8b3862 test/integration/mcp-project.test.ts:1336 "隔离含明文凭据的旧 MCP 目标，其他定义照常使用，仅明确修复或删除才改变旧条目"
+npm run verify:fix -- 7290397 f8b3862 test/integration/mcp-project.test.ts:1246 "仅破坏性提示或输出结构变化也撤销免询，其余工具照常执行"
+npm run verify:fix -- 7290397 f8b3862 test/web/mcp-workbench.test.ts:484 "OAuth 发现和回调失败后可在同一弹窗显式重试，退出后焦点回到服务"
+```
+
+| 防止漏检的场景 | 正常入口和已核对结果 |
+| --- | --- |
+| 参数中的密钥在预览、保存或分享时暴露 | `npm test` 的[参数规则](../../test/business/mcp-config.test.ts)配合 `npm run test:integration` 的[配置转换](../../test/integration/mcp-config.test.ts)。另对离线安装的 CLI 逐个检查 `--secret-access-key`、`--private-key`、`--secret-key`、`--access-key`、`--passwd`。预览不回显，添加和批量导入均拒绝，15 次检查后清单为空。合成请求头经 Claude Code、VS Code、Codex 三种格式导出再导入后仍为密钥占位。 |
+| 校验变严后旧文件泄露或整份无法使用 | `npm run test:integration` 的[项目回归](../../test/integration/mcp-project.test.ts)直接放入旧版数组，核对有问题的目标不能连接、替换或导出，正常服务可继续启用。修改其他服务仍保留原项，逐项修复或移除后重开。 |
+| 只比较工具摘要会漏掉权限变化 | [项目回归](../../test/integration/mcp-project.test.ts)仅改变破坏性提示和输出结构。刷新后两项工具都须询问，拒绝后各执行零次，未变工具按原许可执行一次。另在真实审批队列中推进模拟时钟，五分钟到期后迟到批准无效，服务收到零次调用。 |
+| OAuth 失败后同一弹窗仍用旧版本 | `npm run test:web` 的[工作台回归](../../test/web/mcp-workbench.test.ts)用回环授权方触发发现失败和回调失败，原弹窗再次授权成功，退出后焦点回到服务。另由 `npm run test:service` 的[项目路由回归](../../test/service/projects.test.ts)核对授权方、取消和降权。 |
+
+上述结果仅说明 Windows 上列出的场景。没有登录真实第三方账户，未验证付费模型行为。

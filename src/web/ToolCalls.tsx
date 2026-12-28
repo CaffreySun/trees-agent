@@ -21,7 +21,7 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import type { Call, Line } from '../core/index.ts'
-import type { MessageKey } from '../i18n/index.ts'
+import { catalogs, type MessageKey } from '../i18n/index.ts'
 import { useT } from './i18n.tsx'
 import { t } from './locale.ts'
 import { CopyText, lookup, useTree } from './ui.tsx'
@@ -143,6 +143,22 @@ function isMcp(c: Call) {
   return c.name === 'mcp_list_tools' || c.name === 'mcp_call_tool'
 }
 
+// Saved errors contain plain text in the host's language at the time of the
+// call. Avoid a second notice on these receipts. Keep the fallback for errors
+// supplied by external tools, which may give no guidance about side effects.
+const mcpNotices = new Set(
+  Object.values(catalogs).flatMap((messages) => [
+    messages['server.mcp.denied'],
+    messages['server.mcp.invalid'],
+    messages['server.mcp.unavailable'],
+    messages['error.mcp_timeout'],
+    messages['error.mcp_disconnected'],
+    messages['error.mcp_cancelled'],
+    messages['error.mcp_invalid_response'],
+    messages['error.mcp_call_failed'],
+  ]),
+)
+
 function output(c: Call) {
   const text = c.text
   if (text === undefined) return {}
@@ -262,9 +278,10 @@ function Detail({ c, record }: { c: Call; record: string }) {
       {parameters && <pre className="raw tool-parameters">{parameters}</pre>}
       {c.progress && c.state === 'running' && <pre className="raw">{c.progress}</pre>}
       {c.state === 'unknown' && <p className="negative">{tr('composer.tool.unknownNotice')}</p>}
-      {c.name === 'mcp_call_tool' && (c.state === 'error' || c.state === 'aborted') && (
-        <p className="negative">{tr('mcp.check')}</p>
-      )}
+      {c.name === 'mcp_call_tool' &&
+        (c.state === 'aborted' || (c.state === 'error' && !mcpNotices.has(body ?? ''))) && (
+          <p className="negative">{tr('mcp.check')}</p>
+        )}
       {c.omitted && <p>{tr('composer.tool.omittedNotice')}</p>}
       {page && (
         <p>

@@ -1,9 +1,128 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { type TestContext, test } from 'node:test'
 import type { Page } from 'playwright-core'
 import type { McpAction, McpServer } from '../../src/protocol/mcp.ts'
-import { bench, button, click } from '../support/browser.ts'
+import { bench, branchHeading, button, click } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
+import { books } from '../support/mcp.ts'
+
+// Use the workbench's real HTTP, approval and history paths. The scripted
+// model reads the returned tool receipt to construct its reply.
+async function library(t: TestContext, reply: Parameters<typeof books>[1]) {
+  const token = 'synthetic-library-only'
+  const api = await books(t, reply, token)
+  const args = { server: '书架', tool: 'read', arguments: { id: '27' } }
+  const { window, app, provider } = await bench(
+    t,
+    (packet) => {
+      const last = packet.messages.at(-1)
+      if (last?.role === 'tool') return frames('查询回执 ' + JSON.parse(last.content).text)
+      return frames('', [{ name: 'mcp_call_tool', args }])
+    },
+    { projectAccess: 'write' },
+  )
+  const s = await app.sessions.create({ name: '索引' })
+  const { branchId } = await s.fork({ from: { start: s.initialBranchId }, name: '查书' })
+  const p = await window(1180)
+  await click(p, '查书')
+  await branchHeading(p, '查书').waitFor()
+
+  async function settings(page: Page) {
+    await click(page, '设置')
+    await click(page, 'MCP')
+    return page.getByRole('region', { name: args.server })
+  }
+  const row = await settings(p)
+  await click(p, '添加服务')
+  const form = p.getByRole('dialog', { name: '添加 MCP 服务' })
+  await form.getByLabel('服务名称').fill(args.server)
+  await form.getByLabel('服务地址').fill(api.url)
+  await form.getByRole('button', { name: '添加服务' }).click()
+  await row.getByText('已停用').waitFor()
+  assert.deepEqual(api.methods, [])
+  const field = p.getByLabel('临时 Bearer 令牌（可选）')
+  await click(p, '测试连接')
+  await field.fill(token)
+  await click(p, '确认测试')
+  await row.getByText('已测试 · 未启用').waitFor()
+  await row.getByText('工具（1）').click()
+  await row.getByText('Find a book by identifier').waitFor()
+  assert.deepEqual(api.methods, ['server/discover', 'tools/list'])
+  await click(p, '启用')
+  assert.equal(await field.inputValue(), '')
+  await field.fill(token)
+  await click(p, '确认启用')
+  await row.getByText('已启用').waitFor()
+  assert.equal(api.calls.length, 0)
+  await p.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+
+  async function ask(decision: string) {
+    const input = p.getByRole('textbox', { name: '消息', exact: true })
+    await input.fill('检查文档 27')
+    await input.press('Enter')
+    await click(p, '检查请求')
+    const review = p.getByRole('dialog', { name: '确认 MCP 工具调用' })
+    await review.getByText(/索引 · 查书/).waitFor()
+    await review.getByText(args.server, { exact: true }).waitFor()
+    await review.getByText(args.tool, { exact: true }).waitFor()
+    assert.deepEqual(JSON.parse(await review.locator('pre').innerText()), args.arguments)
+    await click(p, decision)
+    await s.idle()
+    const history = await s.history({ current: branchId })
+    const call = history.flatMap((line) => line.calls ?? []).at(-1)
+    assert.equal(call?.name, 'mcp_call_tool')
+    await p.getByText('查询回执 ' + call.text, { exact: true }).waitFor()
+    const detail = p.locator('.tools details').last()
+    await detail.locator('summary').filter({ hasText: '调用 MCP 工具 · 书架 · read' }).click()
+    await detail.locator('.tool-output').waitFor()
+    assert.equal(await detail.locator('.tool-output').innerText(), call.text)
+    assert.ok(
+      !JSON.stringify([
+        history,
+        provider.packets,
+        app.mcp.view(),
+        await p.locator('body').innerText(),
+      ]).includes(token),
+    )
+    return { call, text: await detail.innerText() }
+  }
+  return { p, window, api, s, settings, ask }
+}
+
+test('工作台从分支调用真实 MCP 服务，拒绝不发送，再次允许只执行一次并返回原分支', async (t) => {
+  const { p, api, s, settings, ask } = await library(t, ({ args }) => 'book-' + args.id)
+  const denied = await ask('拒绝执行')
+  assert.equal(api.calls.length, 0)
+  assert.equal(denied.call.state, 'error')
+  assert.match(denied.text, /未发送执行请求/)
+  assert.doesNotMatch(denied.text, /核实|核对外部/)
+  const accepted = await ask('仅允许这一次')
+  assert.equal(accepted.call.state, 'done')
+  assert.equal(accepted.call.text, 'book-27')
+  assert.deepEqual(api.calls, [{ path: '/mcp', tool: 'read', args: { id: '27' } }])
+  assert.deepEqual(api.replies, api.calls)
+  assert.deepEqual(await s.history({ current: s.initialBranchId }), [])
+  const row = await settings(p)
+  await click(p, '停用')
+  await row.getByText('已停用').waitFor()
+  assert.equal(await row.getByText('工具（1）').count(), 0)
+})
+
+test('已发出的 MCP 请求丢失响应时提示核实，另一窗口的设置自动显示断开', async (t) => {
+  const { window, api, settings, ask } = await library(t, () => undefined)
+  const row = await settings(await window())
+  await row.getByText('已启用').waitFor()
+  const lost = await ask('仅允许这一次')
+  assert.equal(api.calls.length, 1)
+  assert.equal(api.replies.length, 0)
+  assert.equal(lost.call.state, 'error')
+  assert.match(lost.text, /服务已断开.*核实外部操作结果/)
+  assert.equal(lost.text.match(/核实/g)?.length, 1)
+  assert.doesNotMatch(lost.text, /未发送/)
+  await row.getByText('连接失败').waitFor()
+  await row.getByRole('button', { name: '重试' }).waitFor()
+  assert.equal(await row.getByText('已启用').count(), 0)
+})
 
 // Keep the real project, settings and dialog stack. Control only the MCP replies
 // so a late result can be delivered after cancellation without starting a program.
@@ -29,9 +148,9 @@ test('MCP 仅在当前项目添加，测试与启用分别确认，临时令牌�
   const config = { name: '文档库 A', transport: 'http', url: 'https://example.org/mcp' } as const
   const token = 'synthetic-test-only'
   const tools = [{ name: 'read', description: '<b>接口文档</b>' }]
-  const headers: string[] = []
+  const headers = new Set<string>()
   p.on('request', (request) => {
-    if (request.url().endsWith('/v1/mcp')) headers.push(request.headers()['x-trees-workspace'])
+    if (request.url().endsWith('/v1/mcp')) headers.add(request.headers()['x-trees-workspace'])
   })
   await panel(p, (action) => {
     if (!action) return []
@@ -49,6 +168,8 @@ test('MCP 仅在当前项目添加，测试与启用分别确认，临时令牌�
   const input = form.getByLabel('服务地址')
   for (const invalid of [
     'http://example.org',
+    'http://127.0.0.2/mcp',
+    'https://@example.org',
     'https://user@example.org',
     config.url + '?key=1',
     config.url + '#extra',
@@ -90,7 +211,7 @@ test('MCP 仅在当前项目添加，测试与启用分别确认，临时令牌�
     { kind: 'disable', id: 'docs', confirmed: true },
     { kind: 'remove', id: 'docs', confirmed: true },
   ])
-  assert.deepEqual(headers, Array(6).fill(workspace))
+  assert.deepEqual([...headers], [workspace])
   assert.ok(
     !(await p.evaluate((s) => JSON.stringify([localStorage, sessionStorage]).includes(s), token)),
   )
@@ -103,7 +224,7 @@ test('MCP 本地程序与参数分开提交，连接中取消后忽略迟到的�
     name: '本机手册',
     transport: 'stdio',
     command: 'C:\\Example App\\docs.exe',
-    args: ['--folder', 'Some path'],
+    args: ['--folder', 'Some path', '--token-count', '12'],
   } as const
   const hold = Promise.withResolvers<void>()
   const calls: McpAction[] = []
@@ -131,7 +252,12 @@ test('MCP 本地程序与参数分开提交，连接中取消后忽略迟到的�
   assert.ok(await add.isDisabled())
   await command.fill(config.command)
   const args = form.getByLabel('启动参数，每行一个')
-  for (const invalid of ['--token\nsynthetic', 'x'.repeat(2049), Array(65).fill('x').join('\n')]) {
+  for (const invalid of [
+    '--token\nsynthetic',
+    '--set={"api_key":"demo"}',
+    'x'.repeat(2049),
+    Array(65).fill('x').join('\n'),
+  ]) {
     await args.fill(invalid)
     assert.ok(await add.isDisabled())
   }
@@ -166,23 +292,9 @@ test('MCP 本地程序与参数分开提交，连接中取消后忽略迟到的�
 test('MCP 英文窄窗可重试失败的服务，重名不提交，服务错误原文不回显', async (t) => {
   const { window } = await bench(t, undefined, { browserLocale: 'en-US' })
   const p = await window(1024)
-  const server = { id: 'docs', transport: 'http', url: 'https://example.org', name: 'Docs' } as const
-  let reads = 0
-  await panel(
-    p,
-    (action) => {
-      if (!action) reads++
-      return [
-        {
-          ...server,
-          tools: [],
-          status: 'failed',
-          error: reads === 1 ? 'mcp_auth_failed' : 'private-example',
-        },
-      ]
-    },
-    true,
-  )
+  const server = { id: 'docs', transport: 'http', url: 'https://example.org', name: 'Café' } as const
+  let error = 'mcp_auth_failed'
+  await panel(p, () => [{ ...server, tools: [], status: 'failed', error }], true)
   await p.setViewportSize({ width: 320, height: 720 })
   await p.getByRole('alert').filter({ hasText: 'authentication failed' }).waitFor()
   await click(p, 'Try again')
@@ -193,11 +305,11 @@ test('MCP 英文窄窗可重试失败的服务，重名不提交，服务错误�
   await form.getByLabel('Server URL').fill('http://localhost:8080')
   const name = form.getByLabel('Server name')
   const add = form.getByRole('button', { name: 'Add server' })
-  for (const invalid of ['dOcS', ' Docs', 'Docs ', 'A/B', 'a'.repeat(49)]) {
+  for (const invalid of ['CAFÉ', 'cafe\u0301', ' Docs', 'Docs ', 'A/B', 'a'.repeat(49)]) {
     await name.fill(invalid)
     assert.ok(await add.isDisabled())
   }
-  await name.fill('Library')
+  await name.fill('Cafe\u0301 Library')
   assert.ok(await add.isEnabled())
   assert.ok(
     await p
@@ -205,10 +317,10 @@ test('MCP 英文窄窗可重试失败的服务，重名不提交，服务错误�
       .evaluateAll((els) => els.every((e) => e.scrollWidth <= e.clientWidth)),
   )
   await click(p, 'Cancel')
+  error = 'private-example'
   await click(p, 'Refresh servers')
   await p.getByRole('alert').filter({ hasText: 'connect to the MCP server' }).waitFor()
   assert.doesNotMatch(await p.getByRole('dialog').innerText(), /private-example/)
-  assert.equal(reads, 2)
 })
 
 test('只读项目不读取或管理 MCP 配置', async (t) => {

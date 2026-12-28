@@ -1,6 +1,7 @@
 import { Globe, LoaderCircle, Plus, RefreshCw, Terminal } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { hasMessage } from '../i18n/index.ts'
+import { mcpEndpoint, mcpName, mcpNameKey, sensitiveArgument } from '../policy/mcp.ts'
 import type { McpAction, McpConfig, McpServer, McpView } from '../protocol/mcp.ts'
 import { Fault, request } from './client.ts'
 import { useT } from './i18n.tsx'
@@ -12,22 +13,6 @@ function problem(code: string | undefined) {
   return hasMessage(key) ? t(key) : t('error.mcp_connection_failed')
 }
 
-function endpoint(value: string) {
-  if (!/^https?:\/\/[^/]/i.test(value) || /[\s\\?#]/.test(value) || value.split('/')[2].includes('@'))
-    return false
-  try {
-    const { protocol, hostname } = new URL(value)
-    return (
-      protocol === 'https:' ||
-      hostname === 'localhost' ||
-      hostname === '[::1]' ||
-      /^127\.\d+\.\d+\.\d+$/.test(hostname)
-    )
-  } catch {
-    return false
-  }
-}
-
 function AddServer({ servers, saved }: { servers: McpServer[]; saved: (view: McpView) => void }) {
   const tr = useT()
   const { space, online } = useSite()
@@ -37,23 +22,18 @@ function AddServer({ servers, saved }: { servers: McpServer[]; saved: (view: Mcp
   const [command, setCommand] = useState('')
   const [lines, setLines] = useState('')
   const args = lines ? lines.split('\n') : []
-  const duplicate = servers.some((s) => s.name.toLowerCase() === name.toLowerCase())
-  const validName = name === name.trim() && /^[\p{L}\p{N}_. -]{1,48}$/u.test(name)
-  const unsafe =
-    local &&
-    [command, ...args].some((value) =>
-      /(?:^|[\s-])(?:authorization|(?:access[-_])?token|api[-_]?key|password|secret)(?:$|[=:\s])|bearer\s+\S|:\/\/[^\s/]*@/i.test(
-        value,
-      ),
-    )
+  const validName = mcpName(name)
+  const duplicate = validName && servers.some((s) => mcpNameKey(s.name) === mcpNameKey(name))
+  const unsafe = local && [command, ...args].some(sensitiveArgument)
   const validTarget = local
     ? space.allowShell &&
-      command.trim() &&
+      command &&
+      command === command.trim() &&
       command.length <= 1024 &&
       args.length <= 64 &&
       args.every((arg) => arg.length <= 2048) &&
       !unsafe
-    : endpoint(url)
+    : mcpEndpoint(url)
   return (
     <Modal
       title={tr('mcp.addTitle')}
@@ -325,40 +305,48 @@ export function McpSettings() {
   const tr = useT()
   const { space, online } = useSite()
   const { open } = useDialogs()
-  const { id, grant } = space
   const allowed = space.trusted && !space.readOnly
   const [view, setView] = useState<McpView>()
   const [pending, setPending] = useState<Pending>()
   const [error, fail] = useState('')
   const generation = useRef(0)
+  const loaded = useRef<typeof space | null>(null)
   const run = useCallback(
     async (action?: Change, signal?: AbortSignal) => {
       if (!allowed || !online) return
       // A cancelled connection may reply after disable or remove. Never restore that stale view.
       const start = ++generation.current
-      if (!action) setView(undefined)
+      if (!action && !signal) setView(undefined)
       setPending(action && { id: action.id, kind: action.kind })
       fail('')
       try {
-        const result = await request<McpView>({ id, grant }, '/mcp', action, signal)
-        if (generation.current === start) setView(result)
+        const result = await request<McpView>(space, '/mcp', action, signal)
+        if (generation.current !== start || signal?.aborted) return
+        if (!action) loaded.current = space
+        setView(result)
       } catch (e) {
-        if (generation.current === start) fail(problem(e instanceof Fault ? e.message : undefined))
+        if (generation.current !== start || signal?.aborted) return
+        if (!action) setView(undefined)
+        fail(problem(e instanceof Fault ? e.message : undefined))
       } finally {
         if (generation.current === start) setPending(undefined)
       }
     },
-    [allowed, online, id, grant],
+    [allowed, online, space],
   )
 
   useEffect(() => {
+    // A catalog notification replaces the space snapshot, including after a
+    // disconnect. Defer reads during a mutation so cancellation stays available.
+    if (!online || !allowed) {
+      loaded.current = null
+      return
+    }
+    if (pending || loaded.current === space) return
     const abort = new AbortController()
     run(undefined, abort.signal)
-    return () => {
-      generation.current++
-      abort.abort()
-    }
-  }, [run])
+    return () => abort.abort()
+  }, [allowed, online, pending, run, space])
 
   return (
     <>
@@ -381,6 +369,7 @@ export function McpSettings() {
                   <AddServer
                     servers={view.servers}
                     saved={(result) => {
+                      generation.current++
                       fail('')
                       setView(result)
                     }}

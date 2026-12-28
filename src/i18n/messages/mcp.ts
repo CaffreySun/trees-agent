@@ -19,12 +19,13 @@ const en = {
   'mcp.local': 'Local process (stdio)',
   'mcp.http': 'Streamable HTTP',
   'mcp.url': 'Server URL',
-  'mcp.urlHint': 'Use HTTPS or loopback HTTP. Omit credentials, query strings and fragments.',
+  'mcp.urlHint':
+    'Use HTTPS, or HTTP on localhost, 127.0.0.1 or [::1]. Omit credentials, query strings and fragments.',
   'mcp.command': 'Program name or path',
   'mcp.args': 'Arguments, one per line',
   'mcp.startArgs': 'Startup arguments',
   'mcp.argHint':
-    'Use up to 1,024 characters for the program and 64 arguments of up to 2,048 characters each. No shell quoting needed.',
+    'Use a program name or absolute path up to 1,024 characters. Enter up to 64 arguments of 2,048 characters each. No shell quoting needed.',
   'mcp.unsafe': 'Remove credentials from the program and arguments before saving.',
   'mcp.token': 'Temporary Bearer token (optional)',
   'mcp.tokenHint': 'Used for this connection only. Enter it again when reconnecting.',
@@ -80,11 +81,13 @@ const zhCN: Record<keyof typeof en, Message> = {
   'mcp.local': '本地进程（stdio）',
   'mcp.http': 'Streamable HTTP',
   'mcp.url': '服务地址',
-  'mcp.urlHint': '使用 HTTPS 或本机回环 HTTP，不含用户名、密码、查询参数或片段。',
+  'mcp.urlHint':
+    '使用 HTTPS。仅 localhost、127.0.0.1 和 [::1] 可用 HTTP。请勿包含凭据、查询参数或片段。',
   'mcp.command': '程序名或路径',
   'mcp.args': '启动参数，每行一个',
   'mcp.startArgs': '启动参数',
-  'mcp.argHint': '程序名或路径最多 1024 个字符。最多 64 个参数，每个最多 2048 个字符，无需额外加引号。',
+  'mcp.argHint':
+    '程序名或绝对路径最多 1024 个字符。最多 64 个参数，每个最多 2048 个字符，无需额外加引号。',
   'mcp.unsafe': '请先移除程序和参数中的凭据。',
   'mcp.token': '临时 Bearer 令牌（可选）',
   'mcp.tokenHint': '仅用于本次连接，重新连接时需再次输入。',

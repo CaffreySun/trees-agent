@@ -1,5 +1,6 @@
-import { getNodeValue, type Node, type ParseError, parseTree } from 'jsonc-parser'
 import { parse, stringify } from 'smol-toml'
+// esbuild needs static ESM imports. The JSONC package's Node entry uses a UMD loader.
+import { getNodeValue, type Node, type ParseError, parseTree } from '#mcp-jsonc'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import {
   isMcpConfig,

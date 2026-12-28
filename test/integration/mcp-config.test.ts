@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import { test } from 'node:test'
+import { build } from 'esbuild'
 import { TreesError } from '../../src/core/ledger.ts'
 import type { McpConfig } from '../../src/protocol/mcp.ts'
 import { exportMcpConfigs, parseMcpImport } from '../../src/sdk/mcp-config.ts'
@@ -18,6 +19,28 @@ const secret = { kind: 'secret' } as const
 const env = (name: string) => ({ kind: 'env' as const, name })
 const literal = (value: string) => ({ kind: 'literal' as const, value })
 const invalid = { code: 'invalid_mcp_config' }
+
+test('独立打包的 MCP 配置模块可加载并解析 JSONC 和 TOML，无需运行时依赖目录', async () => {
+  const result = await build({
+    entryPoints: ['src/sdk/mcp-config.ts'],
+    platform: 'node',
+    target: 'node24',
+    format: 'esm',
+    bundle: true,
+    write: false,
+  })
+  const uri =
+    'data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64')
+  const loaded: typeof import('../../src/sdk/mcp-config.ts') | undefined = await import(uri).catch(
+    () => undefined,
+  )
+  assert.ok(loaded, 'standalone MCP configuration bundle failed to load')
+  const preview = loaded.parseMcpImport('// example\n{"servers":{"local":{"command":"node"}}}')
+  const server = preview.items[0].config
+  assert.ok(server)
+  const toml = loaded.exportMcpConfigs([server], 'codex')
+  assert.deepEqual(loaded.parseMcpImport(toml).items, preview.items)
+})
 
 function only(item: unknown) {
   return parseMcpImport(JSON.stringify({ mcpServers: { demo: item } })).items[0]

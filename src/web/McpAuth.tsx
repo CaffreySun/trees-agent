@@ -1,11 +1,12 @@
 import { ExternalLink } from 'lucide-react'
 import { type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import { mcpEndpoint, mcpNpx } from '../policy/mcp.ts'
-import type { McpChange, McpRemember, McpServer, McpView } from '../protocol/mcp.ts'
+import type { McpRemember, McpServer, McpView, ProjectMcpChange } from '../protocol/mcp.ts'
 import { describe, Fault } from './client.ts'
 import { useT } from './i18n.tsx'
-import { focusStep, mcpFault, mcpPost, mcpProblem, mcpView, sourceOf, Target } from './McpShared.tsx'
-import { Modal, useDialogs, useSite } from './ui.tsx'
+import { mcpPost, mcpView } from './McpProject.ts'
+import { focusStep, mcpFault, mcpProblem, sourceOf, Target } from './McpShared.tsx'
+import { Modal, useDialogs, useProjectSettings } from './ui.tsx'
 
 type InputRef = RefObject<HTMLInputElement | null>
 function take(ref: InputRef) {
@@ -65,11 +66,11 @@ export function ConfirmServer({
 }: {
   server: McpServer
   kind: Confirm
-  run: (action: McpChange) => void
-  save: (action: McpChange) => Promise<void>
+  run: (action: ProjectMcpChange) => void
+  save: (action: ProjectMcpChange) => Promise<void>
 }) {
   const tr = useT()
-  const { space, online } = useSite()
+  const { space, online } = useProjectSettings()
   const token = useRef<HTMLInputElement>(null)
   const passphrase = useRef<HTMLInputElement>(null)
   const slots = useRef<HTMLDivElement>(null)
@@ -118,7 +119,7 @@ export function ConfirmServer({
       <p className="path">{space.root}</p>
       <strong>{sourceOf(server)}</strong>
       <Target server={server} />
-      <p>{tr(kind === 'remove' && server.scope === 'global' ? 'mcp.removeGlobal' : hint)}</p>
+      <p>{tr(hint)}</p>
       {kind === 'unlock' && <Passphrase input={passphrase} />}
       {connect && (
         <>
@@ -175,7 +176,7 @@ function browserAddress(raw: string) {
 
 export function OAuth({ server, saved }: { server: McpServer; saved: (view: McpView) => void }) {
   const tr = useT()
-  const { space, online } = useSite()
+  const { space, online } = useProjectSettings()
   const { close } = useDialogs()
   const [clientId, setClient] = useState('')
   const [issuer, setIssuer] = useState('')

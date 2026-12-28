@@ -14,20 +14,6 @@
 .mcp-field .icon {
   align-self: flex-end;
 }
-.mcp-scope {
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-.mcp-scope legend {
-  color: var(--muted);
-  font-size: 13px;
-  margin-bottom: 6px;
-}
-.mcp-scope small {
-  display: block;
-  margin-top: 8px;
-}
 .mcp-disclosure,
 .mcp-browse {
   color: var(--accent);

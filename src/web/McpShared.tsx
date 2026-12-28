@@ -1,12 +1,11 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { hasMessage } from '../i18n/index.ts'
-import type { McpConfig, McpRoutes, McpScope, McpServer, McpView } from '../protocol/mcp.ts'
-import { Fault, request } from './client.ts'
+import type { McpConfig, McpServer } from '../protocol/mcp.ts'
+import { Fault } from './client.ts'
 import { useT } from './i18n.tsx'
 import { t } from './locale.ts'
 import { McpName } from './McpName.tsx'
-import type { Space } from './types.ts'
 import { Icon } from './ui.tsx'
 
 export function focusStep(element: HTMLElement | null) {
@@ -20,23 +19,6 @@ export function mcpFault(error: unknown) {
     : new Fault('mcp_connection_failed')
 }
 
-export function mcpPost<P extends keyof McpRoutes>(
-  space: Space,
-  path: P,
-  body: McpRoutes[P]['body'],
-  signal?: AbortSignal,
-) {
-  return request<McpRoutes[P]['reply']>(space, path, body, signal).catch((error) => {
-    throw mcpFault(error)
-  })
-}
-
-export function mcpView(space: Space, signal?: AbortSignal) {
-  return request<McpView>(space, '/mcp', undefined, signal).catch((error) => {
-    throw mcpFault(error)
-  })
-}
-
 export function mcpProblem(code?: string) {
   const key = 'error.' + code
   return hasMessage(key) ? t(key) : t('error.mcp_connection_failed')
@@ -46,21 +28,37 @@ export function transport(config: McpConfig) {
   return t(config.transport === 'stdio' ? 'mcp.local' : config.legacySse ? 'mcp.sse' : 'mcp.http')
 }
 
-export function ScopePicker({ value, change }: { value: McpScope; change: (scope: McpScope) => void }) {
+// Editors receive the fixed destination and its current availability, never a request client.
+export type DefinitionTarget = { online: boolean } & (
+  | { scope: 'global' }
+  | { scope: 'project'; directory: string; allowStdio: boolean }
+)
+export type DefinitionForm = (target: DefinitionTarget) => ReactNode
+
+export function Destination({ target }: { target: DefinitionTarget }) {
   const tr = useT()
-  return (
-    <fieldset className="mcp-scope">
-      <legend>{tr('mcp.saveTo')}</legend>
-      <div className="switches">
-        {(['project', 'global'] as const).map((scope) => (
-          <button key={scope} type="button" aria-pressed={value === scope} onClick={() => change(scope)}>
-            {tr(`mcp.${scope}`)}
-          </button>
-        ))}
-      </div>
-      {value === 'global' && <small>{tr('mcp.globalHint')}</small>}
-    </fieldset>
+  return target.scope === 'global' ? (
+    <strong>{tr('mcp.definitions')}</strong>
+  ) : (
+    <div>
+      <strong>{tr('mcp.project')}</strong>
+      <p className="path">{target.directory}</p>
+    </div>
   )
+}
+
+// When an action removes its own trigger, the browser cannot restore focus
+// after the nested dialog closes. Leave any focus the user moved alone.
+export function ServerDialog({ origin, children }: { origin: HTMLElement | null; children: ReactNode }) {
+  useEffect(() => {
+    const settings = origin?.closest('dialog')
+    return () => {
+      if (document.activeElement !== document.body) return
+      if (origin?.isConnected) origin.focus()
+      else settings?.querySelector<HTMLElement>('.mcp-search, .mcp-add')?.focus()
+    }
+  }, [origin])
+  return children
 }
 
 export function Target({ server }: { server: McpConfig }) {

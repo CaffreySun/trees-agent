@@ -1,20 +1,27 @@
-import { Download, FileUp } from 'lucide-react'
+import { Download, FileUp, Plus, RefreshCw, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { isMcpConfig, mcpNameKey } from '../policy/mcp.ts'
 import type {
   McpDefinition,
   McpFormat,
   McpImportItem,
-  McpScope,
+  McpImportPreview,
+  McpRoutes,
   McpServer,
-  McpView,
 } from '../protocol/mcp.ts'
 import { describe, Fault } from './client.ts'
 import { useT } from './i18n.tsx'
 import { counterpart, OverrideNotice, ServerEditor } from './McpEditor.tsx'
 import { McpName } from './McpName.tsx'
-import { focusStep, mcpPost, ScopePicker, sourceOf, Target } from './McpShared.tsx'
-import { CopyText, Modal, useDialogs, useSite } from './ui.tsx'
+import {
+  type DefinitionForm,
+  type DefinitionTarget,
+  Destination,
+  focusStep,
+  sourceOf,
+  Target,
+} from './McpShared.tsx'
+import { CopyText, Icon, Modal } from './ui.tsx'
 
 const formats = ['claude', 'vscode', 'codex'] as const
 type Row = McpImportItem & { selected: boolean; key: string }
@@ -22,19 +29,93 @@ function repeated(names: string[]) {
   return new Set(names.map(mcpNameKey)).size !== names.length
 }
 
-export function ImportServers({
-  servers,
-  saved,
-}: {
+type DefinitionActions = {
   servers: McpServer[]
-  saved: (result: McpView) => void
+  open: (form: DefinitionForm) => void
+  add: (definition: McpDefinition) => Promise<void>
+  preview: (text: string, signal: AbortSignal) => Promise<McpImportPreview>
+  apply: (items: (McpDefinition & { replaceId?: string })[]) => Promise<void>
+  exportText: (body: McpRoutes['/mcp/export']['body']) => Promise<{ text: string }>
+}
+
+export function DefinitionToolbar({
+  servers,
+  open,
+  add,
+  preview,
+  apply,
+  exportText,
+  ready,
+  refresh,
+}: DefinitionActions & { ready: boolean; refresh?: () => void }) {
+  const tr = useT()
+  const exportable = servers.filter((s) => !s.invalidDefinition)
+  return (
+    <div className="row wrap">
+      <button
+        type="button"
+        className="primary mcp-add"
+        disabled={!ready}
+        onClick={() => open((target) => <ServerEditor target={target} servers={servers} save={add} />)}
+      >
+        <Plus />
+        {tr('mcp.add')}
+      </button>
+      <button
+        type="button"
+        className="secondary"
+        disabled={!ready}
+        onClick={() =>
+          open((target) => (
+            <ImportServers
+              target={target}
+              servers={servers}
+              open={open}
+              previewText={preview}
+              apply={apply}
+            />
+          ))
+        }
+      >
+        <Upload />
+        {tr('mcp.import')}
+      </button>
+      <button
+        type="button"
+        className="secondary"
+        disabled={!ready || !exportable.length}
+        onClick={() =>
+          open((target) => (
+            <ExportServers target={target} servers={exportable} exportText={exportText} />
+          ))
+        }
+      >
+        <Download />
+        {tr('mcp.export')}
+      </button>
+      <span className="grow" />
+      <Icon label={tr('mcp.refresh')} disabled={!refresh} onClick={() => refresh?.()}>
+        <RefreshCw />
+      </Icon>
+    </div>
+  )
+}
+
+function ImportServers({
+  target,
+  servers,
+  open,
+  previewText,
+  apply,
+}: Pick<DefinitionActions, 'servers' | 'open' | 'apply'> & {
+  target: DefinitionTarget
+  previewText: DefinitionActions['preview']
 }) {
   const tr = useT()
-  const { space, online } = useSite()
-  const { open } = useDialogs()
+  const { online, scope } = target
+  const allowStdio = target.scope === 'global' || target.allowStdio
   const input = useRef<HTMLTextAreaElement>(null)
   const file = useRef<HTMLInputElement>(null)
-  const [scope, setScope] = useState<McpScope>('project')
   const [format, setFormat] = useState<McpFormat>()
   const [rows, setRows] = useState<Row[]>([])
   const [ready, setReady] = useState(false)
@@ -43,7 +124,10 @@ export function ImportServers({
   const operation = useRef<AbortController | null>(null)
   useEffect(() => () => operation.current?.abort(), [])
   const items = rows.flatMap(({ selected, config, conflictId, otherScopeId }) =>
-    selected && config && !existing(config.name)?.invalidDefinition
+    selected &&
+    config &&
+    (config.transport !== 'stdio' || allowStdio) &&
+    !existing(config.name)?.invalidDefinition
       ? [{ config, replaceId: conflictId, otherScopeId }]
       : [],
   )
@@ -78,7 +162,7 @@ export function ImportServers({
       const text = selected ? await selected.text() : raw
       if (new TextEncoder().encode(text).length > 1024 * 1024) throw new Fault('too_large')
       controller.signal.throwIfAborted()
-      const result = await mcpPost(space, '/mcp/preview', { scope, text }, controller.signal)
+      const result = await previewText(text, controller.signal)
       if (controller.signal.aborted) return
       if (!result.items.length) throw new Fault('invalid_mcp_config')
       // A replacement must show the exact definition that will be removed or shadowed.
@@ -99,7 +183,7 @@ export function ImportServers({
           selected:
             !!item.config &&
             !existing(item.config.name)?.invalidDefinition &&
-            (item.config.transport !== 'stdio' || space.allowShell) &&
+            (item.config.transport !== 'stdio' || allowStdio) &&
             !item.conflictId &&
             !item.otherScopeId &&
             !item.issues.length,
@@ -144,19 +228,15 @@ export function ImportServers({
       onSubmit={
         format
           ? async () => {
-              saved(await mcpPost(space, '/mcp', { kind: 'import', confirmed: true, scope, items }))
+              await apply(items)
             }
           : undefined
       }
     >
+      <Destination target={target} />
       {!format ? (
         <>
-          <ScopePicker
-            value={scope}
-            change={(next) => {
-              if (!reading) setScope(next)
-            }}
-          />
+          {scope === 'global' && <p className="muted">{tr('mcp.globalHint')}</p>}
           <p className="muted">{tr('mcp.formats')}</p>
           <label className="field">
             {tr('mcp.paste')}
@@ -200,13 +280,11 @@ export function ImportServers({
       ) : (
         <>
           <strong tabIndex={-1} ref={focusStep}>
-            {tr(format === 'claude' ? 'mcp.claude' : format === 'codex' ? 'mcp.codex' : 'mcp.vscode')} ·{' '}
-            {tr(scope === 'global' ? 'mcp.global' : 'mcp.project')}
+            {tr(format === 'claude' ? 'mcp.claude' : format === 'codex' ? 'mcp.codex' : 'mcp.vscode')}
           </strong>
           <p className="muted">{tr('mcp.reviewImport')}</p>
-          {scope === 'project' && <p className="path">{space.root}</p>}
           {rows.map((row, index) => {
-            const denied = row.config?.transport === 'stdio' && !space.allowShell
+            const denied = row.config?.transport === 'stdio' && !allowStdio
             const other = row.config && counterpart(servers, row.config.name, scope)
             const conflict = row.config && existing(row.config.name)
             const blocked = conflict?.invalidDefinition
@@ -234,13 +312,14 @@ export function ImportServers({
                     type="button"
                     className="secondary"
                     onClick={() =>
-                      open(
+                      open((destination) => (
                         <ServerEditor
+                          target={destination}
                           servers={servers}
-                          repair={{ scope, name: row.name, config: row.config }}
+                          repair={{ name: row.name, config: row.config }}
                           save={async (definition) => correct(row, definition)}
-                        />,
-                      )
+                        />
+                      ))
                     }
                   >
                     {tr('mcp.repair')}
@@ -273,7 +352,7 @@ export function ImportServers({
                     <Target server={conflict} />
                   </>
                 )}
-                {other && <OverrideNotice other={other} scope={scope} />}
+                {other && <OverrideNotice other={other} />}
               </div>
             )
           })}
@@ -293,10 +372,16 @@ export function ImportServers({
   )
 }
 
-export function ExportServers({ servers }: { servers: McpServer[] }) {
+function ExportServers({
+  target,
+  servers,
+  exportText,
+}: Pick<DefinitionActions, 'servers' | 'exportText'> & { target: DefinitionTarget }) {
   const tr = useT()
-  const { space, online } = useSite()
-  const [selected, set] = useState(() => servers.filter((s) => !s.shadowedBy))
+  const { online } = target
+  const [selected, set] = useState(() =>
+    servers.filter((s) => target.scope === 'global' || !s.shadowedBy),
+  )
   const [format, choose] = useState<McpFormat>('claude')
   const [text, show] = useState('')
   const duplicate = repeated(selected.map((s) => s.name))
@@ -324,7 +409,7 @@ export function ExportServers({ servers }: { servers: McpServer[] }) {
         text
           ? undefined
           : async () => {
-              const result = await mcpPost(space, '/mcp/export', {
+              const result = await exportText({
                 format,
                 ids: selected.map((s) => s.id),
               })
@@ -333,6 +418,7 @@ export function ExportServers({ servers }: { servers: McpServer[] }) {
             }
       }
     >
+      <Destination target={target} />
       <p className="muted">{tr('mcp.exportHelp')}</p>
       {text ? (
         <>

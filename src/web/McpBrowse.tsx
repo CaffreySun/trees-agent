@@ -12,7 +12,8 @@ import type {
 import { describe, Fault } from './client.ts'
 import { useT } from './i18n.tsx'
 import { McpName, mcpLabel } from './McpName.tsx'
-import { focusStep, mcpPost, mcpView, Pages } from './McpShared.tsx'
+import { mcpPost, mcpView } from './McpProject.ts'
+import { focusStep, Pages } from './McpShared.tsx'
 import { Icon, lookup, Modal, useDialogs, useSite, useTree } from './ui.tsx'
 
 type Entry = { server: McpServer } & (

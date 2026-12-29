@@ -99,7 +99,11 @@ async function verify([baseRef, candidateRef, location, name, ...extra]) {
       const cwd = join(root, phase)
       mkdirSync(cwd)
       // Include root build settings (notably JSX) without unpacking unrelated docs on Windows.
-      git('archive', '--format=tar', '-o', archive, sha, '--', 'src', 'scripts', ':(top,glob)*.json')
+      const files = ['src', 'scripts', ':(top,glob)*.json']
+      // Examples are executable plugins. Exercise the code from each tested commit.
+      if (git('ls-tree', '-d', '--name-only', sha, '--', 'examples/plugins'))
+        files.push('examples/plugins')
+      git('archive', '--format=tar', '-o', archive, sha, '--', ...files)
       for (const source of [archive, tests]) execFileSync('tar', ['-xf', source], { cwd })
       if (group !== 'business') {
         if (

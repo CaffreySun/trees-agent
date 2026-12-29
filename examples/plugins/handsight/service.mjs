@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -22,15 +23,46 @@ export async function start(entry, home, project, signal, disconnected) {
   // has no Trees imports and does not change Trees' shared MCP settings.
   const require = createRequire(entry)
   const { Client } = require('@modelcontextprotocol/sdk/client/index.js')
-  const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js')
+  const { getDefaultEnvironment } = require('@modelcontextprotocol/sdk/client/stdio.js')
+  const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js')
   const client = new Client({ name: 'trees-handsight', version: '1.0.0' })
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: ['--import', new URL('./close.mjs', import.meta.url).href, entry],
+  signal.throwIfAborted()
+  const args = ['--import', new URL('./close.mjs', import.meta.url).href, entry]
+  const child = spawn(process.execPath, args, {
     cwd: dirname(entry),
-    env: { HOME: home, USERPROFILE: home, HINDSIGHT_DATA_DIR: home, HINDSIGHT_CONFIG_DIR: home },
-    stderr: 'ignore',
+    env: {
+      ...getDefaultEnvironment(),
+      HOME: home,
+      USERPROFILE: home,
+      HINDSIGHT_DATA_DIR: home,
+      HINDSIGHT_CONFIG_DIR: home,
+    },
+    stdio: ['pipe', 'pipe', 'ignore'],
+    // Windows otherwise terminates the child with its parent, before EOF
+    // can trigger Handsight's final database write. Keep the pipes attached.
+    detached: process.platform === 'win32',
+    windowsHide: true,
   })
+  // The SDK's stream transport accepts an existing input/output pair. Read
+  // from the child's stdout and write to its stdin; the client owns the RPCs.
+  const transport = new StdioServerTransport(child.stdout, child.stdin)
+  child.on('error', (error) => transport.onerror?.(error))
+  child.stdin.on('error', (error) => transport.onerror?.(error))
+  const exited = new Promise((resolve) =>
+    child.once('close', (code) => {
+      void client.close()
+      resolve(code)
+    }),
+  )
+  async function close() {
+    child.stdin.end()
+    const timeout = setTimeout(() => child.kill('SIGKILL'), 3500)
+    try {
+      if ((await exited) !== 0) throw Error('Handsight exit not confirmed')
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
   async function call(name, args, signal) {
     signal.throwIfAborted()
     const result = await client.callTool({ name, arguments: args }, undefined, {
@@ -87,7 +119,7 @@ export async function start(entry, home, project, signal, disconnected) {
       if (!updated) throw Error('Unknown memory')
       return updated
     },
-    close: () => client.close(),
+    close,
   }
   client.onclose = () => {
     stopped = true
@@ -101,7 +133,7 @@ export async function start(entry, home, project, signal, disconnected) {
     if (stopped || session.health.status !== 'ok') throw Error('Server unavailable')
     return session
   } catch (error) {
-    await client.close()
+    await close()
     throw error
   }
 }

@@ -32,10 +32,10 @@ export default function activate(trees) {
 
 ```sh
 npm run build
-node --test test/web/handsight.test.ts
+node --test test/integration/handsight.test.ts test/web/handsight.test.ts
 ```
 
-检查三项都执行并通过。未指定测试入口时，依赖真实服务的两项会明确跳过。
+检查四项都执行并通过，包括收到保存回执后立即结束测试宿主、验证最后一条记忆已经写入并释放占用。未指定测试入口时，依赖真实服务的三项会明确跳过。
 
 ## 怎样选接口
 

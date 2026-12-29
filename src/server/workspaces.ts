@@ -6,6 +6,7 @@ import type { LanguagePreference, Locale } from '../i18n/types.ts'
 import { type Access, permission } from '../policy/project-access.ts'
 import type { App } from '../sdk/index.ts'
 import { inside } from '../sdk/workspace-tools.ts'
+import { pluginRequest } from './plugins.ts'
 import {
   checkProject,
   directoryName,
@@ -486,6 +487,8 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       if (url.pathname.startsWith('/v1/global/')) {
         requireThat(home && !closed && name === undefined && grant === globalGrant, 'stale_grant')
         const path = url.pathname.replace('/v1/global/', '/v1/')
+        if (path === '/v1/plugins' && method === 'GET') return home.plugins.view()
+        if (path === '/v1/plugins' && method === 'POST') return home.plugins.change(input)
         if (path === '/v1/mcp' && method === 'GET') return home.mcp.view()
         if (path === '/v1/mcp' && method === 'POST') return home.mcp.change(input)
         if (path === '/v1/mcp/preview' && method === 'POST') return home.mcp.preview(input)
@@ -495,10 +498,13 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       const write = method !== 'GET'
       const review = /^\/v1\/approvals\/([0-9a-f]{64})$/.exec(url.pathname)?.[1]
       const mcp = url.pathname === '/v1/mcp'
-      const item = write || review || mcp || grant !== undefined ? checked(name, grant) : get(name)
+      const plugins = url.pathname === '/v1/plugins' || url.pathname.startsWith('/v1/plugins/')
+      const item =
+        write || review || mcp || plugins || grant !== undefined ? checked(name, grant) : get(name)
       if (item.project) checkProject(item.project.path)
       if (write) item.writes++
       try {
+        if (plugins) return await pluginRequest(item.app.plugins, method, url.pathname, input)
         if (mcp && method === 'GET') return item.app.mcp.view()
         if (mcp && method === 'POST') return await item.app.mcp.change(input)
         if (method === 'POST' && url.pathname === '/v1/mcp/preview') return item.app.mcp.preview(input)

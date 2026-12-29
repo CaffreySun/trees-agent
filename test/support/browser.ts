@@ -37,6 +37,7 @@ export async function bench(
     const open = createWorkspaceOpener({
       home,
       trusted: true,
+      plugins: 'workbench',
       connections: [
         { id: 'A', ...fixture },
         { id: 'B', ...fixture, model: 'small', maxBatchBytes: 30 },

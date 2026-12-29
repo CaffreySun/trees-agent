@@ -12,7 +12,9 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { createCodingTools, createLocalBashOperations } from '@earendil-works/pi-coding-agent'
+import type { Turn } from '../core/index.ts'
 import { fingerprint, requireThat } from '../core/ledger.ts'
+import type { PiTool } from '../pi/index.ts'
 import { checkRevision, maxFileBytes, permitsPath, uniqueEdits } from '../policy/files.ts'
 import type { ApproveCommand } from '../policy/project-access.ts'
 import { digest, readRegular, writeRegular } from './regular-file.ts'
@@ -220,12 +222,13 @@ export function workspaceTools(directory: string, options: Permissions) {
     description,
     parameters: name === 'write' && writeParameters ? writeParameters : parameters,
   }))
-  function forBranch(branch: string, sessionId?: string) {
+  function forBranch(branch: string, sessionId?: string, checkTool?: Turn['checkTool']) {
     const scope = JSON.stringify([sessionId, branch])
     const seen = versions.get(scope) ?? new Map<string, string>()
     versions.set(scope, seen)
     const bindings = definitions.map(
-      (template): AgentTool => ({
+      (template): PiTool => ({
+        deferredCheck: true,
         name: template.name,
         label: template.label,
         description: template.description,
@@ -234,6 +237,12 @@ export function workspaceTools(directory: string, options: Permissions) {
           signal?.throwIfAborted()
           checkRoot()
           const name = template.name
+          const original = checkTool ? (structuredClone(input) as Record<string, unknown>) : undefined
+          const inspect = async () => {
+            if (original && checkTool) await checkTool(id, original)
+            signal?.throwIfAborted()
+            checkRoot()
+          }
           if (name === 'bash') {
             requireThat(allowShell, 'shell_disabled')
             const { command, timeout } = input as { command: string; timeout?: number }
@@ -247,8 +256,7 @@ export function workspaceTools(directory: string, options: Permissions) {
               const approved = await options.approveCommand({ sessionId, branch, command }, signal)
               requireThat(approved === true, 'effect_denied')
             }
-            signal?.throwIfAborted()
-            checkRoot()
+            await inspect()
             const shell = createLocalBashOperations({ shellPath: '/bin/bash' })
             const max = options.maxOutputBytes ?? 2 * 1024 * 1024
             const chunks: Buffer[] = []
@@ -298,11 +306,13 @@ export function workspaceTools(directory: string, options: Permissions) {
           }
           requireThat(typeof args.path === 'string' && args.path.trim(), 'invalid_path')
           requireThat(args.append === undefined || typeof args.append === 'boolean', 'invalid_request')
-          if (name === 'read' && args.path.startsWith('skill://') && options.readSkill)
+          if (name === 'read' && args.path.startsWith('skill://') && options.readSkill) {
+            await inspect()
             return {
               content: [{ type: 'text' as const, text: options.readSkill(args.path.slice(8)) }],
               details: {},
             }
+          }
           const path = allowedPath(args.path, name !== 'read')
           return serialized(path, async () => {
             signal?.throwIfAborted()
@@ -348,6 +358,7 @@ export function workspaceTools(directory: string, options: Permissions) {
               requireThat(Buffer.byteLength(content, 'utf8') <= maxFileBytes, 'unsupported_file')
               requireThat(name === 'edit' || name === 'write', 'unknown_tool')
               authorize({ kind: name, path: reportedPath(path), content, branch })
+              await inspect()
               // Defer directory creation until the host approves the complete file.
               checkWrite()
               if (name === 'write' && !before) {
@@ -382,6 +393,7 @@ export function workspaceTools(directory: string, options: Permissions) {
             })
             const tool = tools.find((t) => t.name === name) as AgentTool | undefined
             requireThat(tool, 'unknown_tool')
+            if (name === 'read') await inspect()
             const result = await tool.execute(id, { ...args, path }, signal, progress)
             const after = version(path)
             requireThat(after && after === expected, 'file_changed')
@@ -403,7 +415,7 @@ export function workspaceTools(directory: string, options: Permissions) {
     )
     return Object.fromEntries(bindings.map((t) => [t.name, t])) as Record<
       'read' | 'edit' | 'write' | 'bash',
-      AgentTool
+      PiTool
     >
   }
   return {

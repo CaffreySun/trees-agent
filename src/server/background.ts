@@ -65,6 +65,7 @@ export async function startService(
   const start = createWorkspaceOpener({
     dataDir: data,
     trusted: true,
+    plugins: 'workbench',
     commandSearchPath: single ? undefined : sharedSearchPath(homedir()),
     parallelism: open.parallelism,
     maxCalls: open.maxCalls,

@@ -28,14 +28,19 @@ import {
 } from './configuration.ts'
 import { lifecycle } from './lifecycle.ts'
 import { projectMcp } from './mcp.ts'
+import { openProjectPlugins } from './plugin-host/index.ts'
+import { pluginRuntime } from './plugins/runtime.ts'
 import { openServiceSettings, settingsFor } from './settings.ts'
 import { workspaceTools } from './workspace-tools.ts'
 
 export type { SessionInfo } from './catalog.ts'
 export type { Profile } from './configuration.ts'
+export type { ActionContext, PluginAPI, PluginEntry, ToolContext, ViewContext } from './plugins/api.ts'
 export type { WorkspaceEffect } from './workspace-tools.ts'
 
 export interface AppOptions extends Configuration {
+  /** Disabled in standalone SDKs unless opted in. The workbench requires direct shell access. */
+  plugins?: boolean | 'workbench'
   commandSearchPath?: string
   approveCommand?: ApproveCommand
   allowEffect?: (effect: import('./workspace-tools.ts').WorkspaceEffect) => boolean
@@ -175,6 +180,61 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     verify,
     notify,
   })
+  const runtime = pluginRuntime({
+    project: workspaceId,
+    root: config.root,
+    verify,
+    notify,
+    sessions(archived = false) {
+      const rows: { id: string; name: string; archived: boolean }[] = []
+      let cursor: string | undefined
+      do {
+        const page = catalog.list({ archived, limit: 500, cursor })
+        rows.push(...page.items.map(({ id, name, archived }) => ({ id, name, archived })))
+        cursor = page.cursor
+      } while (cursor)
+      return rows
+    },
+    branches(key) {
+      catalog.get(key)
+      const list = branches(key)
+      requireThat(list, 'missing_session_data')
+      return list
+    },
+    archived(key) {
+      const { phase } = catalog.get(key)
+      requireThat(phase === 'live' || phase === 'archived', 'not_ready')
+      return phase === 'archived'
+    },
+    async session(key) {
+      const { tree } = await acquire(key)
+      return tree
+    },
+    model(id = config.view(false).model) {
+      requireThat(id, 'model_required')
+      const { provider, model } = config.connection(id)
+      return { id, provider, model, target: config.modelTarget(id) }
+    },
+    suggest: (model, thinking, text, signal) => adapter.suggest(model, thinking, text, signal),
+  })
+  const plugins = openProjectPlugins({
+    root: config.root,
+    identity: files.identity,
+    data,
+    workspaceId,
+    checkData: config.checkData,
+    allowed: () =>
+      !closed &&
+      !!options.plugins &&
+      trusted &&
+      !config.readOnly &&
+      !options.allowEffect &&
+      !options.approveCommand &&
+      (options.plugins === true || config.allowShell),
+    busy: async () => (await Promise.all(sessions.values())).some(({ tree }) => tree.busy(true)),
+    activate: runtime.activate,
+    changed: runtime.refresh,
+  })
   const adapter = createPi({
     parallelism: options.parallelism,
     responseLimits: options.responseLimits,
@@ -183,7 +243,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     connection: (model) => config.connection(model),
     attachment: (id) => uploads.prompt(id),
     get toolSchemas() {
-      return [...files.toolSchemas, ...mcp.schemas()]
+      return [...files.toolSchemas, ...mcp.schemas(), ...runtime.schemas()]
     },
     instructions: () => {
       verify()
@@ -192,8 +252,9 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     tools: (io) => {
       verify()
       return [
-        ...Object.values(files.forBranch(io.branch, io.sessionId)).filter(files.enabled),
+        ...Object.values(files.forBranch(io.branch, io.sessionId, io.checkTool)).filter(files.enabled),
         ...mcp.tools(io),
+        ...runtime.tools(io),
       ]
     },
     fetch: async (url, init) => {
@@ -236,6 +297,8 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         pageChars: options.pageChars,
         locale: localeFor(locale),
         ...adapter,
+        beforeTool: runtime.beforeTool,
+        onEvent: runtime.onEvent,
       })
       if (item.phase === 'creating') {
         catalog.transition(key, 'live')
@@ -429,6 +492,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   }
   const life = lifecycle({ catalog, acquire, dispose, pathFor, notify })
   await life.recover()
+  if (options.plugins) await plugins.start()
   return {
     // A standalone HTTP host has no workspace opener. Share its approved
     // model connections, without borrowing this project's settings or tools.
@@ -439,6 +503,13 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
           return openServiceSettings(options, profiles, changed)
         }
       : undefined,
+    plugins: {
+      view: plugins.view,
+      change: plugins.change,
+      views: runtime.views,
+      action: runtime.action,
+      asset: plugins.asset,
+    },
     mcp: {
       view: mcp.view,
       change: mcp.change,
@@ -452,7 +523,8 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     async workspace() {
       requireThat(!closed, 'closed')
       files.checkRoot()
-      return config.view(false)
+      const pluginRevision = runtime.revision()
+      return { ...config.view(false), ...(pluginRevision === undefined ? {} : { pluginRevision }) }
     },
     async busy({ includeStorage = false } = {}) {
       return (await Promise.all(sessions.values())).some(({ tree }) => tree.busy(includeStorage))
@@ -569,7 +641,11 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       stopChecks.abort()
       listeners.clear()
       try {
-        const results = await Promise.allSettled([mcp.close(), ...[...sessions.keys()].map(dispose)])
+        const results = await Promise.allSettled([
+          plugins.close(),
+          mcp.close(),
+          ...[...sessions.keys()].map(dispose),
+        ])
         const failed = results.find((x) => x.status === 'rejected')
         if (failed) throw failed.reason
       } finally {

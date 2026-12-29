@@ -84,12 +84,12 @@ function result(text: string, isError = false, truncated = false) {
 }
 
 export function mcpTools(
-  io: Pick<Turn, 'sessionId' | 'branch' | 'signal' | 'progress'>,
+  io: Pick<Turn, 'sessionId' | 'branch' | 'signal' | 'progress' | 'checkTool'>,
   servers: EnabledMcp[],
   approve: ApproveCommand,
   currentProject: () => boolean,
   locale: () => Locale,
-): AgentTool[] {
+): (AgentTool & { deferredCheck?: boolean })[] {
   if (!servers.length) return []
   const fail = (key: MessageKey) => result(translate(locale(), key), true)
   const { branch, sessionId } = io
@@ -138,6 +138,7 @@ export function mcpTools(
     },
     {
       ...mcpSchemas[1],
+      deferredCheck: true,
       label: 'MCP',
       async execute(callId, input, signal, progress) {
         if (!currentProject()) return fail('server.mcp.unavailable')
@@ -187,6 +188,8 @@ export function mcpTools(
         if (current.aborted) return fail('server.mcp.unavailable')
         if (!allowed) return fail('server.mcp.denied')
         if (!currentProject()) return fail('server.mcp.unavailable')
+        await io.checkTool?.(callId, input as Record<string, unknown>)
+        if (current.aborted || !currentProject()) return fail('server.mcp.unavailable')
         // The lease is for this exact connection, not a new server registered under the same name.
         const call = AbortSignal.any([current, AbortSignal.timeout(60_000)])
         try {

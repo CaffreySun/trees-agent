@@ -15,6 +15,7 @@ import type { AppOptions } from './index.ts'
 import { languagePreference } from './language.ts'
 import { globalMcp } from './mcp-definitions.ts'
 import { containsCredential, secret } from './model-settings.ts'
+import { openPluginLibrary } from './plugin-host/index.ts'
 
 export function settingsFor<T extends object>(
   config: ModelConfiguration<T>,
@@ -145,6 +146,15 @@ export async function openServiceSettings(
   )
   return {
     newCatalog: catalog.created,
+    plugins: openPluginLibrary({
+      data: config.data,
+      changed: notify,
+      signal: stop.signal,
+      checkData() {
+        verify()
+        requireThat(!options.allowEffect && !!options.plugins && options.trusted, 'plugin_not_allowed')
+      },
+    }),
     mcp,
     settings: settingsFor(config, {
       catalog,

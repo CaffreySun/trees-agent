@@ -25,6 +25,66 @@ async function retained(page: Page, text: string) {
   assert.equal(await message(page).inputValue(), text)
 }
 
+test('刷新等待输入的窗口只取消自己的交互，另一分支能继续，随后可以重载插件', async (t) => {
+  const { window, home, app } = await bench(t, undefined, { projectAccess: 'trusted' })
+  const session = await app.sessions.create({ name: '排程' })
+  const first = session.initialBranchId
+  const { branchId } = await session.fork({ from: { start: first }, name: '复核' })
+  const page = await window()
+  await usePlugin(
+    page,
+    home,
+    `
+  api.registerCommand({name:'pause',title:'排程',run:async(_,ctx)=>{
+    const title=await ctx.input('等待确认','初稿')
+    return title?'已采用 '+title:'已取消'
+  }})
+  api.registerView({id:'pause',slot:'toolbar',title:'准备',command:'pause'})
+  `,
+  )
+  const other = await window()
+  await click(page, '排程')
+  await click(other, '排程')
+  await click(other, '复核')
+  await branchHeading(other, '复核').waitFor()
+  // Edge can omit a keepalive request from the old document's network events.
+  // Observe the real SDK calls at the server, without replacing their behavior.
+  const observed = t.mock.method(app.plugins, 'action')
+  for (const current of [page, other]) {
+    await click(current, '准备 · review.mjs')
+    await click(current, '执行命令')
+    await dialog(current, '等待确认').waitFor()
+  }
+  assert.ok(await app.busy())
+  await page.reload()
+  await button(page, '准备 · review.mjs').waitFor()
+  assert.equal(await dialog(page, '等待确认').count(), 0)
+  assert.ok(await app.busy())
+  await dialog(other, '等待确认').getByRole('textbox').fill('保留')
+  await inDialog(other, '确认')
+  await other.getByText('已采用 保留', { exact: true }).waitFor()
+  assert.equal(await app.busy(), false)
+  const calls = observed.mock.calls.map((call) => call.arguments[0])
+  assert.deepEqual(
+    calls.map((c) => [c.kind, c.branch]),
+    [
+      ['command', first],
+      ['command', branchId],
+      ['cancel', first],
+      ['reply', branchId],
+    ],
+  )
+  assert.equal(calls[2].requestId, calls[0].requestId)
+  assert.equal(calls[3].requestId, calls[1].requestId)
+  await settings(page)
+  await click(page, '重载')
+  const reload = page.waitForResponse(
+    (r) => r.url().endsWith('/v1/plugins') && r.request().method() === 'POST',
+  )
+  await inDialog(page, '重载')
+  assert.equal((await reload).status(), 200)
+})
+
 test('独立任务保留分支与另一窗口的草稿和附件，换模型须二次确认，回执不含修改后的内容', async (t) => {
   const { window, home, app, provider } = await bench(t, undefined, { projectAccess: 'trusted' })
   const session = await app.sessions.create({ name: '发布' })
@@ -194,6 +254,20 @@ test('从另一项目整页定位改名后的条目，重开时核对项目，�
   await page.getByLabel('会话名称').fill('库存')
   await inDialog(page, '创建会话')
   await draft(page, '库存草稿')
+  async function enterOrder() {
+    const response = page.waitForResponse(
+      (r) =>
+        r.url().endsWith('/v1/plugins/action') &&
+        r.request().postDataJSON().kind === 'reply' &&
+        r.request().postDataJSON().value?.opened === true,
+    )
+    await click(page, '订单 C7')
+    const receipt = await response
+    const expected = { opened: true, ...destination, readOnly: false }
+    // Verify both what the workbench sent and what the plugin received.
+    assert.deepEqual(receipt.request().postDataJSON().value, expected)
+    assert.deepEqual(JSON.parse((await receipt.json()).text), expected)
+  }
   async function verify() {
     await page.getByText('定位 C7', { exact: true }).waitFor()
     await branchHeading(page, '改名后').waitFor()
@@ -205,7 +279,7 @@ test('从另一项目整页定位改名后的条目，重开时核对项目，�
     await retained(page, '库存草稿')
   }
   await openOverview(page, 'Stock')
-  await click(page, '订单 C7')
+  await enterOrder()
   await verify()
   await click(page, 'Atlas Web 项目权限')
   await click(page, '关闭项目')

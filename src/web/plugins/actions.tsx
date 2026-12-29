@@ -86,8 +86,15 @@ export function useActions(runtime: Runtime) {
   })
   useLayoutEffect(() => {
     const running = jobs.current
-    return () => {
+    // Navigation can discard the document without unmounting this workbench.
+    // Abort only the request IDs owned by this window, including an unanswered prompt.
+    function cancelPending() {
       for (const job of running) job.controller.abort()
+    }
+    window.addEventListener('pagehide', cancelPending)
+    return () => {
+      window.removeEventListener('pagehide', cancelPending)
+      cancelPending()
     }
   }, [])
 
@@ -176,6 +183,7 @@ export function useActions(runtime: Runtime) {
         return {
           value: {
             opened: true,
+            project: destination.id,
             session: target.session,
             branch: target.branch,
             readOnly: snapshot.info.archived,

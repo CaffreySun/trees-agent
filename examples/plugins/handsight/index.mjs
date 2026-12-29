@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { resolveEntry, start } from './service.mjs'
+import { resolveEntry, sameMemory, start } from './service.mjs'
 
 const types = { decision: '决策', preference: '偏好', pattern: '惯例', context: '背景' }
 const connectFirst = '请先到项目的「扩展 → 项目记忆」连接 Handsight。'
@@ -52,10 +52,11 @@ export default function handsight(trees) {
   async function load(signal, search = query, start = offset) {
     const items = await service.list(search, pageSize + 1, signal, start)
     signal.throwIfAborted()
-    records = items
+    revision++
+    // Re-reading the same row must not invalidate a button that is still on screen.
+    records = items.map((item) => records.find((row) => sameMemory(row, item)) ?? { ...item, revision })
     query = search
     offset = start
-    revision++
     notice = ''
     trees.refresh()
   }
@@ -160,7 +161,7 @@ export default function handsight(trees) {
   }
 
   function lookup(data) {
-    return data?.revision === revision && records.find((row) => row.id === data.id)
+    return records.find((row) => row.id === data?.id && row.revision === data.revision)
   }
 
   function page(data, ctx) {
@@ -207,6 +208,7 @@ export default function handsight(trees) {
     async task(data, ctx) {
       const row = lookup(data)
       if (!row) return stale
+      if (!trees.sessions().length) return '请先创建一个可接收任务的会话。'
       const answer = await ctx.task(row.content)
       return {
         queued: '任务已排队。',
@@ -242,7 +244,7 @@ export default function handsight(trees) {
         maxMemories +
         ' 条',
       items: records.slice(0, pageSize).map((row) => {
-        const data = { revision, id: row.id }
+        const data = { revision: row.revision, id: row.id }
         return {
           text: preview(row.content),
           detail: label(row),

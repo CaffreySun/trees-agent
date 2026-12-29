@@ -13,6 +13,10 @@ export function resolveEntry(input) {
   }
 }
 
+export function sameMemory(a, b) {
+  return a?.id === b.id && a.timestamp === b.timestamp && a.type === b.type && a.content === b.content
+}
+
 export async function start(entry, home, project, signal, disconnected) {
   // Use the SDK in the installation the user just confirmed. This plugin
   // has no Trees imports and does not change Trees' shared MCP settings.
@@ -70,7 +74,7 @@ export async function start(entry, home, project, signal, disconnected) {
     async change(row, content, signal) {
       const { id } = row
       const current = await get(id, signal)
-      if (!current || current.content !== row.content || current.type !== row.type) return
+      if (!sameMemory(current, row)) return
       if (content === undefined) {
         const text = await call('delete_memory', { id }, signal)
         if (text !== '记忆 ' + id + ' 已删除' || (await get(id, signal)))

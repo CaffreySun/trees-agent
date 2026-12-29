@@ -4,15 +4,34 @@ import { allowance, exhausted, metered } from './allowance.ts'
 import { branchSummary } from './branches.ts'
 import { requestRecords, retained } from './capacity.ts'
 import { applyControl, guard, present } from './control.ts'
-import { enqueue, fork, history } from './history.ts'
+import { watchEvents } from './events.ts'
+import { enqueue, fork, history, messageSource } from './history.ts'
 import { language } from './language.ts'
 import { fingerprint, id, Ledger, receipt, requireThat } from './ledger.ts'
 import { referenceProgress, savedResult } from './pages.ts'
 import { impact, pause } from './pause.ts'
+import {
+  localVersion,
+  pluginState,
+  pluginVersions,
+  savePluginState,
+  validatePluginVersions,
+} from './plugin-state.ts'
 import { read, search } from './query.ts'
 import { checkTarget, project } from './queue.ts'
 import { recover, schedule } from './runner.ts'
-import type { Control, Fork, Message, Options, ReadTarget, Search, Selection } from './types.ts'
+import type {
+  Control,
+  Fork,
+  Message,
+  MessagePoint,
+  Options,
+  PluginFork,
+  PluginWrite,
+  ReadTarget,
+  Search,
+  Selection,
+} from './types.ts'
 
 export { TreesError } from './ledger.ts'
 export { treeTools } from './schema.ts'
@@ -28,6 +47,8 @@ export async function createTreesCore(options: Options) {
   const sessionId = options.sessionId ?? id()
   const db = new Ledger(sessionId, options.storage)
   const initialBranchId = options.initialState ? db.restore(options.initialState) : id()
+  if (options.initialState) validatePluginVersions(db.state)
+  if (options.onEvent) watchEvents(db, options.onEvent)
   if (!options.initialState)
     await db.write((d) => {
       d.put('session', 'main', { initialBranchId, allowance: allowance(options.maxCalls) })
@@ -55,6 +76,30 @@ export async function createTreesCore(options: Options) {
     initialBranchId,
     sessionId,
     subscribe: db.subscribe.bind(db),
+    async pluginState(branch: string, pluginId: string) {
+      return pluginState(db.state, branch, pluginId)
+    },
+    async pluginVersions(branch: string, pluginId: string) {
+      return pluginVersions(db.state, branch, pluginId)
+    },
+    async savePluginState(write: PluginWrite, check?: () => void) {
+      const request = structuredClone(write)
+      return db.write((d) => savePluginState(d, request, check))
+    },
+    async forkPluginVersion(request: PluginFork, locale?: Locale, check?: () => void) {
+      const { operationId, ...body } = structuredClone(request)
+      return db.command(operationId, { kind: 'forkPluginVersion', ...body }, (d) => {
+        check?.()
+        const point = localVersion(d, body)
+        const from = point.record
+          ? { source: point.source, record: point.record }
+          : { start: point.branch }
+        return fork(d, { from, name: body.name }, options, undefined, locale, point)
+      })
+    },
+    async messageSource(point: MessagePoint) {
+      return messageSource(db.state, point)
+    },
     branchSummaries() {
       const view = db.state
       return view.all('branches').map((b) =>

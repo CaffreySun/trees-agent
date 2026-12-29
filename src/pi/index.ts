@@ -15,6 +15,11 @@ import { attempts } from './retry.ts'
 import { type AttachmentReader, materialMessages, transcript } from './transcript.ts'
 
 export type { Connection } from '../policy/connections.ts'
+export type PiTool = AgentTool & {
+  pluginId?: string
+  /** The tool calls Turn.checkTool itself after its own permission checks. */
+  deferredCheck?: boolean
+}
 export interface PiOptions {
   retry?: () => RetrySettings
   parallelism?: number
@@ -22,7 +27,7 @@ export interface PiOptions {
   connection(model: string): Connection
   instructions?(io: Pick<Turn, 'branch' | 'model' | 'records'>): string
   toolSchemas?: { name: string; description: string; parameters: object }[]
-  tools?(io: Turn): AgentTool[]
+  tools?(io: Turn): PiTool[]
   fetch?: typeof fetch
   attachment?: AttachmentReader
   /** Interface language for progress text saved on a running response. */
@@ -163,6 +168,31 @@ function errorCode(reason: string, detail = '') {
 export function createPi(options: PiOptions) {
   const replay = continuation()
   const limited = limiter(options.parallelism ?? 4)
+  async function independent(
+    id: string,
+    thinking: Thinking | undefined,
+    messages: Message[],
+    signal: AbortSignal,
+  ) {
+    if (signal.aborted) throw new TreesError('aborted')
+    const { model, settings, problem, run } = connect(options, id, thinking)
+    const context = normalizeContext({ messages })
+    return run(signal, async () => {
+      const answer = await (
+        await limited(signal, () => stream(model, context, { ...settings, signal }))
+      ).result()
+      if (signal.aborted) throw new TreesError('aborted')
+      const issue = problem()
+      if (issue) throw new TreesError(issue)
+      if (answer.content.some((c) => c.type === 'toolCall')) throw new TreesError('unexpected_tool')
+      if (answer.stopReason !== 'stop')
+        throw new TreesError(errorCode(answer.stopReason, answer.errorMessage))
+      return answer.content
+        .filter((c) => c.type === 'text')
+        .map((c) => c.text)
+        .join('')
+    })
+  }
   return {
     forgetContinuations: () => replay.clear(),
     modelInfo: (id: string) => {
@@ -226,22 +256,18 @@ export function createPi(options: PiOptions) {
       }
     },
     async generate(material: Material, signal: AbortSignal) {
-      const { model, settings, problem, run } = connect(options, material.model, material.thinking)
-      const context = normalizeContext({ messages: materialMessages(material) })
-      return run(signal, async () => {
-        const answer = await (
-          await limited(signal, () => stream(model, context, { ...settings, signal }))
-        ).result()
-        const issue = problem()
-        if (issue) throw new TreesError(issue)
-        if (answer.stopReason !== 'stop')
-          throw new TreesError(errorCode(answer.stopReason, answer.errorMessage))
-        if (answer.content.some((c) => c.type === 'toolCall')) throw new TreesError('unexpected_tool')
-        return answer.content
-          .filter((c) => c.type === 'text')
-          .map((c) => c.text)
-          .join('')
-      })
+      return independent(material.model, material.thinking, materialMessages(material), signal)
+    },
+    async suggest(model: string, thinking: Thinking | undefined, text: string, signal: AbortSignal) {
+      if (!text.trim()) throw new TreesError('empty_message')
+      const answer = await independent(
+        model,
+        thinking,
+        [{ role: 'user', content: text, timestamp: Date.now() }],
+        signal,
+      )
+      if (!answer.trim()) throw new TreesError('empty_response')
+      return answer
     },
     async execute(io: Turn) {
       const { model, settings, problem, run, published } = connect(options, io.model, io.thinking)
@@ -258,8 +284,9 @@ export function createPi(options: PiOptions) {
         failure: string | undefined
       const started = new Set<string>()
       const completed = new Set<string>()
-      const native: AgentTool[] = treeTools.map((t) => ({
+      const native: PiTool[] = treeTools.map((t) => ({
         ...t,
+        deferredCheck: true,
         label: t.name,
         async execute(id: string) {
           const result = await io.invoke(id, t.name === 'compress_context' ? textBeforeTools : undefined)
@@ -268,13 +295,16 @@ export function createPi(options: PiOptions) {
           return { content: [{ type: 'text' as const, text: result.text }], details: {} }
         },
       }))
-      const tools: AgentTool[] = [...native, ...(options.tools?.(io) ?? [])].map(
+      const registered = [...native, ...(options.tools?.(io) ?? [])]
+      const tools: AgentTool[] = registered.map(
         (t): AgentTool => ({
           ...t,
           async execute(id, args, signal, progress) {
             io.signal.throwIfAborted()
             if (failure || !(await io.startCall(id))) throw new TreesError('inactive_execution')
             started.add(id)
+            io.signal.throwIfAborted()
+            if (!t.deferredCheck) await io.checkTool?.(id, args as Record<string, unknown>)
             io.signal.throwIfAborted()
             return t.execute(id, args, signal, progress)
           },
@@ -325,7 +355,10 @@ export function createPi(options: PiOptions) {
                   failure = errorCode(stopReason, errorMessage)
                 const calls = content
                   .filter((x) => x.type === 'toolCall')
-                  .map((c) => ({ id: c.id, name: c.name, args: c.arguments }))
+                  .map((c) => {
+                    const pluginId = registered.find((t) => t.name === c.name)?.pluginId
+                    return { id: c.id, name: c.name, args: c.arguments, ...(pluginId && { pluginId }) }
+                  })
                 const body = content
                   .filter((x) => x.type === 'text')
                   .map((x) => x.text)
@@ -341,9 +374,14 @@ export function createPi(options: PiOptions) {
               if (event.type === 'tool_execution_end' && !failure) {
                 const id = event.toolCallId
                 if (completed.has(id)) return
-                if (!started.has(id)) await io.startCall(id)
                 const result = event.result as {
-                  details?: { truncated?: boolean; truncation?: unknown; exitCode?: number }
+                  details?: {
+                    truncated?: boolean
+                    truncation?: unknown
+                    exitCode?: number
+                    snapshot?: unknown
+                    aborted?: boolean
+                  }
                   content: { type: string; text?: string }[]
                 }
                 const text = result.content
@@ -355,7 +393,8 @@ export function createPi(options: PiOptions) {
                     ? { exitCode: result.details?.exitCode }
                     : {}),
                   truncated: result.details?.truncated || !!result.details?.truncation || undefined,
-                  state: event.isError ? 'error' : 'done',
+                  snapshot: result.details?.snapshot,
+                  state: result.details?.aborted ? 'aborted' : event.isError ? 'error' : 'done',
                 })
               }
             },

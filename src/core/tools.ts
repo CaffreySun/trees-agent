@@ -1,11 +1,13 @@
 import { exhausted } from './allowance.ts'
 import { activeCall, replacementResult, writeReplacement } from './calls.ts'
 import { requestRecords, retained } from './capacity.ts'
+import { checkTool } from './events.ts'
 import { at, enqueue, fork, history, replace, resolveAttachments, restrict } from './history.ts'
 import { language } from './language.ts'
 import { type Draft, type Ledger, requireThat, TreesError, type View } from './ledger.ts'
 import { generate } from './material.ts'
 import { savePage } from './pages.ts'
+import { modelCall, modelItem } from './plugin-state.ts'
 import { area, locate, read, type Scope, search } from './query.ts'
 import { valid } from './schema.ts'
 import type {
@@ -72,7 +74,6 @@ async function prepare(
 ): Promise<Effect> {
   const args = c.args,
     scope: Scope = { self: e.owner, execution: e }
-  requireThat(valid(c.name, args), 'invalid_arguments')
   switch (c.name) {
     case 'list_trees_branches': {
       const branches = args.branch ? [String(args.branch)] : s.all('branches').map((b) => b.id)
@@ -268,6 +269,9 @@ async function prepare(
     case 'read_tree': {
       if ('cursor' in (args.target as object) || 'message' in (args.target as object)) return () => null
       const result = read(s, args.target as ReadTarget, scope)
+      if (result.record) result.record = modelItem(result.record)
+      if (result.result) result.result = modelCall(result.result)
+      if (result.lines) result.lines = result.lines.map(modelItem)
       return (d) => {
         if (!result.lines || !result.source) return result
         const source = rangeSource(d, result.source, result.lines)
@@ -336,6 +340,10 @@ export async function invoke(
 ): Promise<Outcome> {
   const { call, e } = bound(db.state, key, callId)
   try {
+    requireThat(valid(call.name, call.args), 'invalid_arguments')
+    if (['fork_trees_branch', 'send_to_trees_branch'].includes(call.name))
+      requireThat(!exhausted(db.state), 'call_limit')
+    if (options.beforeTool) await checkTool(db, options, key, callId, call.args, signal)
     const effect = await prepare(db.state, e, call, options, signal, textBeforeTools)
     const committed = await db.write((d) => {
       signal.throwIfAborted()

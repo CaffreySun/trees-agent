@@ -1,4 +1,5 @@
 import { requireThat, TreesError } from './ledger.ts'
+import { modelItem } from './plugin-state.ts'
 import { measure, tooLarge } from './queue.ts'
 import type { Interval, Line, Material, Options } from './types.ts'
 export function selected(lines: Line[], range: Interval) {
@@ -9,6 +10,7 @@ export function selected(lines: Line[], range: Interval) {
 }
 export async function generate(options: Options, material: Material, signal: AbortSignal) {
   signal.throwIfAborted()
+  material = { ...material, records: material.records.map(modelItem) }
   const estimate = measure(options, material)
   if (tooLarge(estimate)) {
     const { selection, purpose } = material

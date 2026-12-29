@@ -25,7 +25,14 @@ export function branchSummary(
     (b.stopped !== 'user_stop' && (b.stopped || b.paused)) ||
     jobs?.includes('failed')
   )
-  return { id: b.id, name: b.name, state, pending, attention }
+  return {
+    id: b.id,
+    name: b.name,
+    state,
+    pending,
+    attention,
+    ...(b.origin && { origin: { ...b.origin } }),
+  }
 }
 
 export type BranchSummary = ReturnType<typeof branchSummary>

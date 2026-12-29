@@ -81,6 +81,7 @@ export function finish(d: Draft, key: string, error?: string) {
     if (calls.some((c) => c.state === 'running' || c.state === 'pending')) {
       error ??= 'unfinished_calls'
       for (const c of d.edit('records', e.record).calls ?? []) {
+        delete c.progress
         if (c.state === 'running') c.state = 'unknown'
         if (c.state === 'pending') c.state = 'skipped'
       }

@@ -12,7 +12,7 @@ import type {
 import type { PluginInstance } from '../plugin-host/index.ts'
 import type { CommandRegistration } from './api.ts'
 import { contexts, type PluginServices } from './context.ts'
-import { type Ask, interactions, noWindow } from './interactions.ts'
+import { type Ask, interactions, noWindow, pluginWork } from './interactions.ts'
 import { checkTarget, type Extension, registration } from './registry.ts'
 import { available, describe } from './views.ts'
 
@@ -40,6 +40,7 @@ export function pluginRuntime(host: PluginServices) {
   const active = new Map<string, Extension>()
   const warnings = new Set<string>()
   const interaction = interactions()
+  const work = pluginWork()
   let revision = 0
   function refresh() {
     revision++
@@ -194,11 +195,17 @@ export function pluginRuntime(host: PluginServices) {
     const ext = active.get(request.pluginId)
     requireThat(ext && request.instance === ext.instance.instance, 'stale_plugin')
     ext.check()
-    if (!interactive)
-      return interruptible(ext.instance, () => invoke(ext, request, noWindow, ext.instance.signal))
-    return interaction.run(request, ext.instance.signal, (ask, signal) =>
-      invoke(ext, request, ask, signal),
-    )
+    const input = structuredClone(request)
+    const start = (ask: Ask, signal: AbortSignal) =>
+      work.run(
+        input.instance,
+        input.kind === 'command' || input.kind === 'action' ? input : {},
+        signal,
+        () => invoke(ext, input, ask, signal),
+      )
+    return interactive
+      ? interaction.run(input, ext.instance.signal, start)
+      : start(noWindow, ext.instance.signal)
   }
   function schemas() {
     return all()
@@ -235,25 +242,25 @@ export function pluginRuntime(host: PluginServices) {
               signal.throwIfAborted()
               requireThat(instance.tools, 'plugin_disabled')
             }
-            check()
             const target = { branch: io.branch, session: io.sessionId }
-            requireThat(io.sessionId && !ctx.validate(target), 'archived')
-            const input = args as Record<string, unknown>
-            await io.checkTool?.(callId, input)
-            check()
-            const base = await ctx.view(ext, target, signal)
-            const ids = { callId, executionId: io.executionId }
-            const context = ctx.change(ext, base, check, ids)
-            const answer = await interruptible({ signal }, async () =>
-              tool.execute(structuredClone(input), {
+            const answer = await work.run(instance.instance, target, signal, async () => {
+              check()
+              requireThat(io.sessionId && !ctx.validate(target), 'archived')
+              const input = args as Record<string, unknown>
+              await io.checkTool?.(callId, input)
+              check()
+              const base = await ctx.view(ext, target, signal)
+              const ids = { callId, executionId: io.executionId }
+              const context = ctx.change(ext, base, check, ids)
+              return tool.execute(structuredClone(input), {
                 ...context,
                 ...ids,
                 progress(text) {
                   check()
                   return io.progress(callId, text)
                 },
-              }),
-            )
+              })
+            })
             check()
             requireThat(typeof answer.text === 'string', 'invalid_plugin_result')
             const snapshot: PluginSnapshot | undefined =
@@ -279,6 +286,7 @@ export function pluginRuntime(host: PluginServices) {
   }
   return {
     activate,
+    busy: work.busy,
     refresh,
     views,
     action,

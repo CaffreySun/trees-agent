@@ -1,5 +1,6 @@
+import { interruptible } from '../../core/async.ts'
 import { fingerprint, id, requireThat, TreesError } from '../../core/ledger.ts'
-import type { PluginAction, PluginRequest, PluginStep } from '../../protocol/plugins.ts'
+import type { PluginAction, PluginRequest, PluginStep, PluginTarget } from '../../protocol/plugins.ts'
 
 export type Ask = (request: PluginRequest) => Promise<unknown>
 type Output = ReturnType<typeof Promise.withResolvers<PluginStep>>
@@ -14,6 +15,44 @@ type Operation = {
 }
 export const noWindow: Ask = async () => {
   throw new TreesError('interaction_required')
+}
+
+// Serialize the full branch handler, including effects made before ctx.save().
+// An interaction may return multiple prompt steps. Hold its place until the
+// handler finishes, while replies, cancellation and read-only views stay live.
+export function pluginWork() {
+  const tails = new Map<string, Promise<void>>()
+  let running = 0
+  async function run<T>(
+    instance: string,
+    target: PluginTarget,
+    signal: AbortSignal,
+    handler: () => Promise<T>,
+  ) {
+    const key = target.branch ? JSON.stringify([instance, target.session, target.branch]) : undefined
+    const prior = key ? tails.get(key) : undefined
+    const done = Promise.withResolvers<void>()
+    if (key) {
+      // Cancelling the middle of a queue must not let later work overtake the head.
+      const tail = prior ? prior.then(() => done.promise) : done.promise
+      tails.set(key, tail)
+      void tail.then(() => {
+        if (tails.get(key) === tail) tails.delete(key)
+      })
+    }
+    running++
+    try {
+      return await interruptible({ signal }, async () => {
+        if (prior) await prior
+        signal.throwIfAborted()
+        return handler()
+      })
+    } finally {
+      done.resolve()
+      running--
+    }
+  }
+  return { run, busy: () => running > 0 }
 }
 
 // The plugin awaits a normal promise. Only the initiating client receives its

@@ -239,7 +239,8 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       !options.allowEffect &&
       !options.approveCommand &&
       (options.plugins === true || config.allowShell),
-    busy: async () => (await Promise.all(sessions.values())).some(({ tree }) => tree.busy(true)),
+    busy: async () =>
+      (await Promise.all(sessions.values())).some(({ tree }) => tree.busy(true)) || runtime.busy(),
     activate: runtime.activate,
     changed: runtime.refresh,
   })
@@ -535,7 +536,10 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       return { ...config.view(false), ...(pluginRevision === undefined ? {} : { pluginRevision }) }
     },
     async busy({ includeStorage = false } = {}) {
-      return (await Promise.all(sessions.values())).some(({ tree }) => tree.busy(includeStorage))
+      return (
+        (await Promise.all(sessions.values())).some(({ tree }) => tree.busy(includeStorage)) ||
+        runtime.busy()
+      )
     },
     async browse(parent?: string) {
       verify()

@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
@@ -493,4 +501,128 @@ test('只登记动作的命令结果卡片按发起分支执行，拒绝错误�
   assert.equal(result.text, 'Saved')
   assert.ok(result.version)
   await assert.rejects(click(), { code: 'stale_plugin_version' })
+})
+
+async function delayedCommand(t: TestContext) {
+  const { app, source, workspace } = await environment(t)
+  writeFileSync(
+    source,
+    `import { appendFileSync } from 'node:fs'
+import { join } from 'node:path'
+export default function (trees) {
+  trees.registerCommand({
+    name:'save',title:'Save',fields:[{name:'label',label:'Label'}],
+    async run({label},ctx) {
+      appendFileSync(join(trees.root,'started.txt'),label+'\\n')
+      if (label==='first' && !await ctx.confirm('Save',label)) return 'cancelled'
+      await ctx.save(label)
+      return label
+    },
+  })
+}`,
+  )
+  const plugin = await enable(app, source)
+  const s = await app.sessions.create({ name: 'Editing' })
+  const branch = s.initialBranchId
+  const other = (await s.fork({ from: { start: branch } })).branchId
+  assert.ok(other)
+  const base = { ...plugin, session: s.id, branch, version: null }
+  const run = (label: string, target = branch, requestId = randomUUID()) =>
+    app.plugins.action(
+      { ...base, branch: target, kind: 'command', name: 'save', args: { label }, requestId },
+      true,
+    )
+  const requestId = randomUUID()
+  const first = prompt(await run('first', branch, requestId))
+  const complete = () =>
+    app.plugins.action({ ...base, kind: 'reply', token: first.token, requestId, value: true }, true)
+  const started = () => readFileSync(join(workspace, 'started.txt'), 'utf8').trim().split('\n')
+  return { app, s, source, plugin, base, other, run, complete, started }
+}
+
+test('同分支命令在执行插件代码前排队，其他分支照常执行', async (t) => {
+  const { app, base, run, other, complete, started, s } = await delayedCommand(t)
+  const next = run('second').then(
+    () => 'ran',
+    (e) => e.code,
+  )
+  const different = await run('other', other)
+  assert.equal(different.kind, 'done')
+  assert.equal(different.text, 'other')
+  assert.deepEqual(started(), ['first', 'other'])
+  const saved = await complete()
+  assert.equal(saved.kind, 'done')
+  assert.equal(saved.text, 'first')
+  assert.equal(await next, 'stale_plugin_version')
+  assert.deepEqual(started(), ['first', 'other'])
+  assert.notEqual((await app.plugins.views(base)).plugins[0].stateVersion, null)
+  await s.release()
+})
+
+test('用户命令尚未结束时重载与换版不打断已开始的写入', async (t) => {
+  const { app, plugin, source, complete, s } = await delayedCommand(t)
+  const id = plugin.pluginId
+  const refresh = () =>
+    app.plugins.change({
+      scope: 'project',
+      kind: 'reload',
+      id,
+      revision: app.plugins.view().revision,
+      confirmed: true,
+    })
+  const outcome = await refresh().then(
+    () => 'reloaded',
+    (e) => e.code,
+  )
+  assert.equal(outcome, 'plugin_busy')
+  assert.equal(await app.busy(), true)
+  writeFileSync(source, 'export default function replacement() {}')
+  const updated = await app.plugins.change({
+    kind: 'import',
+    source,
+    scope: 'project',
+    id,
+    revision: app.plugins.view().revision,
+    confirmed: true,
+  })
+  const version = updated.packages[0].versions[0].version
+  const selected = updated.bindings[0]
+  assert.notEqual(version, selected.version)
+  await assert.rejects(
+    app.plugins.change({
+      kind: 'enable',
+      scope: 'project',
+      version,
+      id,
+      revision: updated.revision,
+      confirmed: true,
+    }),
+    { code: 'plugin_busy' },
+  )
+  assert.equal(selected.instance, plugin.instance)
+  assert.equal((await complete()).kind, 'done')
+  assert.equal(await app.busy(), false)
+  assert.notEqual((await refresh()).bindings[0].instance, plugin.instance)
+  await s.release()
+})
+
+test('取消排队中的操作不会让下一个操作绕过仍在运行的命令', async (t) => {
+  const { app, run, base, complete, started, s } = await delayedCommand(t)
+  const requestId = randomUUID()
+  const middle = run('cancelled', base.branch, requestId).then(
+    () => 'ran',
+    (e) => e.code,
+  )
+  await app.plugins.action({ ...base, kind: 'cancel', requestId }, true)
+  assert.equal(await middle, 'stale_plugin')
+  const last = run('last').then(
+    () => 'ran',
+    (e) => e.code,
+  )
+  await new Promise<void>((ready) => setImmediate(ready))
+  assert.deepEqual(started(), ['first'])
+  await complete()
+  assert.equal(await last, 'stale_plugin_version')
+  assert.deepEqual(started(), ['first'])
+  await s.release()
 })

@@ -43,7 +43,7 @@ export type ActionContext = ChangeContext & {
   enter(
     target: PluginBranch,
     options?: { item?: string; directory?: string; origin?: PluginSource },
-  ): Promise<Opened & { session?: string; branch?: string; readOnly?: boolean }>
+  ): Promise<Opened & { project?: string; session?: string; branch?: string; readOnly?: boolean }>
   notify(text: string): Promise<void>
 }
 export type ToolContext = ChangeContext & {

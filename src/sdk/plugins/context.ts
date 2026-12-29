@@ -169,11 +169,18 @@ export function contexts(host: PluginServices, refresh: () => void) {
             await original(origin)
           }
         } else requireThat(!origin, 'invalid_plugin_source')
-        return (
-          ((await ask({ kind: 'enter', target, item, directory, origin })) as Opened | undefined) ?? {
-            opened: false,
-          }
-        )
+        const result = (await ask({ kind: 'enter', target, item, directory, origin })) as
+          | (Opened & { readOnly?: boolean })
+          | undefined
+        return result?.opened
+          ? {
+              opened: true,
+              project: target.project,
+              session: target.session,
+              branch: target.branch,
+              readOnly: result.readOnly,
+            }
+          : { opened: false, reason: result?.reason }
       },
       async suggest(text) {
         requireThat(typeof text === 'string' && text.trim(), 'invalid_request')

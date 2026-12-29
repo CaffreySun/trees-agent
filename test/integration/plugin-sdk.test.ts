@@ -723,3 +723,73 @@ test('数据不兼容提醒仅属于本次读取，切回旧版与停用后消�
   })
   assert.deepEqual((await app.plugins.views(target)).warnings, [])
 })
+
+test('执行中的模型工具与同分支用户命令共用队列，过期命令没有本机副作用', async (t) => {
+  const { app, source, workspace } = await environment(t, (packet, index) => {
+    if (index) return frames('Done')
+    const tool = packet.tools?.find((t) => t.function.name.endsWith('_append'))
+    assert.ok(tool)
+    return frames('Start', [{ name: tool.function.name, args: {} }])
+  })
+  writeFileSync(
+    source,
+    `import {writeFileSync} from 'node:fs'
+    import {join} from 'node:path'
+    export default api=>{
+      const entered=Promise.withResolvers()
+      const gate=Promise.withResolvers()
+      api.signal.addEventListener('abort',()=>gate.resolve(),{once:true})
+      api.registerTool({name:'append',description:'Record',parameters:{type:'object',properties:{}},
+        async execute(_,ctx){
+          entered.resolve()
+          await gate.promise
+          await ctx.save('tool')
+          return {text:'ack'}
+        }})
+      api.registerCommand({name:'add',title:'Change',async run(_,ctx){
+        writeFileSync(join(api.root,'command'),'started')
+        await ctx.save('user')
+      }})
+      api.registerView({id:'control',slot:'project',title:'Control',actions:{
+        wait:()=>entered.promise, release:()=>gate.resolve()
+      }})
+      api.registerView({id:'status',slot:'status',title:'State',render:ctx=>({text:ctx.state.value??'empty'})})
+    }`,
+  )
+  const ext = await enable(app, source)
+  const s = await app.sessions.create({ name: 'Mixed', model: 'A' })
+  const target = { session: s.id, branch: s.initialBranchId }
+  const control = (action: string) =>
+    app.plugins.action({
+      ...ext,
+      requestId: randomUUID(),
+      kind: 'action',
+      view: 'control',
+      action,
+    })
+  const status = async () =>
+    (await app.plugins.views(target)).plugins[0].views.find((x) => x.id === 'status')?.card?.text
+  await s.send({ to: target.branch, text: 'Record' })
+  await control('wait')
+  const next = app.plugins
+    .action({
+      ...ext,
+      ...target,
+      kind: 'command',
+      name: 'add',
+      version: null,
+      requestId: randomUUID(),
+    })
+    .then(
+      () => 'ran',
+      (err) => err.code,
+    )
+  assert.equal(await status(), 'empty')
+  await control('release')
+  const result = await next
+  await s.idle()
+  assert.equal(existsSync(join(workspace, 'command')), false)
+  assert.equal(result, 'stale_plugin_version')
+  assert.equal(await status(), 'tool')
+  assert.equal(await app.busy(), false)
+})

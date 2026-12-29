@@ -161,9 +161,18 @@ test('Todo 命令结果可继续操作，关闭工具与关闭命令分别生效
   await install(page, todo)
   await enable(page)
   await click(page, '独立开关')
-  await settings(page)
-  await page.getByRole('checkbox', { name: '模型工具' }).uncheck()
-  await inDialog(page, '关闭')
+  async function disable(name: string) {
+    await settings(page)
+    // These controlled switches reflect only the accepted project binding.
+    const saved = page.waitForResponse(
+      (r) => r.url().endsWith('/v1/plugins') && r.request().method() === 'POST',
+    )
+    await page.getByRole('checkbox', { name, checked: true }).click()
+    assert.equal((await saved).status(), 200)
+    await page.getByRole('checkbox', { name, checked: false }).waitFor()
+    await inDialog(page, '关闭')
+  }
+  await disable('模型工具')
   await click(page, '待办 · todo')
   await add(page, '核对需求', 1)
   const result = page.locator('.plugin-command .todo-columns')
@@ -178,9 +187,7 @@ test('Todo 命令结果可继续操作，关闭工具与关闭命令分别生效
   await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
   assert.doesNotMatch(JSON.stringify(provider.packets), /本地标记|plugin_[a-f0-9]+_add/)
   const custom = await board(page)
-  await settings(page)
-  await page.getByRole('checkbox', { name: '用户命令' }).uncheck()
-  await inDialog(page, '关闭')
+  await disable('用户命令')
   await page.getByText('此命令已关闭。', { exact: true }).waitFor()
   assert.equal(await custom.getByRole('button').count(), 0)
   assert.equal(await button(page, '待办 · todo').count(), 0)

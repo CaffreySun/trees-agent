@@ -2,7 +2,42 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.14 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.14`
+
+- docs: explain commit status and protected release proof requirements (#12)
+- ci: prove protected release fast-forwards before publishing (#12)
+- ci: report verified release dispatches as commit statuses (#12)
+- test(web): drain desktop refreshes after MCP approval decisions (#12)
+- docs: clarify global grants and project MCP permissions (#12)
+- fix: restrict workbench MCP requests to their own scope (#12)
+- fix(web): type global MCP requests by route (#12)
+- fix(web): restore search focus when the last MCP match disappears (#12)
+- fix(web): explain global MCP limits and host restrictions in context (#12)
+- fix(web): direct MCP resource setup to project settings (#12)
+- test(web): reject stale MCP replies after forgetting credentials (#12)
+- docs: define settings scope and record the regression checks (#12)
+- fix: accept paired empty headers only for workspace discovery (#12)
+- fix(web): reconcile MCP replies with concurrent settings refreshes (#12)
+- test(web): close the restarted model service before fixture cleanup (#12)
+- docs: list required settings scenario identifiers (#12)
+- ci: require each settings scenario to pass exactly once (#12)
+- test(web): identify each required settings scenario (#12)
+- fix(web): keep skill names with their sources and clarify permission notices (#12)
+- test(web): verify dialog context isolation and scoped feedback (#12)
+- fix(web): isolate all global dialogs from workspace and conversation contexts (#12)
+- fix(web): separate global MCP definitions from project connections and permissions (#12)
+- docs: explain required checks and release rehearsal recovery (#12)
+- docs(guide): explain global and project settings in both languages (#12)
+- ci: require settings coverage and verify the release commit before publishing (#12)
+- test(web): check model targets, permission changes and settings shortcuts (#12)
+- fix(web): preserve restricted hosts and retire stale settings dialogs (#12)
+- test(web): enforce global and project settings boundaries (#12)
+- fix: isolate global settings and reusable MCP definitions from projects (#12)
+- fix(web): separate global settings from explicitly scoped project panels (#12)
+
+### Changes for users · 用户可见的变化
 
 - Open **Project settings** from a project row or permission badge to review instructions and skills, change access, choose a project default model or connect MCP servers. **Settings** keeps shared preferences, model connections, reusable MCP definitions and sign-out available with or without an open project. (#12)
 - 从项目行或权限标记打开「项目设置」，核对指令和技能、调整权限、选择项目默认模型或连接 MCP 服务。无论是否打开项目，「设置」都可管理通用偏好、模型连接和可复用的 MCP 定义，并提供退出或断开入口。（#12）

@@ -163,7 +163,7 @@ async function downloadCache(path: string, cwd: string | undefined, signal: Abor
   return path
 }
 
-async function preparePackage(
+export async function preparePackage(
   command: string,
   spec: string,
   dir: string,

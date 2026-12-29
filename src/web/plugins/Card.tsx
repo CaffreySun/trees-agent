@@ -11,12 +11,14 @@ import {
   type LineClick,
   type Output,
   type Owner,
+  sameTarget,
   viewKey,
   viewOf,
 } from './state.ts'
 import { useOperation } from './useOperation.ts'
 
 type ButtonHandler = (button: PluginButton, version?: string | null) => void
+type VersionHandler = (version: string | null) => void
 
 export function Pending({ operation }: { operation: ReturnType<typeof useOperation> }) {
   const tr = useT()
@@ -161,19 +163,23 @@ export function OutputView({
   owner,
   output,
   message,
+  onVersion,
 }: {
   owner: Owner
   output: Output
   message?: LineClick
+  onVersion?: VersionHandler
 }) {
   const { active, projects } = usePlugins()
-  const latest = (owner.target.branch ? active : projects.get(owner.space.id))?.views.plugins.find(
-    (p) => p.instance === owner.plugin.instance,
-  )
+  const site = useSite()
+  const latest = (
+    owner.target.branch && sameTarget(site, owner) ? active : projects.get(owner.space.id)
+  )?.views.plugins.find((p) => p.instance === owner.plugin.instance)
   const current = latest ? { ...owner, plugin: latest } : owner
   const entry = output.view ? viewOf(current, output.view) : undefined
-  const seen = useRef({ output, version: latest?.stateVersion })
-  if (seen.current.output !== output) seen.current = { output, version: latest?.stateVersion }
+  const seen = useRef({ output, version: latest?.stateVersion, sequence: 0 })
+  if (seen.current.output !== output)
+    seen.current = { output, version: latest?.stateVersion, sequence: seen.current.sequence + 1 }
   const refreshed =
     !!entry?.view.card && !!entry.target.branch && latest?.stateVersion !== seen.current.version
   const card = refreshed ? entry?.view.card : (output.card ?? entry?.view.card)
@@ -188,7 +194,8 @@ export function OutputView({
       {card &&
         (entry ? (
           <ViewCard
-            key={viewKey(entry)}
+            key={viewKey(entry) + '/' + seen.current.sequence}
+            onVersion={onVersion}
             entry={{ ...entry, version }}
             card={card}
             message={
@@ -210,10 +217,12 @@ export function ViewCard({
   entry,
   card = entry.view.card,
   message,
+  onVersion,
 }: {
   entry: Entry
   card?: PluginCard
   message?: LineClick
+  onVersion?: VersionHandler
 }) {
   const operation = useOperation()
   const { online } = useSite()
@@ -227,22 +236,29 @@ export function ViewCard({
     ? { ...entry, version: output.version === undefined ? entry.version : output.version }
     : entry
   const shown = immediate ? output.card : card
-  function run(button: PluginButton, version = displayed.version) {
+  async function run(button: PluginButton, version = displayed.version) {
     if (button.disabled || operation.busy || !online) return
     original.current = entry.version
     const owner = { ...entry, version }
-    if (button.command) {
-      if (!plugin.commands.some((c) => c.name === button.command)) return
-      const args = button.data as Record<string, unknown> | undefined
-      void operation.run(owner, { kind: 'command', name: button.command, args })
-    } else
-      void operation.run(owner, {
-        kind: 'action',
-        view: view.id,
-        action: button.id,
-        data: button.data,
-        message,
-      })
+    if (button.command && !plugin.commands.some((c) => c.name === button.command)) return
+    const step = await operation.run(
+      owner,
+      button.command
+        ? {
+            kind: 'command',
+            name: button.command,
+            args: button.data as Record<string, unknown> | undefined,
+          }
+        : {
+            kind: 'action',
+            view: view.id,
+            action: button.id,
+            data: button.data,
+            message,
+          },
+    )
+    if (entry.target.branch && step?.kind === 'done' && step.version !== undefined)
+      onVersion?.(step.version)
   }
   const allowed = !entry.archived || view.readOnly
   return (
@@ -265,7 +281,7 @@ export function ViewCard({
         </div>
       )}
       {output && !same && (output.card || output.text) && (
-        <OutputView owner={entry} output={output} message={message} />
+        <OutputView owner={entry} output={output} message={message} onVersion={onVersion} />
       )}
     </>
   )

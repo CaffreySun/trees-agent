@@ -146,9 +146,6 @@
   display: block;
   margin-bottom: 6px;
 }
-.plugin-message-text {
-  display: contents;
-}
 .plugin-receipt,
 .plugin-popup {
   border: 1px solid var(--line);

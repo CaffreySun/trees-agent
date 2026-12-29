@@ -5,7 +5,7 @@ import { useLoad } from '../live.ts'
 import { t } from '../locale.ts'
 import type { Space } from '../types.ts'
 import type { Site } from '../ui.tsx'
-import { type Catalog, currentBranch, pluginRevision, sourceName } from './state.ts'
+import { type Catalog, currentBranch, sourceName } from './state.ts'
 
 export async function readViews(space: Space, target: PluginTarget, signal?: AbortSignal) {
   const data = await request<PluginViews>(space, '/plugins/views', target, signal)
@@ -33,13 +33,13 @@ function ProjectReader({
   const { value, error } = useLoad(
     id + '/' + (grant ?? ''),
     (signal) => readViews(space, {}, signal),
-    String(pluginRevision(space)) + '/' + online,
+    String(space.pluginRevision) + '/' + online,
   )
   useEffect(() => {
     if (value) publish(space, value)
   }, [space, value, publish])
   useEffect(() => {
-    if (error) notify(error)
+    if (error) notify(t('plugins.viewFailed', { reason: error }))
   }, [error, notify])
   return null
 }
@@ -60,7 +60,7 @@ export function useCatalogs(site: Site) {
   }, [])
   const { directory, space, online, notify, snapshot } = site
   const target = currentBranch(site)
-  const revision = pluginRevision(space)
+  const revision = space.pluginRevision
   const key =
     revision !== undefined && target.branch ? JSON.stringify([space.id, space.grant, target]) : undefined
   const branch = useLoad(
@@ -69,11 +69,11 @@ export function useCatalogs(site: Site) {
     [revision, online, snapshot?.info.archived].join('/'),
   )
   useEffect(() => {
-    if (branch.error) notify(branch.error)
+    if (branch.error) notify(t('plugins.viewFailed', { reason: branch.error }))
   }, [branch.error, notify])
   const projects = new Map<string, Catalog>()
   const readers = directory.folders.flatMap(({ space }) => {
-    if (pluginRevision(space) === undefined) return []
+    if (space.pluginRevision === undefined) return []
     const current = saved.get(space.id)
     if (current && current.grant === space.grant && current.root === space.root)
       projects.set(space.id, { space, views: current.views })
@@ -105,7 +105,7 @@ export function useCatalogs(site: Site) {
         !current ||
         old.grant !== current.grant ||
         old.root !== current.root ||
-        pluginRevision(current) === undefined
+        current.pluginRevision === undefined
       ) {
         set((previous) => {
           if (previous.get(id) !== old) return previous

@@ -11,7 +11,6 @@ import {
   entries,
   match,
   type Navigation,
-  pluginRevision,
   type Surface,
   sameTarget,
   sitePosition,
@@ -55,7 +54,7 @@ export function PluginWorkbench({ site, children }: { site: Site; children: Reac
     function missing(value: Surface | undefined, entry: Entry | undefined) {
       if (!value || entry) return false
       const space = site.directory.folders.find((f) => f.space.id === value.workspace)?.space
-      return !space || pluginRevision(space) === undefined || !!catalog(value)
+      return space?.pluginRevision === undefined || !!catalog(value)
     }
     const closePage = missing(navigation.page, page)
     const closePanel = missing(right, panel)
@@ -64,7 +63,7 @@ export function PluginWorkbench({ site, children }: { site: Site; children: Reac
     const closeCommand =
       choice &&
       (!sameTarget(site, choice) ||
-        pluginRevision(site.space) === undefined ||
+        site.space.pluginRevision === undefined ||
         (active &&
           !active.views.plugins.some(
             (p) =>

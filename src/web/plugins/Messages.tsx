@@ -80,7 +80,7 @@ function excerpt(lines: Line[]): Excerpt | undefined {
   const range = selection.getRangeAt(0)
   const node = range.commonAncestorContainer
   const root = (node instanceof Element ? node : node.parentElement)?.closest(
-    '.chat-scroll .plugin-message-text',
+    '.chat-scroll .reading > :is(.raw, .markdown)',
   )
   if (!root?.contains(range.startContainer) || !root.contains(range.endContainer)) return
   const record = root.closest<HTMLElement>('[data-record]')?.dataset.record

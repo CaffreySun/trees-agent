@@ -10,7 +10,6 @@ import { describe, request } from '../client.ts'
 import { useT } from '../i18n.tsx'
 import { Modal, useDialogs, useProjectSettings } from '../ui.tsx'
 import { ImportButton, PackageEditor, PackageTitle, useLibrary, VersionInfo } from './Packages.tsx'
-import { pluginRevision } from './state.ts'
 
 type ProjectIntent<T = ProjectPluginChange> = T extends unknown
   ? Omit<T, 'scope' | 'confirmed' | 'revision'>
@@ -211,7 +210,6 @@ export function ProjectPluginSettings() {
   const { online, space, refresh } = useProjectSettings()
   const { id, grant } = space
   const tr = useT()
-  const revision = pluginRevision(space)
   const read = useCallback(
     (signal: AbortSignal) => request<ProjectPlugins>({ id, grant }, '/plugins', undefined, signal),
     [id, grant],
@@ -224,7 +222,7 @@ export function ProjectPluginSettings() {
       return request<ProjectPlugins>({ id, grant }, '/plugins', change)
     },
     refresh,
-    revision,
+    space.pluginRevision,
   )
   const controls = { save, root: space.root, disabled: disabled || !value?.allowed }
   return (

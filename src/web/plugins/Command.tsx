@@ -54,6 +54,7 @@ export function CommandPanel({
   const { command, plugin } = choice
   const { name, title, description, usage, fields } = command
   const [values, edit] = useState<Record<string, string>>({})
+  const editing = useRef(false)
   const [version, accept] = useState(selection.version ?? null)
   const [anchor, update] = useState(selection.anchor)
   const [error, fail] = useState('')
@@ -78,7 +79,10 @@ export function CommandPanel({
     }
     fail('')
     void operation.run({ ...choice, version }, { kind: 'command', name, args }, anchor).then((step) => {
-      if (step?.kind === 'done' && step.version !== undefined) accept(step.version)
+      if (step?.kind === 'done') {
+        editing.current = false
+        if (step.version !== undefined) accept(step.version)
+      }
     })
   }
   const result = operation.result?.kind === 'done' ? operation.result : undefined
@@ -117,8 +121,10 @@ export function CommandPanel({
             required: field.required,
             disabled: operation.busy,
             value: values[field.name] ?? '',
-            onChange: (e: { target: { value: string } }) =>
-              edit({ ...values, [field.name]: e.target.value }),
+            onChange: (e: { target: { value: string } }) => {
+              editing.current = true
+              edit({ ...values, [field.name]: e.target.value })
+            },
           }
           return (
             <label className="field grow" key={field.name} htmlFor={props.id}>
@@ -160,7 +166,17 @@ export function CommandPanel({
           {tr('plugins.refresh')}
         </button>
       )}
-      {result && <OutputView owner={{ ...choice, version }} output={result} />}
+      {result && (
+        <OutputView
+          owner={{ ...choice, version }}
+          output={result}
+          onVersion={(next) => {
+            // Only this form's own completed actions can advance its base, and
+            // never after the user has started editing a subsequent command.
+            if (!editing.current) accept(next)
+          }}
+        />
+      )}
     </form>
   )
 }

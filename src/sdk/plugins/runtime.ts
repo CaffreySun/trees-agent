@@ -13,8 +13,8 @@ import type { PluginInstance } from '../plugin-host/index.ts'
 import type { CommandRegistration } from './api.ts'
 import { contexts, type PluginServices } from './context.ts'
 import { type Ask, interactions, noWindow } from './interactions.ts'
-import { type Extension, registration } from './registry.ts'
-import { available, checkTarget, describe } from './views.ts'
+import { checkTarget, type Extension, registration } from './registry.ts'
+import { available, describe } from './views.ts'
 
 function argumentsFor(command: CommandRegistration, args: Record<string, unknown>) {
   const fields = command.fields ?? []

@@ -1,4 +1,3 @@
-import { requireThat } from '../../core/ledger.ts'
 import type {
   PluginDescriptor,
   PluginDisplay,
@@ -7,14 +6,8 @@ import type {
 } from '../../protocol/plugins.ts'
 import type { ViewContext } from './api.ts'
 import type { PluginServices } from './context.ts'
-import { describeCommand, display, type Extension } from './registry.ts'
+import { describeCommand, display, type Extension, scopeOf } from './registry.ts'
 
-export function scopeOf(view: PluginView) {
-  if (view.scope) return view.scope
-  if (view.slot === 'sessionRow') return 'session'
-  if (['project', 'panel', 'result'].includes(view.slot)) return 'project'
-  return 'branch'
-}
 export function available(ext: Extension, view: PluginView) {
   return !view.command || (ext.instance.commands && ext.commands.has(view.command))
 }
@@ -90,7 +83,9 @@ export async function describe(
         const card =
           published?.card ??
           (view.render ? await view.render({ ...ctx, state: structuredClone(ctx.state) }) : view.card)
-        if (!card && !view.command && !view.action && view.slot !== 'panel') continue
+        // Commands can return a card whose actions live in a result-only registration.
+        if (!card && !view.command && !view.action && view.slot !== 'panel' && view.slot !== 'result')
+          continue
         views.push({
           ...info,
           session: t.session,
@@ -113,15 +108,4 @@ export async function describe(
     commands: commands ? [...ext.commands.values()].map(describeCommand) : [],
     views,
   }
-}
-export function checkTarget(view: PluginView, { session, branch }: PluginTarget) {
-  const scope = scopeOf(view)
-  requireThat(
-    scope === 'branch'
-      ? session && branch
-      : scope === 'session'
-        ? session && !branch
-        : !session && !branch,
-    'invalid_plugin_target',
-  )
 }

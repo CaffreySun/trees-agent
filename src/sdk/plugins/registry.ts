@@ -1,7 +1,13 @@
 import { interruptible } from '../../core/async.ts'
 import type { CoreEvent, ToolCheck } from '../../core/index.ts'
 import { fingerprint, requireThat, TreesError } from '../../core/ledger.ts'
-import type { PluginCard, PluginCommand, PluginDisplay, PluginTarget } from '../../protocol/plugins.ts'
+import type {
+  PluginCard,
+  PluginCommand,
+  PluginDisplay,
+  PluginTarget,
+  PluginView,
+} from '../../protocol/plugins.ts'
 import type { PluginInstance } from '../plugin-host/index.ts'
 import type {
   CommandRegistration,
@@ -30,6 +36,24 @@ function register<T>(map: Map<string, T>, key: string, value: T) {
   map.set(key, value)
 }
 
+export function scopeOf(view: PluginView) {
+  if (view.scope) return view.scope
+  if (view.slot === 'sessionRow') return 'session'
+  if (['project', 'panel'].includes(view.slot)) return 'project'
+  return 'branch'
+}
+export function checkTarget(view: PluginView, { session, branch }: PluginTarget) {
+  const scope = scopeOf(view)
+  requireThat(
+    scope === 'branch'
+      ? session && branch
+      : scope === 'session'
+        ? session && !branch
+        : !session && !branch,
+    'invalid_plugin_target',
+  )
+}
+
 export function registration(instance: PluginInstance, host: Services) {
   const { id, signal, name } = instance
   const commands = new Map<string, CommandRegistration>()
@@ -53,6 +77,7 @@ export function registration(instance: PluginInstance, host: Services) {
     if (!definition || signal.aborted) return false
     try {
       check()
+      checkTarget(definition, target)
       host.validate(target)
     } catch {
       return false

@@ -443,3 +443,54 @@ export default function(trees) {
   const final = await Promise.race([Promise.all([views.then((v) => v.plugins), command]), pending])
   assert.deepEqual(final, [[], 'aborted'])
 })
+
+test('只登记动作的命令结果卡片按发起分支执行，拒绝错误范围与过期重放', async (t) => {
+  const { app, source } = await environment(t)
+  writeFileSync(
+    source,
+    `export default function(trees) {
+    trees.registerView({id:'detail',title:'Details',slot:'result',actions:{
+      async remember(value,ctx){await ctx.save(value);return 'Saved'}
+    }})
+    trees.registerCommand({name:'next',title:'Next',run(){
+      const text=trees.publish('detail',{text:'wrong scope'})
+      return {text,view:'detail',card:{actions:[{id:'remember',label:'Remember',data:'today'}]}}
+    }})
+  }`,
+  )
+  const plugin = await enable(app, source)
+  const s = await app.sessions.create({ name: 'Sample' })
+  const target = { session: s.id, branch: s.initialBranchId }
+  const views = (await app.plugins.views(target)).plugins[0].views
+  assert.deepEqual(
+    views.map((v) => [v.id, v.scope]),
+    [['detail', 'branch']],
+  )
+  assert.deepEqual((await app.plugins.views({})).plugins[0].views, [])
+  const owner = { ...plugin, ...target, version: null }
+  const card = await app.plugins.action({
+    ...owner,
+    kind: 'command',
+    name: 'next',
+    requestId: randomUUID(),
+  })
+  assert.equal(card.kind, 'done')
+  assert.equal(card.text, 'invalid')
+  const button = card.card?.actions?.[0]
+  const view = card.view
+  assert.ok(button && view)
+  const click = () =>
+    app.plugins.action({
+      ...owner,
+      kind: 'action',
+      requestId: randomUUID(),
+      view,
+      action: button.id,
+      data: button.data,
+    })
+  const result = await click()
+  assert.equal(result.kind, 'done')
+  assert.equal(result.text, 'Saved')
+  assert.ok(result.version)
+  await assert.rejects(click(), { code: 'stale_plugin_version' })
+})

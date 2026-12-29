@@ -30,6 +30,11 @@ import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
 import { McpBrowse } from './McpBrowse.tsx'
 import { ModelChoice } from './ModelChoice.tsx'
+import { Action } from './plugins/Action.tsx'
+import { CommandPanel, useCommandChoices } from './plugins/Command.tsx'
+import { usePlugins } from './plugins/context.ts'
+import { InputFeedback } from './plugins/InputFeedback.tsx'
+import { commandKey, viewKey } from './plugins/state.ts'
 import { Queue } from './Queue.tsx'
 import {
   type Draft,
@@ -82,7 +87,13 @@ export function Composer() {
   const token = shortcut ?? (closed ? undefined : trigger(draft, pos))
   const path = token && token.symbol !== '/' ? '/browse?parent=' + encodeURIComponent(parent) : undefined
   const entries = useLoad<Entries>(path, (signal) => request(space.id, path ?? '', undefined, signal))
-  const options = candidates(token, space, s, entries.value)
+  const { navigation, selectCommand } = usePlugins()
+  const { options: pluginOptions, quick, choices } = useCommandChoices()
+  const selectedCommand = navigation.command
+  const currentChoice =
+    selectedCommand && choices.find((choice) => commandKey(choice) === commandKey(selectedCommand))
+  const extra = quick.filter((entry) => !entry.view.command)
+  const options = candidates(token, space, s, entries.value, pluginOptions)
   const model = space.connections.find((m) => m.id === b.model)
   const reviewTarget = model && model.modelTarget !== b.modelTarget
   const hasModel = model?.available && !reviewTarget
@@ -155,6 +166,7 @@ export function Composer() {
       if (
         !(target instanceof Element) ||
         list.current?.contains(target) ||
+        (list.current?.querySelector('.plugin-extra') && target.closest('dialog,.plugin-popup')) ||
         target.closest('.compose-add')
       )
         return
@@ -210,6 +222,14 @@ export function Composer() {
     const next = replaceToken(draft, token, item)
     const caret = token.end + next.text.length - draft.text.length
     close()
+    const choice = item.kind === 'command' && choices.find((choice) => commandKey(choice) === item.id)
+    if (choice && ref.current) {
+      set(next)
+      selection.current = caret
+      move(caret)
+      selectCommand(choice, { element: ref.current, draft: next, branch: b.id, at: caret })
+      return
+    }
     if (item.kind === 'command' && (item.id === 'replace' || item.id === 'customReplace')) {
       set({ ...next, command: item.id as PendingCommand, commandId: crypto.randomUUID() })
       selection.current = caret
@@ -370,6 +390,10 @@ export function Composer() {
     <div className="compose-wrap">
       <div className="content-width">
         <Queue />
+        {selectedCommand && currentChoice && (
+          <CommandPanel key={selectedCommand.key} selection={selectedCommand} choice={currentChoice} />
+        )}
+        <InputFeedback slot="above" />
         <div className={'compose' + (attach.dragging ? ' dragging' : '')} {...attach.pass}>
           {attach.dragging && (
             <div className="compose-drop" aria-hidden="true">
@@ -437,6 +461,14 @@ export function Composer() {
                       <ChevronRight />
                     </button>
                   )}
+                  {!!extra.length && shortcut.symbol !== '@' && (
+                    <div className="plugin-extra">
+                      <small>{tr('plugins.actions')}</small>
+                      {extra.map((entry) => (
+                        <Action key={viewKey(entry)} entry={entry} close={close} inline />
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
               <div className="suggestion-list" key={token.symbol + parent + token.query}>
@@ -466,6 +498,9 @@ export function Composer() {
                               <button
                                 type="button"
                                 className="grow"
+                                title={
+                                  pluginOptions.some((option) => option.id === x.id) ? x.hint : undefined
+                                }
                                 onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => pick(x)}
                               >
@@ -633,6 +668,13 @@ export function Composer() {
                 }}
               />
             )}
+            {!!quick.length && (
+              <div className="plugin-quick">
+                {quick.map((entry) => (
+                  <Action key={viewKey(entry)} entry={entry} />
+                ))}
+              </div>
+            )}
             <span className="grow" />
             {model && !reviewTarget && <ContextUsage model={model} />}
             {stop && (
@@ -660,6 +702,7 @@ export function Composer() {
             </Icon>
           </div>
         </div>
+        <InputFeedback slot="status" />
       </div>
     </div>
   )

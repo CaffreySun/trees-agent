@@ -163,9 +163,17 @@ export function Recent({
     </>
   )
 }
-export function OpenProject({ controls, initial }: { controls: ProjectControls; initial?: Preview }) {
+export function OpenProject({
+  controls,
+  initial,
+  directoryHint,
+}: {
+  controls: ProjectControls
+  initial?: Preview
+  directoryHint?: string
+}) {
   const tr = useT()
-  const [path, set] = useState(initial?.directory ?? '')
+  const [path, set] = useState(initial?.directory ?? directoryHint ?? '')
   const [target, choose] = useState<Preview | undefined>(initial)
   const [selecting, select] = useState(false)
   const [pickerError, fail] = useState('')

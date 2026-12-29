@@ -1,4 +1,4 @@
-import { Languages, Palette, Plug, Settings2 } from 'lucide-react'
+import { Languages, Palette, Plug, Puzzle, Settings2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { type LanguagePreference, localeNames, locales, resolveLocale } from '../i18n/index.ts'
 import { browserLogin, describe, disconnect, globalRequest } from './client.ts'
@@ -6,6 +6,7 @@ import { GlobalMcpSettings } from './GlobalMcp.tsx'
 import { useT } from './i18n.tsx'
 import { browserLanguages } from './locale.ts'
 import { EditModel, Models } from './Models.tsx'
+import { GlobalPlugins } from './plugins/GlobalPlugins.tsx'
 import { type SettingsSection, SettingsTabs } from './SettingsTabs.tsx'
 import type { Appearance, Language } from './types.ts'
 import { Modal, type SettingsRoute, useDialogs, useHasSettings, useSettings } from './ui.tsx'
@@ -312,6 +313,7 @@ export const globalSections = {
     medium: true,
   },
   mcp: { scope: 'global', label: 'mcp.tab', icon: Plug, page: GlobalMcpSettings, medium: true },
+  plugins: { scope: 'global', label: 'plugins.tab', icon: Puzzle, page: GlobalPlugins, medium: true },
 } satisfies Record<string, SettingsSection<'global'>>
 
 function WindowActions({ online }: { online: boolean }) {

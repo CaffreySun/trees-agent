@@ -6,6 +6,7 @@
 @import "./model-choice.css";
 @import "./opening.css";
 @import "./projects.css";
+@import "./plugins/plugins.css";
 
 :root {
   color-scheme: light;

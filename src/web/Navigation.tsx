@@ -39,6 +39,9 @@ import { useLoad } from './live.ts'
 import { Access, CreateSession } from './Opening.tsx'
 import { PinButton, pinnedFirst } from './Pins.tsx'
 import { OpenProject as ManagedOpen, ProjectBadge } from './Projects.tsx'
+import { usePlugins } from './plugins/context.ts'
+import { RowPlugins } from './plugins/Rows.tsx'
+import { HeaderActions, PluginTabs, ProjectMenu } from './plugins/Surfaces.tsx'
 import type { Impact, LocalFolder, Space } from './types.ts'
 import {
   action,
@@ -361,6 +364,7 @@ const SessionItem = memo(function SessionItem({
           <span className="cut">{item.name}</span>
           <Activity {...status} />
         </button>
+        <RowPlugins space={space} item={item} />
         <PinButton space={space} item={item} />
       </div>
       {expanded && (
@@ -384,6 +388,7 @@ const SessionItem = memo(function SessionItem({
                     <span className="cut">{name}</span>
                     <Activity {...state} />
                   </button>
+                  <RowPlugins space={space} item={item} branch={b.id} />
                   <PinButton space={space} item={item} branch={{ id: b.id, name }} />
                 </div>
               )
@@ -396,6 +401,7 @@ const SessionItem = memo(function SessionItem({
 })
 
 export function Navigation({ expansion }: { expansion: Expansion }) {
+  const { page } = usePlugins()
   const { show } = useSettingsLauncher()
   const { space, directory, session, branch, go, online, setLeft, notify, projectSettings } = useSite()
   const { open } = useDialogs()
@@ -464,7 +470,7 @@ export function Navigation({ expansion }: { expansion: Expansion }) {
       </header>
       <div className="nav-items">
         {directory.folders.map((f) => {
-          const active = f.space.id === space.id
+          const active = f.space.id === (page?.space.id ?? space.id)
           const visible = !closed.includes(f.space.id) || !!q
           const items = (archive ? f.archive : f.active).filter((x) => x.name.toLowerCase().includes(q))
           return (
@@ -493,6 +499,7 @@ export function Navigation({ expansion }: { expansion: Expansion }) {
                   <strong className="cut">{f.space.label ?? lastName(f.space.directory)}</strong>
                 </button>
                 <ProjectBadge target={f.space} />
+                <ProjectMenu space={f.space} />
                 <Icon
                   className="project-settings"
                   label={tr('models.settings.project.open', {
@@ -515,7 +522,7 @@ export function Navigation({ expansion }: { expansion: Expansion }) {
               {visible && (
                 <>
                   {pinnedFirst(items, (item) => !!item.pinned).map((item) => {
-                    const chosen = item.id === session && active
+                    const chosen = item.id === session && active && !page
                     return (
                       <SessionItem
                         key={item.id}
@@ -568,7 +575,7 @@ export function Topbar({
   right,
   onRight,
 }: {
-  mode: 'chat' | 'context'
+  mode: 'chat' | 'context' | 'plugin'
   onMode: (x: 'chat' | 'context') => void
   right: boolean
   onRight: (v: boolean) => void
@@ -666,6 +673,7 @@ export function Topbar({
         )}
         <span className="grow" />
         <Access />
+        <HeaderActions />
         <button aria-label={tr('shell.topbar.search')} type="button" onClick={search}>
           <Search />
           <span>{tr('shell.topbar.search')}</span>
@@ -770,6 +778,7 @@ export function Topbar({
           <Layers />
           {tr('shell.action.context')}
         </button>
+        <PluginTabs />
       </div>
     </header>
   )

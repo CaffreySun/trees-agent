@@ -6,6 +6,7 @@ import { composer } from './composer.ts'
 import { errors } from './errors.ts'
 import { mcp } from './mcp.ts'
 import { models } from './models.ts'
+import { plugins } from './plugins.ts'
 import { server } from './server.ts'
 import { shell } from './shell.ts'
 
@@ -20,6 +21,7 @@ export const catalogsByNamespace = {
   composer,
   mcp,
   models,
+  plugins,
   server,
   cli,
 } as const
@@ -32,6 +34,7 @@ const en = {
   ...composer.en,
   ...mcp.en,
   ...models.en,
+  ...plugins.en,
   ...server.en,
   ...cli.en,
 }
@@ -46,6 +49,7 @@ const zhCN: Record<MessageKey, Message> = {
   ...composer.zhCN,
   ...mcp.zhCN,
   ...models.zhCN,
+  ...plugins.zhCN,
   ...server.zhCN,
   ...cli.zhCN,
 }

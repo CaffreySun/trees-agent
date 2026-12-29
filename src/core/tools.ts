@@ -374,7 +374,9 @@ export async function invoke(
     return db.write((d) => {
       signal.throwIfAborted()
       bound(d, key, callId)
-      Object.assign(activeCall(d, e, callId), output)
+      const failed = activeCall(d, e, callId)
+      delete failed.checking
+      Object.assign(failed, output)
       return output
     })
   }

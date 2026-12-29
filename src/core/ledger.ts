@@ -450,6 +450,8 @@ function validate(s: Draft) {
   for (const r of s.all('records')) {
     checkReference(r.reference, r.kind === 'message' ? r.from : r.branch)
     for (const c of r.calls ?? []) {
+      // Older snapshots may have kept a progress string on an interrupted call.
+      if (c.state !== 'running') delete c.progress
       if (c.page) {
         const { origin, start, end, total, cursor } = c.page
         requireThat(

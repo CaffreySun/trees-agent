@@ -301,7 +301,7 @@ export function createPi(options: PiOptions) {
           ...t,
           async execute(id, args, signal, progress) {
             io.signal.throwIfAborted()
-            if (failure || !(await io.startCall(id))) throw new TreesError('inactive_execution')
+            if (failure || !(await io.startCall(id, true))) throw new TreesError('inactive_execution')
             started.add(id)
             io.signal.throwIfAborted()
             if (!t.deferredCheck) await io.checkTool?.(id, args as Record<string, unknown>)

@@ -47,8 +47,8 @@ export function output(
   function waitForEarlier(callId: string) {
     const record = db.state.get('executions', key).record
     if (!record || signal.aborted) return
-    function waiting() {
-      const calls = db.state.get('records', record as string).calls ?? []
+    const waiting = () => {
+      const calls = db.state.get('records', record).calls ?? []
       const index = calls.findIndex((call) => call.id === callId)
       const plugin = calls[index]?.pluginId
       return (
@@ -116,13 +116,14 @@ export function output(
         return e.record
       })
     },
-    async startCall(callId) {
+    async startCall(callId, needsCheck) {
       const prior = waitForEarlier(callId)
       if (prior) await prior
       return update((d, e) => {
         const call = activeCall(d, e, callId)
         requireThat(call.state === 'pending', 'already_started')
         call.state = 'running'
+        if (needsCheck && options.beforeTool) call.checking = true
         return true
       })
     },
@@ -138,6 +139,7 @@ export function output(
           'not_running',
         )
         delete call.progress
+        delete call.checking
         Object.assign(call, savePage(d, options, e, call, value))
         if (call.pluginId && snapshot !== undefined) {
           checkPluginValue(snapshot)

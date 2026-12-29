@@ -2,5 +2,5 @@
   "formatter": {"indentStyle": "space", "lineWidth": 105},
   "javascript": {"formatter": {"quoteStyle": "single", "semicolons": "asNeeded"}},
   "linter": {"enabled": true, "rules": {"preset": "recommended", "style": {"useTemplate": "off"}}},
-  "files": {"includes": ["src/**", "scripts/**", "test/**"]}
+  "files": {"includes": ["src/**", "scripts/**", "test/**", "examples/plugins/**"]}
 }

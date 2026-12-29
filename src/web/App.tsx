@@ -439,8 +439,8 @@ export function App() {
         ) : (
           <PluginWorkbench site={site}>
             <div className={'workbench' + (left ? ' show-nav' : '')}>
-              <Dialogs key={space.id + '/' + session + '/' + (space.grant ?? '')}>
-                {left && <Navigation expansion={expansion} />}
+              <Dialogs key={space.id + '/' + (space.grant ?? '')} scope={session}>
+                {left && <Navigation key={session} expansion={expansion} />}
                 {dir.workbench?.unavailable && (
                   <div className="offline" role="alert">
                     {tr('app.workbench.locationUnavailable')}

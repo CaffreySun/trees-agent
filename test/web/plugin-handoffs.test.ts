@@ -303,3 +303,41 @@ test('从另一项目整页定位改名后的条目，重开时核对项目，�
   await retained(page, '库存草稿')
   assert.equal(provider.packets.length, 0)
 })
+
+for (const slot of ['project', 'panel']) {
+  const label = slot === 'project' ? '项目整页' : '项目面板'
+  test(label + '的输入不因另一窗口创建首个会话而消失', async (t) => {
+    const { window, home, provider } = await bench(t, undefined, { projectAccess: 'trusted' })
+    const page = await window()
+    await usePlugin(
+      page,
+      home,
+      `api.registerView({
+      id:'edit',title:'资料库',slot:'${slot}',card:{actions:[{id:'note',label:'新增备注'}]},
+      actions:{ async note(_,ctx){return await ctx.input('填写备注')} }
+    })`,
+    )
+    const other = await window()
+    await click(page, '扩展')
+    await click(page, '资料库 · review.mjs')
+    const requests: string[] = []
+    page.on('request', (request) => {
+      if (request.url().endsWith('/plugins/action')) requests.push(request.postDataJSON().kind)
+    })
+    await click(page, '新增备注')
+    const text = '请保留我的备注'
+    const field = dialog(page, '填写备注').getByRole('textbox')
+    await field.fill(text)
+    await click(other, '新建会话')
+    await other.getByLabel('会话名称').fill('资料核对')
+    await click(other, '创建会话')
+    await button(other, '资料核对').waitFor()
+    await button(page, '资料核对').waitFor()
+    assert.equal(await field.isVisible(), true)
+    assert.equal(await field.inputValue(), text)
+    await inDialog(page, '确认')
+    await page.getByText(text, { exact: true }).waitFor()
+    assert.deepEqual(requests, ['action', 'reply'])
+    assert.deepEqual(provider.packets, [])
+  })
+}

@@ -141,6 +141,8 @@ export function PluginWorkbench({ site, children }: { site: Site; children: Reac
     site,
     active,
     projects,
+    page,
+    panel,
     location,
     navigate,
     show,

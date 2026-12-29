@@ -20,6 +20,7 @@ import {
   type Owner,
   type PluginIntent,
   sameTarget,
+  viewKey,
   viewOf,
 } from './state.ts'
 import { locateItem, verifyDestination } from './target.ts'
@@ -46,24 +47,37 @@ function canInsert(site: Site, owner: Owner, anchor?: DraftAnchor): anchor is Dr
   )
 }
 
-type Runtime = Pick<Workbench, 'projects' | 'active' | 'show' | 'enter'> & {
+type Runtime = Pick<Workbench, 'projects' | 'active' | 'show' | 'enter' | 'page' | 'panel'> & {
   site: Site
   location: string
   navigate: (dest: PluginBranch, panel?: Awaited<ReturnType<typeof locateItem>>) => void
 }
 type Job = { owner: Owner; location: string; controller: AbortController; moved: boolean }
 
-function current({ site, projects, active, location }: Runtime, job: Job) {
+// A different window can populate the first session while a project view
+// stays open. Bind those prompts to their actual surface, not the hidden chat.
+function position(runtime: Runtime, owner: Owner) {
+  if (!owner.target.session && owner.view) {
+    const entry = owner.view.slot === 'project' ? runtime.page : runtime.panel
+    if (entry?.plugin.instance === owner.plugin.instance && entry.view.id === owner.view.id)
+      return viewKey(entry)
+  }
+  return runtime.location
+}
+function current(runtime: Runtime, job: Job) {
+  const { site, projects, active } = runtime
   const { owner } = job
   const project = projects.get(owner.space.id)
   const catalog =
-    active?.space.id === owner.space.id && (!project || active.views.revision > project.views.revision)
+    owner.target.session &&
+    active?.space.id === owner.space.id &&
+    (!project || active.views.revision > project.views.revision)
       ? active
       : project
   return (
     job.moved ||
     (site.online &&
-      location === job.location &&
+      position(runtime, owner) === job.location &&
       catalog?.space.grant === owner.space.grant &&
       catalog?.views.plugins.some((p) => p.instance === owner.plugin.instance))
   )
@@ -105,7 +119,7 @@ export function useActions(runtime: Runtime) {
   ): Promise<PluginStep> {
     const job: Job = {
       owner,
-      location: runtime.location,
+      location: position(runtime, owner),
       controller: new AbortController(),
       moved: false,
     }

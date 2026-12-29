@@ -293,8 +293,20 @@ export function useDialogs() {
   if (!value) throw Error('no dialog host')
   return value
 }
-export function useStack() {
-  const [stack, set] = useState<{ key: string; window: ReactNode }[]>([])
+export function useStack(scope?: string) {
+  type Item = { key: string; window: ReactNode }
+  const [{ owner, stack }, update] = useState<{ owner?: string; stack: Item[] }>({
+    owner: scope,
+    stack: [],
+  })
+  // Clear session-owned dialogs without remounting the project page and panel.
+  // A late callback from the former session cannot change the new stack.
+  if (owner !== scope) update({ owner: scope, stack: [] })
+  function set(change: (stack: Item[]) => Item[]) {
+    update((current) =>
+      current.owner === scope ? { owner: scope, stack: change(current.stack) } : current,
+    )
+  }
   function open(window: ReactNode) {
     const key = crypto.randomUUID()
     set((list) => [...list, { key, window }])
@@ -303,20 +315,22 @@ export function useStack() {
     set((list) => list.slice(0, -1))
   }
   function clear() {
-    set([])
+    set(() => [])
   }
   return { stack, open, close, clear }
 }
 export function Dialogs({
   children,
   layer,
+  scope,
   onDismiss,
 }: {
   children: ReactNode
+  scope?: string
   layer?: ReturnType<typeof useStack>
   onDismiss?: () => void
 }) {
-  const local = useStack()
+  const local = useStack(scope)
   const { stack, open, close, clear } = layer ?? local
   return (
     <Stack.Provider value={{ open, close: !stack.length && onDismiss ? onDismiss : close, clear }}>

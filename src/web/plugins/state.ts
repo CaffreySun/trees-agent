@@ -16,6 +16,7 @@ import type { Site } from '../ui.tsx'
 
 export type Catalog = { space: Space; views: PluginViews }
 export type Owner = {
+  view?: PluginDisplay
   space: Space
   plugin: PluginDescriptor
   target: PluginTarget

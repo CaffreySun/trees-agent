@@ -671,8 +671,14 @@ test('原会话删除后回查与进入均返回原因，不跳转到同名会�
 })
 
 test('数据不兼容提醒仅属于本次读取，切回旧版与停用后消失', async (t) => {
-  const { app, source } = await environment(t)
-  const path = resolve('examples/plugins/todo/index.mjs')
+  const { app, source, options } = await environment(t)
+  const path = join(options.home, 'v1.mjs')
+  const plugin = `export default api => {
+    api.stateSchema('notes.v1')
+    api.registerCommand({name:'note', title:'Note', async run(_,ctx) { await ctx.save('stay') }})
+    api.registerView({id:'notes', slot:'above', title:'Notes', render:ctx=>({text:ctx.state.value})})
+  }`
+  writeFileSync(path, plugin)
   const initial = await enable(app, path)
   const s = await app.sessions.create({ name: 'Notes', model: 'A' })
   const target = { session: s.id, branch: s.initialBranchId }
@@ -680,16 +686,15 @@ test('数据不兼容提醒仅属于本次读取，切回旧版与停用后消�
     ...initial,
     ...target,
     kind: 'command',
-    name: 'todo',
+    name: 'note',
     version: null,
     requestId: randomUUID(),
-    args: { input: 'add stay' },
   })
   assert.equal(saved.kind, 'done')
   const id = initial.pluginId
   const version = app.plugins.view().bindings.find((b) => b.id === id)?.version
   assert.ok(version)
-  writeFileSync(source, readFileSync(path, 'utf8').replace('todo.v1', 'todo.v2'))
+  writeFileSync(source, plugin.replace('notes.v1', 'notes.v2'))
   await enable(app, source, id)
   const bad = await app.plugins.views(target)
   assert.deepEqual(bad.plugins, [])
@@ -704,7 +709,7 @@ test('数据不兼容提醒仅属于本次读取，切回旧版与停用后消�
   })
   const retry = await app.plugins.views(target)
   assert.deepEqual(retry.warnings, [])
-  assert.deepEqual(retry.plugins[0].views[0].card?.items, saved.card?.items)
+  assert.equal(retry.plugins[0].views[0].card?.text, 'stay')
   assert.deepEqual(bad.warnings, [{ pluginId: id, name: 'audit.mjs', code: 'plugin_incompatible' }])
   await enable(app, source, id)
   await app.plugins.views(target)

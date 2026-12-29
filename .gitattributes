@@ -2,4 +2,5 @@
 src/** text=auto eol=lf
 test/** text=auto eol=lf
 scripts/** text=auto eol=lf
+examples/plugins/** text=auto eol=lf
 scripts/release/*.sh text eol=lf

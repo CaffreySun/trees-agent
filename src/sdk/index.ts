@@ -113,7 +113,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const summaries = new Map<string, BranchSummary[]>()
   const listeners = new Set<() => void>()
   let closed = false
-  let catalogRevision=0
+  let catalogRevision = 0
   function notify() {
     catalogRevision++
     for (const listener of listeners)
@@ -531,7 +531,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     async workspace() {
       requireThat(!closed, 'closed')
       files.checkRoot()
-      const pluginRevision = runtime.revision()===undefined?undefined:catalogRevision
+      const pluginRevision = runtime.revision() === undefined ? undefined : catalogRevision
       return { ...config.view(false), ...(pluginRevision === undefined ? {} : { pluginRevision }) }
     },
     async busy({ includeStorage = false } = {}) {

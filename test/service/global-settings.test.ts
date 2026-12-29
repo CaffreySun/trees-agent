@@ -19,13 +19,19 @@ import { fixture } from '../support/completions.ts'
 import { books } from '../support/mcp.ts'
 
 type Target = { grant?: string; id?: string }
-async function setup(t: TestContext, mode: 'empty' | 'single' | 'sdk' | 'restricted', trusted = true) {
+async function setup(
+  t: TestContext,
+  mode: 'empty' | 'single' | 'sdk' | 'restricted',
+  trusted = true,
+  plugins: false | 'workbench' = false,
+) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-global-')))
   const root = join(home, 'demo')
   mkdirSync(root)
   const options = {
     home,
     trusted,
+    plugins,
     allowEffect: mode === 'restricted' ? () => false : undefined,
   }
   if (mode !== 'empty') {
@@ -420,4 +426,72 @@ test('旧客户端配对后可用成对空请求头枚举目录，不能借此�
   assert.equal((await open('workspaces', add, empty)).status, 409)
   assert.deepEqual((await desktop.server.desktop()).spaces, [])
   assert.equal((await open('workspaces', add)).status, 200)
+})
+
+test('插件共享库不执行入口，项目授权和旧动作随实际目录及权限隔离', async (t) => {
+  const { home, root, server, client } = await setup(t, 'empty', true, 'workbench')
+  const call = await client()
+  const other = join(home, 'other', 'demo')
+  mkdirSync(other, { recursive: true })
+  const events = join(home, 'events')
+  const source = join(home, 'example.mjs')
+  writeFileSync(
+    source,
+    `import {appendFileSync} from 'node:fs'
+export default function(trees) {
+  const log = line => appendFileSync(${JSON.stringify(events)}, line+'\\n')
+  log('start')
+  trees.registerView({id:'page',slot:'project',title:'Page',card:{text:'one project'},
+    actions:{check:async (_,ctx)=>await ctx.confirm('Keep','Question')?'yes':'no'}})
+  return ()=>log('stop')
+}`,
+  )
+  const global = (await server.desktop()).global
+  assert.ok(global)
+  const initial = await (await call('global/plugins', undefined, global)).json()
+  assert.deepEqual(initial.packages, [])
+  const save = { kind: 'import', scope: 'global', source, revision: initial.revision, confirmed: true }
+  assert.equal((await call('global/plugins', save)).status, 409)
+  assert.equal((await call('global/plugins', { ...save, scope: 'project' }, global)).status, 422)
+  const shared = await (await call('global/plugins', save, global)).json()
+  const [
+    {
+      id,
+      versions: [{ version }],
+    },
+  ] = shared.packages
+  assert.ok(id && version)
+  assert.ok(!existsSync(events))
+  const first = await server.terminal(projectPath(root), 'write')
+  const limited = await (await call('plugins', undefined, first)).json()
+  assert.equal(limited.allowed, false)
+  const enable = { kind: 'enable', scope: 'project', id, version, confirmed: true }
+  assert.equal((await call('plugins', { ...enable, revision: limited.revision }, first)).status, 422)
+  const active = await server.terminal(projectPath(root), 'trusted')
+  const { revision } = await (await call('plugins', undefined, active)).json()
+  assert.ok(!existsSync(events))
+  const { bindings } = await (await call('plugins', { ...enable, revision }, active)).json()
+  const [{ instance }] = bindings
+  assert.ok(instance)
+  const second = await server.terminal(projectPath(other), 'trusted')
+  assert.equal(readFileSync(events, 'utf8'), 'start\n')
+  assert.equal((await call('plugins', undefined, (await server.desktop()).global)).status, 409)
+  assert.equal((await call('global/plugins', undefined, active)).status, 409)
+  const views = async (t: Target) => (await (await call('plugins/views', {}, t)).json()).plugins
+  assert.equal((await views(active))[0].views[0].card.text, 'one project')
+  assert.deepEqual(await views(second), [])
+  const asset = { instance, path: 'plugin.mjs' }
+  assert.equal((await call('plugins/asset', asset, active)).status, 200)
+  assert.equal((await call('plugins/asset', asset, second)).status, 409)
+  const request = { pluginId: id, instance, requestId: randomUUID() }
+  const check = { ...request, kind: 'action', view: 'page', action: 'check' }
+  const prompt = await (await call('plugins/action', check, active)).json()
+  assert.equal(prompt.request.kind, 'confirm')
+  assert.equal((await call('plugins/action', check, second)).status, 409)
+  const downgraded = await server.terminal(projectPath(root), 'write')
+  assert.equal((await call('plugins/views', {}, active)).status, 409)
+  assert.deepEqual(await views(downgraded), [])
+  const reply = { ...request, kind: 'reply', token: prompt.token, value: true }
+  assert.equal((await call('plugins/action', reply, downgraded)).status, 409)
+  assert.equal(readFileSync(events, 'utf8'), 'start\nstop\n')
 })

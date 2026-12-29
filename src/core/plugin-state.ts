@@ -15,12 +15,14 @@ import type {
 // Keep display-only data out of every model route, including direct queries
 // of a call by ID and questions about an in-progress response.
 export function modelCall(c: Call): Call {
-  if (!c.pluginId) return c
-  const { pluginId: _, snapshot: __, progress: ___, ...call } = c
+  if (!c.pluginId && !c.checking) return c
+  const { pluginId: _, snapshot: __, progress: ___, checking: _checking, ...call } = c
   return call
 }
 export function modelItem<T extends Item>(item: T): T {
-  return item.calls?.some((c) => c.pluginId) ? { ...item, calls: item.calls.map(modelCall) } : item
+  return item.calls?.some((c) => c.pluginId || c.checking)
+    ? { ...item, calls: item.calls.map(modelCall) }
+    : item
 }
 
 // Unopened sessions need only identity links, never the conversation or
@@ -123,7 +125,10 @@ function writable(s: View, b: Branch, write: PluginWrite) {
       'inactive_execution',
     )
     const call = s.get('records', execution.record).calls?.find((c) => c.id === callId)
-    requireThat(call?.pluginId === pluginId && call.state === 'running', 'inactive_execution')
+    requireThat(
+      call?.pluginId === pluginId && call.state === 'running' && !call.checking,
+      'inactive_execution',
+    )
     return
   }
   requireThat(

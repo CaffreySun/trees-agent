@@ -82,7 +82,8 @@ export function finish(d: Draft, key: string, error?: string) {
       error ??= 'unfinished_calls'
       for (const c of d.edit('records', e.record).calls ?? []) {
         delete c.progress
-        if (c.state === 'running') c.state = 'unknown'
+        if (c.state === 'running') c.state = c.checking ? 'aborted' : 'unknown'
+        delete c.checking
         if (c.state === 'pending') c.state = 'skipped'
       }
     }

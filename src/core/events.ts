@@ -28,8 +28,9 @@ export async function checkTool(
   signal.throwIfAborted()
   if (!options.beforeTool) return
   const e = db.state.get('executions', executionId)
-  const call = e.record && db.state.get('records', e.record).calls?.find((c) => c.id === callId)
-  requireThat(!e.finished && call && call.state === 'running', 'inactive_execution')
+  const record = e.record
+  const call = record && db.state.get('records', record).calls?.find((c) => c.id === callId)
+  requireThat(!e.finished && record && call && call.state === 'running', 'inactive_execution')
   let reason: string | undefined
   try {
     reason =
@@ -43,6 +44,16 @@ export async function checkTool(
   signal.throwIfAborted()
   requireThat(!db.state.get('executions', executionId).finished, 'inactive_execution')
   if (reason !== undefined) throw new TreesError('tool_rejected', reason)
+  // Commit dispatch intent before crossing into a tool. If stopped while
+  // awaiting permission we know it never ran. After this point we may not.
+  if (call.checking)
+    await db.write((d) => {
+      signal.throwIfAborted()
+      const current = d.edit('records', record).calls?.find((c) => c.id === callId)
+      requireThat(current?.checking && current.state === 'running', 'inactive_execution')
+      delete current.checking
+    })
+  signal.throwIfAborted()
 }
 
 // Observe only published commits. One record can be updated many times and be

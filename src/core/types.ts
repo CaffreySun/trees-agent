@@ -249,6 +249,8 @@ export interface Outcome {
 }
 export interface Call extends Invocation {
   snapshot?: unknown
+  /** The adapter is still authorizing the call, so no effect has been dispatched. */
+  checking?: true
   progress?: string
   /** Host decision, saved before dispatch and independent of the external result. */
   authorization?: {
@@ -289,7 +291,7 @@ export interface Turn {
   progress(callId: string, text: string, authorization?: Call['authorization']): Promise<boolean>
   respond(text: string, calls?: Invocation[], activity?: string): Promise<string | false>
   invoke(id: string, textBeforeTools?: string): Promise<Outcome>
-  startCall(id: string): Promise<boolean>
+  startCall(id: string, needsCheck?: boolean): Promise<boolean>
   checkTool?(id: string, args: Record<string, unknown>): Promise<void>
   finishCall(id: string, outcome: Outcome): Promise<boolean>
 }

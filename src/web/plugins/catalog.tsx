@@ -9,11 +9,20 @@ import { type Catalog, currentBranch, sourceName } from './state.ts'
 
 export async function readViews(space: Space, target: PluginTarget, signal?: AbortSignal) {
   const data = await request<PluginViews>(space, '/plugins/views', target, signal)
+  // An incompatible plugin can have a warning but no visible entry.
+  const sources = [
+    ...data.plugins,
+    ...data.warnings.map(({ name, pluginId }) => ({ name, id: pluginId })),
+  ]
   const plugins = data.plugins.map((plugin) => ({
     ...plugin,
-    name: sourceName(plugin.name, plugin.id, data.plugins),
+    name: sourceName(plugin.name, plugin.id, sources),
   }))
-  return { ...data, plugins }
+  const warnings = data.warnings.map((warning) => ({
+    ...warning,
+    name: sourceName(warning.name, warning.pluginId, sources),
+  }))
+  return { ...data, plugins, warnings }
 }
 type Saved = { root: string; grant?: string; views: PluginViews }
 type Publish = (space: Space, views?: PluginViews) => void

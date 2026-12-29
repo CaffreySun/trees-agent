@@ -146,7 +146,7 @@ export function sitePosition(site: Site): Position {
 export function viewLabel(entry: Entry) {
   return [entry.view.icon, entry.view.title, entry.plugin.name].filter(Boolean).join(' · ')
 }
-export function sourceName(name: string, id: string, plugins: PluginDescriptor[]) {
+export function sourceName(name: string, id: string, plugins: Pick<PluginDescriptor, 'id' | 'name'>[]) {
   return plugins.some((p) => p.name === name && p.id !== id) ? name + ' · ' + id.slice(0, 8) : name
 }
 export function commandKey(choice: CommandChoice) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Page, Request } from 'playwright-core'
@@ -241,4 +241,44 @@ test('同一响应两次调用 Todo 保留两份只读详情和一份汇总，�
     assert.equal(await snapshots.getByRole('button').count(), 0)
   }
   assert.equal(provider.packets.length, 2)
+})
+
+test('同名插件中只有一份失效，提醒指明对应插件的短编号', async (t) => {
+  const { window, home, app } = await bench(t, undefined, { projectAccess: 'trusted' })
+  const ids: string[] = []
+  for (const part of ['ready', 'error']) {
+    const dir = join(home, part)
+    mkdirSync(dir)
+    const source = join(dir, 'same.mjs')
+    const render = part === 'ready' ? "return {text:'works'}" : "throw Error('unavailable')"
+    writeFileSync(
+      source,
+      `export default api => {api.registerView({
+      id:'screen',title:'入口',slot:'project',render(){${render}}
+    })}`,
+    )
+    const result = await app.plugins.change({
+      scope: 'project',
+      kind: 'import',
+      source,
+      revision: app.plugins.view().revision,
+      confirmed: true,
+    })
+    const pkg = result.packages.find((p) => !ids.includes(p.id))
+    assert.ok(pkg)
+    await app.plugins.change({
+      scope: 'project',
+      kind: 'enable',
+      id: pkg.id,
+      version: pkg.versions[0].version,
+      revision: result.revision,
+      confirmed: true,
+    })
+    ids.push(pkg.id)
+  }
+  const page = await window()
+  const warning = page.getByText(/请核对插件状态。same\.mjs/).first()
+  assert.equal(await warning.innerText(), '请核对插件状态。same.mjs · ' + ids[1].slice(0, 8))
+  await click(page, '扩展')
+  await button(page, '入口 · same.mjs · ' + ids[0].slice(0, 8)).waitFor()
 })

@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { type BranchSummary, branchSummary } from '../core/branches.ts'
 import type { Branch, Commit, Decision, Entry, Saved, Storage } from '../core/index.ts'
 import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
+import { type PluginReader, pluginState } from '../core/plugin-state.ts'
 
 // SQLite otherwise creates files with process-wide defaults. Do not change the
 // host's umask or the permissions of an existing user file.
@@ -30,16 +31,20 @@ export function openDatabase(path: string) {
 // or holds a connection open. Reuse clean, unchanged files across list reads.
 export function branchReader() {
   const cache = new Map<string, { stamp: string; branches: BranchSummary[] }>()
-  function read(directory: string, session: string) {
+  function location(directory: string) {
     requireThat(lstatSync(directory).isDirectory(), 'unsafe_session_directory')
     const path = join(directory, 'state.db')
     const stat = lstatSync(path, { bigint: true })
     requireThat(stat.isFile() && stat.nlink === 1n, 'unsafe_database_file')
     const wal = existsSync(path + '-wal')
     const stamp = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
-    const previous = cache.get(session)
-    if (!wal && previous?.stamp === stamp) return previous.branches
-    cache.delete(session)
+    return { directory, path, wal, stamp }
+  }
+  function inspect<T>(
+    { directory, path, wal }: ReturnType<typeof location>,
+    session: string,
+    query: (db: DatabaseSync) => T,
+  ) {
     checkDatabases(directory, ['state.db'])
     const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
     const target = wal ? path : pathToFileURL(path).href + '?immutable=1'
@@ -49,6 +54,17 @@ export function branchReader() {
       requireThat(db.prepare('PRAGMA user_version').get()?.user_version === 1, 'incompatible')
       const meta = db.prepare('SELECT session,format FROM meta WHERE id=1').get()
       requireThat(meta?.session === session && meta.format === 1, 'incompatible')
+      return query(db)
+    } finally {
+      db.close()
+    }
+  }
+  function read(directory: string, session: string) {
+    const file = location(directory)
+    const previous = cache.get(session)
+    if (!file.wal && previous?.stamp === file.stamp) return previous.branches
+    cache.delete(session)
+    return inspect(file, session, (db) => {
       const rows = db.prepare("SELECT key,data FROM entries WHERE kind='branches' ORDER BY rowid").all()
       const ref = db.prepare('SELECT json_extract(data,?) AS value FROM entries WHERE kind=? AND key=?')
       const branches = rows.map((row) => {
@@ -68,14 +84,29 @@ export function branchReader() {
           },
         )
       })
-      cache.set(session, { stamp: wal ? '' : stamp, branches })
+      cache.set(session, { stamp: file.wal ? '' : file.stamp, branches })
       return branches
-    } finally {
-      db.close()
-    }
+    })
   }
   return {
     read,
+    pluginState(directory: string, session: string, branch: string, pluginId: string) {
+      return inspect(location(directory), session, (db) => {
+        const find = db.prepare(`SELECT CASE
+          WHEN kind='records' THEN json_object('executionId',json_extract(data,'$.executionId'))
+          WHEN kind='pluginVersions' AND json_extract(data,'$.pluginId') IS NOT ?
+            THEN json_object('version',json_extract(data,'$.version'),'pluginId',json_extract(data,'$.pluginId'),'previous',json_extract(data,'$.previous'))
+          ELSE data END AS data FROM entries WHERE kind=? AND key=?`)
+        const reader: PluginReader = {
+          get(table, key) {
+            const row = find.get(pluginId, table, key)
+            requireThat(row, 'missing_' + table, key)
+            return JSON.parse(String(row.data))
+          },
+        }
+        return pluginState(reader, branch, pluginId)
+      })
+    },
     forget(id: string) {
       const previous = cache.get(id)
       cache.delete(id)

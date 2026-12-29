@@ -81,6 +81,7 @@ export function pluginRuntime(host: PluginServices) {
             ext,
             target,
             (t) => ctx.view(ext, t, instance.signal),
+            host,
             () => warn(instance.name),
           ),
         )
@@ -159,6 +160,7 @@ export function pluginRuntime(host: PluginServices) {
       const view = ext.views.get(action.view)
       requireThat(view && available(ext, view), 'stale_plugin')
       checkTarget(view, action)
+      requireThat(!ext.withdrawn.has(JSON.stringify([view.id, session, branch])), 'stale_plugin')
       requireThat(!readOnly || view.readOnly, 'archived')
       if (view.slot === 'selection' || view.slot === 'message') {
         const excerpt = await ctx.excerpt(action)

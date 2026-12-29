@@ -1,5 +1,5 @@
 import type { BranchSummary } from '../../core/branches.ts'
-import type { Thinking, Tree } from '../../core/index.ts'
+import type { PluginState, Thinking, Tree } from '../../core/index.ts'
 import { fingerprint, requireThat } from '../../core/ledger.ts'
 import type { PluginAction, PluginSource, PluginTarget, TaskReceipt } from '../../protocol/plugins.ts'
 import type { ActionContext, ChangeContext, MessageExcerpt, PluginAPI, ViewContext } from './api.ts'
@@ -15,6 +15,7 @@ export type PluginServices = {
   branches(session: string): BranchSummary[]
   archived(session: string): boolean
   session(session: string): Promise<Tree>
+  state(session: string, branch: string, plugin: string): Promise<PluginState>
   model(id?: string): { id: string; provider: string; model: string; target?: string }
   suggest(id: string, thinking: Thinking | undefined, text: string, signal: AbortSignal): Promise<string>
 }
@@ -35,9 +36,7 @@ export function contexts(host: PluginServices, refresh: () => void) {
     const { session, branch } = target
     const readOnly = validate(target)
     const state =
-      session && branch
-        ? await (await host.session(session)).pluginState(branch, ext.instance.id)
-        : { version: null }
+      session && branch ? await host.state(session, branch, ext.instance.id) : { version: null }
     requireThat(!state.version || state.schema === ext.schema, 'plugin_incompatible')
     ext.check()
     signal.throwIfAborted()

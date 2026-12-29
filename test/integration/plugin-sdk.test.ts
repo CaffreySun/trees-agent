@@ -1,0 +1,407 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { type TestContext, test } from 'node:test'
+import type { PluginAction, PluginStep } from '../../src/protocol/plugins.ts'
+import { type App, openTrees } from '../../src/sdk/index.ts'
+import { capture, fixture, frames } from '../support/completions.ts'
+
+async function environment(
+  t: TestContext,
+  reply: Parameters<typeof capture>[0] = () => frames('Answer'),
+) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-extensions-')))
+  const workspace = join(home, 'lake')
+  mkdirSync(workspace)
+  const provider = capture(reply)
+  const options = {
+    home,
+    workspace,
+    trusted: true,
+    plugins: true,
+    connections: [{ id: 'A', ...fixture }],
+    fetch: provider.fetch,
+  }
+  let app = await openTrees(options)
+  t.after(async () => {
+    await app.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  const source = join(home, 'audit.mjs')
+  writeFileSync(
+    source,
+    `export default function(trees){
+ const events=[]
+ trees.on('beforeTool',e=>{
+   events.push([e.name,e.source,e.executionId,e.callId,Object.keys(e.args)])
+   if(e.name==='write')return 'local policy'
+ })
+ trees.on('toolResult',e=>events.push([e.name,e.state,e.executionId,e.callId,'args' in e]))
+ trees.on('branchCreated',e=>events.push(['branch',e.branch,e.origin]))
+ trees.registerView({id:'log',title:'Activity',slot:'project',render(){return {text:JSON.stringify(events)}},actions:{
+   async prepare(data,c){const answer=await c.task('Review the selected material',data);return {text:JSON.stringify(answer)}},
+   async suggest(data,c){const text=await c.suggest('Use material '+data);return text??'Cancelled'},
+   async draft(data,c){return {text:JSON.stringify(await c.insert(data))}},
+   async ask(data,c){const chosen=await c.choose('Choose',[{id:'ok',label:'Ok'}]);if(!chosen)return 'Cancelled';return await c.input('Note')},
+ }})
+ trees.registerView({id:'save',slot:'message',title:'Collect',action:'collect',actions:{async collect(_,ctx){
+   await ctx.save([ctx.message]);return {text:ctx.message.text}
+ }}})
+ trees.registerView({id:'clip',slot:'selection',title:'Clip',action:'copy',actions:{copy(_,ctx){return JSON.stringify(ctx.message)}}})
+ trees.registerCommand({name:'source',title:'Source',async run(_,ctx){return JSON.stringify(await ctx.source(ctx.state.value[0].origin))}})
+}`,
+  )
+  return {
+    app,
+    options,
+    provider,
+    workspace,
+    source,
+    async restart(plugins: boolean | undefined = true) {
+      await app.close()
+      app = await openTrees({ ...options, plugins })
+      return app
+    },
+  }
+}
+async function enable(app: App, source: string, id?: string) {
+  const { packages, revision } = await app.plugins.change({
+    scope: 'project',
+    kind: 'import',
+    source,
+    confirmed: true,
+    revision: app.plugins.view().revision,
+    id,
+  })
+  const pkg = packages.find((p) =>
+    id ? p.id === id : p.versions.some((v) => v.source === realpathSync.native(source)),
+  )
+  const version = pkg?.versions.find((v) => v.source === realpathSync.native(source))?.version
+  assert.ok(pkg && version)
+  const active = await app.plugins.change({
+    scope: 'project',
+    kind: 'enable',
+    id: pkg.id,
+    version,
+    confirmed: true,
+    revision,
+  })
+  const binding = active.bindings.find((b) => b.id === pkg.id)
+  assert.ok(binding?.instance, binding?.error)
+  return { pluginId: pkg.id, instance: binding.instance }
+}
+function prompt(step: PluginStep) {
+  assert.equal(step.kind, 'prompt')
+  return step
+}
+test('插件示例从单文件更新到看板，命令和两次模型工具共用状态但模型不接收卡片', async (t) => {
+  const env = await environment(t, (packet, n) => {
+    const tool = packet.tools?.find((t) => t.function.name.match(/^plugin_.*_add$/))
+    if (n === 0 && tool)
+      return frames('adding', [
+        { name: tool.function.name, args: { text: 'third' } },
+        { name: tool.function.name, args: { text: 'fourth' } },
+      ])
+    return frames('ok')
+  })
+  const { app, provider } = env
+  const root = resolve('examples/plugins/todo')
+  const single = await enable(app, join(root, 'index.mjs'))
+  const s = await app.sessions.create({ name: 'lake', model: 'A' })
+  const target = { session: s.id, branch: s.initialBranchId }
+  const initial = {
+    ...single,
+    ...target,
+    kind: 'command' as const,
+    name: 'todo',
+    requestId: randomUUID(),
+    version: null,
+    args: { input: 'add LOCAL_ONLY' },
+  }
+  const first = await app.plugins.action(initial, true)
+  assert.equal(first.kind, 'done')
+  assert.equal(first.card?.items?.length, 1)
+  assert.equal(first.card?.component, undefined)
+  assert.deepEqual(await app.plugins.action(initial, true), first)
+  await assert.rejects(app.plugins.action({ ...initial, requestId: randomUUID() }), {
+    code: 'stale_plugin_version',
+  })
+  const added = await app.plugins.action({
+    ...initial,
+    requestId: randomUUID(),
+    version: first.version,
+    args: { input: 'add second' },
+  })
+  assert.equal(added.kind, 'done')
+  const entries = await app.plugins.action({
+    ...target,
+    ...single,
+    kind: 'versions',
+    requestId: randomUUID(),
+  })
+  assert.equal(entries.kind, 'versions')
+  assert.equal(entries.versions.length, 2)
+  const fork = await app.plugins.action({
+    ...target,
+    ...single,
+    kind: 'fork',
+    requestId: randomUUID(),
+    from: entries.versions[1].version,
+  })
+  assert.equal(fork.kind, 'forked')
+  assert.equal(
+    (await app.plugins.views({ ...target, branch: fork.branch })).plugins[0].views[0].card?.items
+      ?.length,
+    1,
+  )
+  assert.deepEqual(await s.history({ current: target.branch }), [])
+  await s.send({ text: 'two more', to: target.branch })
+  await s.idle()
+  assert.equal(provider.packets.length, 2)
+  const calls = (await s.history({ current: target.branch })).find((l) => l.calls?.length)?.calls
+  assert.deepEqual(
+    calls?.map((c) => c.state),
+    ['done', 'done'],
+  )
+  assert.ok(JSON.stringify(calls?.[0].snapshot).includes('third'))
+  assert.ok(!JSON.stringify(calls?.[0].snapshot).includes('fourth'))
+  assert.ok(JSON.stringify(calls?.[1].snapshot).includes('fourth'))
+  assert.ok(!JSON.stringify(provider.packets).includes('LOCAL_ONLY'))
+  const board = await enable(app, root, single.pluginId)
+  assert.notEqual(board.instance, single.instance)
+  await assert.rejects(app.plugins.action(initial), { code: 'stale_plugin' })
+  const updated = (await app.plugins.views(target)).plugins[0]
+  assert.equal(updated.views[0].card?.component, 'board.mjs')
+  assert.equal(updated.views[0].card?.items?.length, 4)
+  assert.match(app.plugins.asset(board.instance, 'board.mjs').toString(), /export default/)
+  await s.release()
+  const disabled = await env.restart(false)
+  assert.deepEqual((await disabled.plugins.views({})).plugins, [])
+  const restored = await env.restart()
+  const result = (await restored.plugins.views(target)).plugins[0]
+  assert.equal(result.stateVersion, updated.stateVersion)
+  assert.deepEqual(result.views[0].card, updated.views[0].card)
+})
+test('任务草稿仅返回交接结果，确认生成只发送所选文字，重复答复不会重发', async (t) => {
+  const { app, source, provider } = await environment(t)
+  const ext = await enable(app, source)
+  const s = await app.sessions.create({ name: 'A', model: 'A' })
+  const target = { session: s.id, branch: s.initialBranchId }
+  const request = (action: string, data: unknown = {}) => ({
+    ...ext,
+    kind: 'action' as const,
+    view: 'log',
+    action,
+    requestId: randomUUID(),
+    data,
+  })
+  const prepare = request('prepare', target)
+  const run = (value: PluginAction) => app.plugins.action(value, true)
+  const reply = (requestId: string, token: string, value?: unknown) =>
+    run({ ...ext, requestId, kind: 'reply', token, value })
+  await assert.rejects(app.plugins.action(prepare), { code: 'interaction_required' })
+  const task = prompt(await run(prepare))
+  assert.deepEqual(task.request, { kind: 'task', ...target, text: 'Review the selected material' })
+  assert.equal(provider.packets.length, 0)
+  const receipt = { ...target, status: 'queued' }
+  const status = await reply(prepare.requestId, task.token, {
+    ...receipt,
+    text: 'private edit',
+    attachments: ['private file'],
+  })
+  assert.equal(status.kind, 'done')
+  assert.deepEqual(JSON.parse(status.text ?? ''), receipt)
+  const ask = request('ask')
+  const pick = prompt(await run(ask))
+  const input = prompt(await reply(ask.requestId, pick.token, 'ok'))
+  assert.equal(input.request.kind, 'input')
+  assert.deepEqual(await reply(ask.requestId, pick.token, 'ok'), input)
+  const note = await reply(ask.requestId, input.token, 'my note')
+  assert.equal(note.kind, 'done')
+  assert.equal(note.text, 'my note')
+  const cancel = request('suggest', 'ignored')
+  const preview = prompt(await run(cancel))
+  await reply(cancel.requestId, preview.token, false)
+  assert.equal(provider.packets.length, 0)
+  const suggestion = request('suggest', 'selection')
+  const confirmation = prompt(await run(suggestion))
+  assert.deepEqual(confirmation.request, {
+    kind: 'suggest',
+    text: 'Use material selection',
+    model: 'fixture',
+    provider: 'local',
+  })
+  const answer = await reply(suggestion.requestId, confirmation.token, true)
+  assert.equal(answer.kind, 'done')
+  assert.equal(answer.text, 'Answer')
+  assert.deepEqual(await reply(suggestion.requestId, confirmation.token, true), answer)
+  assert.equal(provider.packets.length, 1)
+  assert.deepEqual(
+    provider.packets[0].messages.map((m) => [m.role, m.content]),
+    [['user', 'Use material selection']],
+  )
+  assert.equal(provider.packets[0].tools?.length ?? 0, 0)
+  assert.deepEqual(await s.history({ current: target.branch }), [])
+  const waiting = request('suggest', 'do not send')
+  const previous = prompt(await run(waiting))
+  await app.plugins.change({
+    scope: 'project',
+    kind: 'disable',
+    id: ext.pluginId,
+    revision: app.plugins.view().revision,
+    confirmed: true,
+  })
+  await assert.rejects(reply(waiting.requestId, previous.token, true), { code: 'stale_plugin' })
+  assert.equal(provider.packets.length, 1)
+  await s.release()
+})
+
+test('工作区工具仅在实际执行前受检，拒绝后保留原因，事件不携带输出', async (t) => {
+  const { app, workspace, source } = await environment(t, (_, n) =>
+    n === 0
+      ? frames('running', [
+          { name: 'write', args: { path: 'out.txt', content: 'sample' } },
+          { name: 'read', args: { path: 'original.txt' } },
+        ])
+      : frames('**done**'),
+  )
+  writeFileSync(join(workspace, 'original.txt'), 'A private result')
+  const ext = await enable(app, source)
+  const s = await app.sessions.create({ name: 'sample', model: 'A' })
+  const session = s.id
+  const branch = s.initialBranchId
+  await s.send({ text: 'prepare', to: branch })
+  await s.idle()
+  assert.equal(existsSync(join(workspace, 'out.txt')), false)
+  const lines = await s.history({ current: branch })
+  const [write, read] = lines[1].calls ?? []
+  assert.equal(write.state, 'error')
+  assert.match(write.text ?? '', /local policy/)
+  assert.equal(read.state, 'done')
+  const answer = lines.at(-1)
+  assert.ok(answer)
+  const fork = await s.fork({ from: { current: branch, record: answer.id } })
+  assert.ok(fork.branchId)
+  const events = (await app.plugins.views({})).plugins[0].views.find((v) => v.id === 'log')?.card?.text
+  assert.ok(events)
+  assert.ok(!events.includes('A private result'))
+  const rows = JSON.parse(events) as unknown[][]
+  for (const call of [write, read]) {
+    const both = rows.filter((r) => r[0] === call.name)
+    assert.equal(both.length, 2)
+    assert.deepEqual(both[0].slice(1, 4), ['builtin', lines[1].executionId, call.id])
+    assert.deepEqual(both[1].slice(1), [call.state, lines[1].executionId, call.id, false])
+  }
+  assert.equal(rows.filter((r) => r[1] === fork.branchId).length, 1)
+  const point = {
+    record: answer.id,
+    source: (await s.history({ current: fork.branchId })).at(-1)?.source ?? '',
+  }
+  const target = { session, branch: fork.branchId, ...ext }
+  const clip = await app.plugins.action({
+    ...target,
+    kind: 'action',
+    requestId: randomUUID(),
+    view: 'clip',
+    action: 'copy',
+    version: null,
+    message: { ...point, selection: 'done' },
+  })
+  assert.equal(clip.kind, 'done')
+  const selected = JSON.parse(clip.text ?? '')
+  assert.equal(selected.text, 'done')
+  assert.equal(selected.complete, false)
+  assert.equal(selected.origin.writer, branch)
+  assert.equal(selected.origin.branch, fork.branchId)
+  const stored = await app.plugins.action({
+    ...target,
+    kind: 'action',
+    view: 'save',
+    action: 'collect',
+    message: point,
+    requestId: randomUUID(),
+    version: null,
+  })
+  assert.equal(stored.kind, 'done')
+  assert.equal(stored.text, '**done**')
+  const request = { ...target, requestId: randomUUID(), version: stored.version }
+  const show = prompt(await app.plugins.action({ ...request, kind: 'command', name: 'source' }, true))
+  assert.equal(show.request.kind, 'source')
+  assert.equal(show.request.text, '**done**')
+  assert.equal(show.request.origin.branch, fork.branchId)
+  await app.plugins.action(
+    { ...request, kind: 'reply', token: show.token, value: { opened: true } },
+    true,
+  )
+  assert.equal((await app.plugins.views({ session, branch })).plugins[0].stateVersion, null)
+  await s.release()
+})
+
+test('折叠的分支有独立标记，重开不必逐个打开会话，撤下后的旧操作失效', async (t) => {
+  const env = await environment(t)
+  const { app, source } = env
+  writeFileSync(
+    source,
+    `export default function(trees){
+ trees.registerView({id:'count',title:'Count',slot:'branchRow',action:'report',
+  render:({state})=>({text:String(state.value??0)}),
+  actions:{report:(_,ctx)=>ctx.branch}
+ })
+ trees.registerView({id:'items',title:'Items',slot:'sessionRow',render:({session})=>({text:String(trees.branches(session).length)})})
+ trees.registerView({id:'page',title:'Dashboard',slot:'project',actions:{remove:()=>{ trees.withdraw('page') }}})
+ trees.publish('page',{text:'Initial',actions:[{id:'remove',label:'Hide'}]})
+ trees.registerView({id:'status',slot:'panel',title:'New view',locate:id=>id==='decision'?{title:'Original record'}:undefined})
+ trees.registerCommand({name:'count',title:'Add',async run(_,ctx){await ctx.save((ctx.state.value??0)+1)}})
+}`,
+  )
+  const plugin = await enable(app, source)
+  const s = await app.sessions.create({ name: 'sample', model: 'A' })
+  const session = s.id
+  const branch = s.initialBranchId
+  const command = { ...plugin, session, branch, kind: 'command' as const, name: 'count', version: null }
+  const race = await Promise.allSettled(
+    [1, 2].map(() => app.plugins.action({ ...command, requestId: randomUUID() }, true)),
+  )
+  assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1)
+  const lost = race.find((r) => r.status === 'rejected')
+  assert.equal(lost?.reason.code, 'stale_plugin_version')
+  const position = (await app.workspace()).pluginRevision
+  for (let i = 0; i < 10; i++) await s.fork({ from: { start: branch } })
+  assert.notEqual((await app.workspace()).pluginRevision, position)
+  const read = async (app: App) => (await app.plugins.views({})).plugins[0].views
+  const before = await read(app)
+  assert.equal(before.filter((v) => v.id === 'count').length, 11)
+  assert.equal(before.find((v) => v.id === 'items')?.card?.text, '11')
+  assert.equal(before.find((v) => v.branch === branch)?.card?.text, '1')
+  assert.ok(before.filter((v) => v.branch && v.branch !== branch).every((v) => v.card?.text === '0'))
+  const locate = {
+    ...plugin,
+    session,
+    branch,
+    kind: 'locate' as const,
+    item: 'decision',
+    requestId: randomUUID(),
+  }
+  const located = await app.plugins.action(locate, true)
+  assert.equal(located.kind, 'done')
+  assert.equal(located.view, 'status')
+  assert.equal(located.card?.title, 'Original record')
+  await assert.rejects(
+    app.plugins.action({ ...locate, item: 'removed', requestId: randomUUID() }, true),
+    { code: 'invalid_plugin_target' },
+  )
+  const remove = { ...plugin, kind: 'action' as const, view: 'page', action: 'remove' }
+  await app.plugins.action({ ...remove, requestId: randomUUID() }, true)
+  assert.ok(!(await read(app)).some((v) => v.id === 'page'))
+  await assert.rejects(app.plugins.action({ ...remove, requestId: randomUUID() }, true), {
+    code: 'stale_plugin',
+  })
+  await s.release()
+  const restarted = await env.restart()
+  assert.deepEqual(
+    (await read(restarted)).filter((v) => v.id === 'count'),
+    before.filter((v) => v.id === 'count'),
+  )
+})

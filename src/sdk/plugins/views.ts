@@ -6,6 +6,7 @@ import type {
   PluginView,
 } from '../../protocol/plugins.ts'
 import type { ViewContext } from './api.ts'
+import type { PluginServices } from './context.ts'
 import { describeCommand, display, type Extension } from './registry.ts'
 
 export function scopeOf(view: PluginView) {
@@ -21,6 +22,7 @@ export async function describe(
   ext: Extension,
   target: PluginTarget,
   read: (target: PluginTarget) => Promise<ViewContext>,
+  host: PluginServices,
   warn: () => void,
 ): Promise<PluginDescriptor> {
   const { id, name, version, instance, commands } = ext.instance
@@ -37,39 +39,68 @@ export async function describe(
     return found
   }
   const stateVersion = branch ? (await scoped(target)).state.version : undefined
+  const rows = new Map<string, PluginTarget[]>()
+  function targets(scope: string) {
+    const previous = rows.get(scope)
+    if (previous) return previous
+    const targets: PluginTarget[] = []
+    for (const entry of [...host.sessions(), ...host.sessions(true)]) {
+      try {
+        const session = entry.id
+        if (scope === 'session') targets.push({ session })
+        else for (const b of host.branches(session)) targets.push({ session, branch: b.id })
+      } catch {
+        warn()
+      }
+    }
+    rows.set(scope, targets)
+    return targets
+  }
   for (const view of ext.views.values()) {
     if (!available(ext, view)) continue
     const scope = scopeOf(view)
-    const scopedTarget =
-      scope === 'project' ? {} : scope === 'session' ? { session } : { session, branch }
     const row = view.slot === 'sessionRow' || view.slot === 'branchRow'
-    const published = Array.from(ext.published.values()).filter((v) => v.id === view.id)
-    if (row) for (const entry of published) views.push(structuredClone({ ...entry, scope }))
-    const skip = scope === 'session' ? !session : scope === 'branch' && !branch
     const info = { ...display(view), scope }
-    if (skip) {
-      if (row && (!published.length || view.action || view.command)) views.push(info)
+    const match = scope === 'project' ? {} : scope === 'session' ? { session } : { session, branch }
+    const skip = scope === 'session' ? !session : scope === 'branch' && !branch
+    // Publish-only badges need only the rows with data. Clickable entries
+    // carry the exact state version of each target, including collapsed rows.
+    if (row && !view.render && !view.action && !view.command && !view.card) {
+      for (const p of ext.published.values()) {
+        if (p.id === view.id) {
+          try {
+            const ctx = await scoped(p)
+            views.push({ ...structuredClone(p), scope, version: ctx.state.version })
+          } catch {
+            warn()
+          }
+        }
+      }
       continue
     }
-    try {
-      const ctx = await scoped(scopedTarget)
-      if (ctx.readOnly && !view.readOnly && (view.slot === 'message' || view.slot === 'selection'))
-        continue
-      const current = published.find(
-        (p) => p.session === scopedTarget.session && p.branch === scopedTarget.branch,
-      )
-      if (row && current) continue
-      const card =
-        current?.card ??
-        (view.render ? await view.render({ ...ctx, state: structuredClone(ctx.state) }) : view.card)
-      if (view.render && !card && !view.command && !view.action) continue
-      if (row && !card && !view.render) {
-        views.push(info)
-        continue
+    if (!row && skip) continue
+    for (const t of row ? targets(scope) : [match]) {
+      const key = JSON.stringify([view.id, t.session, t.branch])
+      if (ext.withdrawn.has(key) && view.slot !== 'panel') continue
+      try {
+        const ctx = await scoped(t)
+        if (ctx.readOnly && !view.readOnly && (view.slot === 'message' || view.slot === 'selection'))
+          continue
+        const published = ext.published.get(key)
+        const card =
+          published?.card ??
+          (view.render ? await view.render({ ...ctx, state: structuredClone(ctx.state) }) : view.card)
+        if (!card && !view.command && !view.action && view.slot !== 'panel') continue
+        views.push({
+          ...info,
+          session: t.session,
+          branch: t.branch,
+          version: ctx.state.version,
+          card: structuredClone(card),
+        })
+      } catch {
+        warn()
       }
-      views.push({ ...info, ...scopedTarget, version: ctx.state.version, card: structuredClone(card) })
-    } catch {
-      warn()
     }
   }
   ext.check()

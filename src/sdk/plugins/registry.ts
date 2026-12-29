@@ -35,6 +35,7 @@ export function registration(instance: PluginInstance, host: Services) {
   const views = new Map<string, ViewRegistration>()
   const tools = new Map<string, PluginTool>()
   const published = new Map<string, PluginDisplay>()
+  const withdrawn = new Set<string>()
   const handlers: Handlers = {
     beforeTool: new Set(),
     toolResult: new Set(),
@@ -56,14 +57,18 @@ export function registration(instance: PluginInstance, host: Services) {
       return false
     }
     const key = JSON.stringify([view, target.session, target.branch])
-    if (card)
+    if (card) {
+      withdrawn.delete(key)
       published.set(key, {
         ...display(definition),
         session: target.session,
         branch: target.branch,
         card: structuredClone(card),
       })
-    else published.delete(key)
+    } else {
+      published.delete(key)
+      withdrawn.add(key)
+    }
     if (loaded) host.refresh()
     return true
   }
@@ -134,6 +139,7 @@ export function registration(instance: PluginInstance, host: Services) {
     if (stop) cleanup.push(stop)
     stop = undefined
     published.clear()
+    withdrawn.clear()
     const results = await Promise.allSettled(cleanup.map((fn) => Promise.resolve().then(fn)))
     if (results.some((r) => r.status === 'rejected')) throw new TreesError('plugin_cleanup_failed')
   }
@@ -144,6 +150,7 @@ export function registration(instance: PluginInstance, host: Services) {
     views,
     tools,
     published,
+    withdrawn,
     prefix,
     get schema() {
       return schema

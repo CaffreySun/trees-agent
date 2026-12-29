@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { fingerprint, id, requireThat, TreesError } from '../../core/ledger.ts'
@@ -113,6 +113,41 @@ function parse(text: string): State {
   }
 }
 
+function read(db: ReturnType<typeof openDatabase>) {
+  const row = db.prepare('SELECT state FROM plugins WHERE id=1').get()
+  return row ? parse(String(row.state)) : empty()
+}
+
+// Use a read connection only while there are plugin calls to authorize.
+// SQLite's data_version changes on commits from other connections, including
+// other SDK processes. A replaced database must invalidate the old reader.
+export function activeSettings(location: Location) {
+  location.checkData()
+  checkDatabases(location.data, [filename])
+  const path = join(location.data, filename)
+  const original = lstatSync(path)
+  const db = openDatabase(path)
+  const stamp = db.prepare('PRAGMA data_version')
+  let cached: State | undefined
+  let revision: unknown
+  return {
+    read() {
+      const file = lstatSync(path)
+      requireThat(
+        file.isFile() && file.nlink === 1 && file.dev === original.dev && file.ino === original.ino,
+        'invalid_plugin_settings',
+      )
+      const version = stamp.get()?.data_version
+      if (!cached || version !== revision) {
+        cached = read(db)
+        revision = version
+      }
+      return cached
+    },
+    close: () => db.close(),
+  }
+}
+
 // A single transaction covers the package and *all* affected project grants.
 // In particular removal cannot leave an old grant pointing at a reinstall.
 function access(location: Location, edit?: (state: State) => void) {
@@ -126,8 +161,7 @@ function access(location: Location, edit?: (state: State) => void) {
       db.exec('CREATE TABLE IF NOT EXISTS plugins(id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
       db.exec('BEGIN IMMEDIATE')
     }
-    const row = db.prepare('SELECT state FROM plugins WHERE id=1').get()
-    const state = row ? parse(String(row.state)) : empty()
+    const state = read(db)
     if (edit) {
       edit(state)
       const content = JSON.stringify(state)
@@ -242,19 +276,26 @@ export async function changePackage(
 
   check(readState(location))
   const version = await install(location, action.source, signal, context?.root)
-  let kept = false
+  let previous: string | undefined
   try {
     await commit(location, (state) => {
       const row = check(state)
-      if (!row) state.packages.push({ owner: context?.owner, id: id(), versions: [version] })
-      else if (!row.versions.some((v) => v.version === version.version)) row.versions.unshift(version)
-      else return
-      kept = true
+      if (!row) {
+        state.packages.push({ owner: context?.owner, id: id(), versions: [version] })
+        return
+      }
+      const existing = row.versions.find((v) => v.version === version.version)
+      if (!existing) row.versions.unshift(version)
+      else {
+        // Re-importing the same bytes repairs a missing or damaged snapshot.
+        // Keep the version, provenance, active instances and grants unchanged.
+        previous = existing.key
+        existing.key = version.key
+      }
     })
   } catch (error) {
-    kept = false
+    discard(location, version.key)
     throw error
-  } finally {
-    if (!kept) discard(location, version.key)
   }
+  if (previous) discard(location, previous)
 }

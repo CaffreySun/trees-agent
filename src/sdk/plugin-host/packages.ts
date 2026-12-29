@@ -15,6 +15,7 @@ const entryExtension = /^\.[cm]?[jt]s$/
 const assetExtension = /^\.(?:m?js|css|json|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|wasm)$/i
 const unsafe = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u
 const invalid = 'invalid_plugin_package'
+const invalidSource = 'invalid_plugin_package_source'
 
 function safePath(path: string) {
   return (
@@ -133,14 +134,13 @@ function snapshot(target: string) {
 function npmSource(source: string) {
   const spec = source.replace(/^npm:/, '')
   const pkg = mcpNpxPackage([spec])
-  requireThat(pkg, 'invalid_plugin_source')
+  requireThat(pkg, invalidSource)
   const version = spec.slice(pkg.name.length + 1)
-  requireThat(
-    /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[\w-]+(?:\.[\w-]+)*)?(?:\+[\w-]+(?:\.[\w-]+)*)?$/.test(
+  const match =
+    /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([a-z0-9-]+(?:\.[a-z0-9-]+)*))?(?:\+[a-z0-9-]+(?:\.[a-z0-9-]+)*)?$/i.exec(
       version,
-    ),
-    'invalid_plugin_source',
-  )
+    )
+  requireThat(match && !match[1]?.split('.').some((part) => /^0\d+$/.test(part)), invalidSource)
   return { ...pkg, version }
 }
 
@@ -201,7 +201,7 @@ function local(
     (candidate || (permitsPath(file) && permitsPath(canonical))) &&
       !inside(location.data, canonical) &&
       !inside(canonical, location.data),
-    'invalid_plugin_source',
+    invalidSource,
   )
   const info = lstatSync(file)
   if (info.isDirectory()) {

@@ -4,6 +4,7 @@ import type { PluginLibrary, ProjectPlugins } from '../../protocol/plugin-packag
 import { projectIdentity } from '../workspace-tools.ts'
 import { discard, discover, type Installed, type Location, materialize } from './packages.ts'
 import {
+  activeSettings,
   type Binding,
   changePackage,
   commit,
@@ -92,6 +93,8 @@ export function openProjectPlugins(options: ProjectOptions) {
   const errors = new Map<string, string>()
   const warnings = new Set<string>()
   let unlock: (() => void) | undefined
+  let settings: ReturnType<typeof activeSettings> | undefined
+  let interval: NodeJS.Timeout | undefined
   let started: Promise<void> | undefined
   let closing: Promise<void> | undefined
   let changing = false
@@ -105,8 +108,13 @@ export function openProjectPlugins(options: ProjectOptions) {
 
   function verify() {
     requireThat(!shutdown.signal.aborted, 'closed')
-    options.checkData()
-    requireThat(realpathSync.native(root) === root && owner === identity(), 'workspace_changed')
+    try {
+      options.checkData()
+      requireThat(realpathSync.native(root) === root && owner === identity(), 'workspace_changed')
+    } catch (error) {
+      stopAll()
+      throw error
+    }
   }
 
   function report(message: string) {
@@ -119,12 +127,21 @@ export function openProjectPlugins(options: ProjectOptions) {
     notify()
   }
 
+  function releaseReader() {
+    if (live.size > 0) return
+    clearInterval(interval)
+    interval = undefined
+    settings?.close()
+    settings = undefined
+  }
+
   // Abort is synchronous. The SDK withdraws every registration and stops
   // accepting results on this signal, before any asynchronous cleanup runs.
   function stop(key: string) {
     const running = live.get(key)
     if (!running) return stopping.get(key)
     live.delete(key)
+    releaseReader()
     const { context, controller, activation } = running
     controller.abort()
     const cleanup = activation.then(
@@ -193,14 +210,19 @@ export function openProjectPlugins(options: ProjectOptions) {
     return tasks
   })
 
-  function current(key: string, token: string) {
-    const item = live.get(key)
-    if (!item || item.context.instance !== token) return false
+  function refresh() {
+    if (!settings || !live.size) return
     try {
-      reconcile(readState(options))
+      reconcile(settings.read())
     } catch {
       stopAll()
     }
+  }
+
+  function current(key: string, token: string) {
+    const item = live.get(key)
+    if (!item || item.context.instance !== token) return false
+    refresh()
     return live.get(key) === item
   }
 
@@ -214,6 +236,10 @@ export function openProjectPlugins(options: ProjectOptions) {
       requireThat(options.allowed(), 'plugin_not_allowed')
       requireThat(!live.has(key) && !stopping.has(key), 'plugin_busy')
       unlock ??= lockProject(options, owner)
+      settings ??= activeSettings(options)
+      // In-process edits notify synchronously. Also notice revocation from a
+      // different SDK process while a plugin is idle or running a background job.
+      interval ??= setInterval(refresh, 1000).unref()
       const files = materialize(options, version, instance)
       const context: PluginInstance = {
         id: key,
@@ -258,6 +284,7 @@ export function openProjectPlugins(options: ProjectOptions) {
       )
       if (live.get(key)?.context.instance === instance) await stop(key)
     } finally {
+      releaseReader()
       notify()
     }
   }
@@ -328,21 +355,31 @@ export function openProjectPlugins(options: ProjectOptions) {
     const check = (state: State) => {
       verify()
       const allowed = options.allowed()
+      if (!allowed) stopAll()
       requireThat(allowed || action.kind === 'disable', 'plugin_not_allowed')
       requireThat(action.revision === revision(state, allowed), 'stale_plugin')
     }
-    check(readState(options))
+    const before = readState(options)
+    check(before)
     if (action.kind === 'import' || action.kind === 'remove') {
       await changePackage(options, action, check, shutdown.signal, { owner, root })
       return view()
     }
     const activation = action.kind === 'enable' || action.kind === 'reload'
+    const previous = selected(before, action.id)
     if (activation) {
       requireThat(!changing, 'plugin_busy')
+      if (
+        action.kind === 'enable' &&
+        previous?.enabled &&
+        previous.version === action.version &&
+        live.get(action.id)?.ready
+      )
+        return view()
       changing = true
     }
     try {
-      if (activation) requireThat(!(await options.busy()), 'plugin_busy')
+      if (activation && previous) requireThat(!(await options.busy()), 'plugin_busy')
       let grant: string | undefined
       await commit(options, (state) => {
         check(state)
@@ -379,6 +416,7 @@ export function openProjectPlugins(options: ProjectOptions) {
             grant,
           })
       })
+      if (action.kind === 'disable') await stopping.get(action.id)
       if (grant) {
         verify()
         const state = readState(options)

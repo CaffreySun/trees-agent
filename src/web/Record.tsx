@@ -126,16 +126,10 @@ export function RecordView({
               <Link2 />
               {tr('shell.record.quote', { count: r.attachment.characters })}
             </button>
+          ) : r.kind === 'response' || r.kind === 'summary' ? (
+            r.text && <Rich text={r.text} />
           ) : (
-            r.text && (
-              <div className="plugin-message-text">
-                {r.kind === 'response' || r.kind === 'summary' ? (
-                  <Rich text={r.text} />
-                ) : (
-                  <div className="raw">{r.text}</div>
-                )}
-              </div>
-            )
+            r.text && <div className="raw">{r.text}</div>
           )}
           {hasTools && (
             <ToolCalls line={r} expanded={expanded}>

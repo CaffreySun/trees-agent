@@ -74,7 +74,7 @@ export function CustomCard(props: Input) {
     function interact(event: Event) {
       if (!event.isTrusted || !host?.isConnected) return
       if (event.type === 'dragstart') dragging = true
-      if (event.type === 'dragend') dragging = false
+      if (event.type === 'dragend' || event.type === 'drop') dragging = false
       if (!edit && ['pointerdown', 'input', 'keydown', 'dragstart', 'click'].includes(event.type)) {
         edit = { version: latest.current.owner.version }
       }
@@ -82,11 +82,13 @@ export function CustomCard(props: Input) {
       window.setTimeout(() => {
         if (trusted === event) trusted = undefined
         if (
-          (event.type === 'click' || event.type === 'dragend') &&
+          (event.type === 'click' || event.type === 'dragend' || event.type === 'drop') &&
           !dragging &&
           !root.activeElement?.matches('input,textarea,[contenteditable]')
-        )
+        ) {
           edit = undefined
+          if (!signal.aborted) refresh.current?.()
+        }
       })
     }
     for (const type of [
@@ -125,8 +127,9 @@ export function CustomCard(props: Input) {
         const signature = JSON.stringify([card.data, card.actions, !!onAction])
         if (signature === previous) return
         const patch = componentApi?.update
+        if (previous && dragging) return
         if (!patch) {
-          if (previous && (edit || dragging)) return
+          if (previous && edit) return
           dispose()
         }
         previous = signature

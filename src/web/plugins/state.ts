@@ -14,10 +14,6 @@ import type { Draft } from '../state/input.ts'
 import type { Position, Space } from '../types.ts'
 import type { Site } from '../ui.tsx'
 
-export function pluginRevision(space: Space) {
-  return space.pluginRevision
-}
-
 export type Catalog = { space: Space; views: PluginViews }
 export type Owner = {
   space: Space
@@ -56,7 +52,7 @@ export function byTarget(view: PluginDisplay, target: PluginTarget): PluginTarge
     view.scope ??
     (view.slot === 'sessionRow'
       ? 'session'
-      : ['project', 'panel', 'result'].includes(view.slot)
+      : ['project', 'panel'].includes(view.slot)
         ? 'project'
         : 'branch')
   if (scope === 'project') return {}

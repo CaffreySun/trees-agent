@@ -9,6 +9,7 @@ import type {
   PluginVersion,
   PluginWrite,
   Position,
+  Rows,
 } from './types.ts'
 
 // Keep display-only data out of every model route, including direct queries
@@ -22,26 +23,46 @@ export function modelItem<T extends Item>(item: T): T {
   return item.calls?.some((c) => c.pluginId) ? { ...item, calls: item.calls.map(modelCall) } : item
 }
 
+// Unopened sessions need only identity links, never the conversation or
+// another plugin's value. The live ledger implements the same lookups.
+type PluginRows = Pick<Rows, 'branches' | 'sources' | 'nodes' | 'executions'> & {
+  records: Pick<Item, 'executionId'>
+  pluginVersions: PluginRevision | Pick<PluginRevision, 'version' | 'pluginId' | 'previous'>
+}
+export interface PluginReader {
+  get<K extends keyof PluginRows>(table: K, key: string): PluginRows[K]
+}
+
 // A position can pin a local edit even when the branch has no messages. Otherwise
 // a response resolves through its shared execution until all its tools finish.
-export function versionAt(s: View, pos: Position) {
+export function versionAt(s: PluginReader, pos: Position) {
   if (pos.pluginVersion || !pos.tip) return pos.pluginVersion
   const node = s.get('nodes', pos.tip)
   const execution = s.get('records', node.record).executionId
   return (execution && s.get('executions', execution).pluginVersion) ?? node.previousVersion
 }
 
-function* revisions(s: View, b: Branch, pluginId: string) {
-  let key = versionAt(s, s.get('sources', b.source))
+function* revisions(s: PluginReader, b: Branch, pluginId: string) {
+  const pos = s.get('sources', b.source)
+  requireThat(pos.branch === b.id && pos.tip === b.tip && !pos.bounds, 'corrupt_branch')
+  const seen = new Set<string>()
+  let key = versionAt(s, pos)
   while (key) {
     const row = s.get('pluginVersions', key)
-    if (row.pluginId === pluginId) yield row
+    requireThat(row.version === key && !seen.has(key), 'corrupt_plugin_version')
+    seen.add(key)
+    if (row.pluginId === pluginId) {
+      requireThat('value' in row, 'corrupt_plugin_version')
+      yield row
+    }
     key = row.previous
   }
 }
 
-export function pluginState(s: View, branch: string, pluginId: string): PluginState {
-  const latest = revisions(s, s.get('branches', branch), pluginId).next().value
+export function pluginState(s: PluginReader, branch: string, pluginId: string): PluginState {
+  const b = s.get('branches', branch)
+  requireThat(b.id === branch, 'corrupt_branch')
+  const latest = revisions(s, b, pluginId).next().value
   if (!latest) return { version: null }
   const { version, value, schema } = latest
   return { version, value: structuredClone(value), ...(schema !== undefined && { schema }) }

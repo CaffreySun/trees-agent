@@ -62,7 +62,7 @@ In **上下文** (Context), select consecutive exchanges. Choose **压缩** (Com
 - Search individual records, summarize a long investigation or omit a detour from future requests on this branch. You can still return to the original records.
 - Read, write and edit files or run commands within the project's permissions. Use `AGENTS.md` and Skills to supply instructions. Find, archive or delete sessions from the workbench.
 
-**Where to change settings.** Open **Settings** in the sidebar to manage appearance, language, model connections, the global default model and reusable MCP server definitions. These are available even before you open a project. Select the sliders icon on a project row to open **Project settings** without leaving your conversation. Check the name and full path. **Project & skills** shows permissions, instructions, skills and their sources. The permission badge also opens project settings. If the sidebar badge shows a pending count, it opens the request for review. Closing the project or changing its permissions closes the old dialogs. Reopen settings to review the new state.
+**Where to change settings.** Open **Settings** in the sidebar to manage appearance, language, model connections, the global default model, reusable MCP server definitions and the shared plugin library. These are available even before you open a project. Select the sliders icon on a project row to open **Project settings** without leaving your conversation. Check the name and full path. **Project & skills** shows permissions, instructions, skills and their sources. The permission badge also opens project settings. If the sidebar badge shows a pending count, it opens the request for review. Closing the project or changing its permissions closes the old dialogs. Reopen settings to review the new state.
 
 **Send screenshots and files.** Paste a screenshot or drop files into the composer in a new session or an existing branch. Click a thumbnail to see the full image. You can remove individual attachments before sending. Each message accepts up to 20 files of up to 16 MiB each. If an upload fails, Trees keeps your draft. Retry the upload or remove the file before sending. You can send attachments alone or with a question. Pasted links stay as text.
 
@@ -193,6 +193,22 @@ Ask one branch to “Look up API A in Library” and another to look up API B. C
 Next to the current branch’s message box, choose **+ → MCP resources and prompts**. Search for a resource or template, supply any arguments and preview the result. This works even for servers without tools. Check the source and text. Choose **Insert into draft**, edit the text and send it when ready. Switching branches or cancelling does not insert a late response into another draft. For binary content or previews exceeding 64 KiB, select text or narrow the request.
 
 **Disabling, disconnecting, timing out or cancelling cannot undo a request already sent.** Check the external service before trying again, especially for writes. Reconnecting or reopening a session never automatically repeats the call. Disabling disconnects and cancels pending approvals. Removing the definition preserves existing history.
+
+## Local plugins
+
+Plugins can add commands, model tools, event listeners and workbench views. **Enable only code you trust.** Local code runs as the system user running Trees and can access other directories, credentials, the network and local commands. Custom components run in the workbench page. Project settings control where Trees calls a plugin. The workbench only loads plugins in projects that allow direct local commands.
+
+### Import and enable a plugin
+
+1. Choose **Settings → Plugins → Import plugin**. Enter the absolute path to a file or directory, or an exact package version such as `npm:example@1.2.3`. The shared library works even with no open project. Importing saves a copy without running install scripts or the plugin.
+2. Open **Project settings → Plugins** for the intended project. Check the full directory, source and version, then choose **Enable** and **Trust and enable**. You can import a private copy here. Items discovered in `.trees/plugins/` also need explicit import and confirmation.
+3. Use `/` or the commands menu under **+** to pick a plugin command, fill the fields and choose **Run command**. The agent picks model tools as needed. You can turn commands and tools off separately. Open project pages and side panels from **Extensions** on the project row. Disabling removes the entries and requests cleanup. Check running processes if Trees warns that resources might still be active.
+
+**Try the checklist.** From a source checkout, import [the Todo entry file](../../examples/plugins/todo/index.mjs) alone. Pick `/todo` in a session and enter `add Review the requirements`. Run it again with an empty field to see the numbered list. Choose **Update this plugin** on the same entry and import the entire [todo directory](../../examples/plugins/todo/). Confirm the switch in your project. On the board you can click **完成** or drag a card to mark it done. Existing tool records keep read-only snapshots.
+
+**Versions and removal.** Reload uses the confirmed copy. Import edits as an update and switch each project separately. A separate import gets a new identity, permissions and data. Switch back to a compatible version if necessary. Removing a shared version disables it everywhere it is in use. The plugin manages any files or external data it stores itself.
+
+**Review before sending.** An insertion preserves your draft and attachments. A prepared task has its own draft. Check the branch and model, edit the text, add files or cancel. Only **Send** delivers the task. If delivery is uncertain, check the original operation first. A suggestion shows the material for your approval before sending it to the model. The [author guide](../../examples/plugins/README.md) covers the API and examples.
 
 ## Permissions and data
 

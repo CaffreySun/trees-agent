@@ -2,6 +2,11 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Import trusted local plugins, choose versions per project and add commands, model tools and workbench views. Review a prepared task in a separate draft before sending it to a branch. (#13)
+- 可导入受信任的本机插件，在各项目分别选用版本，扩展命令、模型工具和工作台界面。插件准备的分支任务由用户在独立草稿中核对并发送。(#13)
+
 ## 0.4.13-preview.14 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.14`

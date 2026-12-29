@@ -7,8 +7,9 @@ const types = { decision: '决策', preference: '偏好', pattern: '惯例', con
 const connectFirst = '请先到项目的「扩展 → 项目记忆」连接 Handsight。'
 const stale = '记忆已变化，请刷新后核对。'
 const pageSize = 10
+const excerptLength = 180
 
-function preview(text, length = 180) {
+function preview(text, length = excerptLength) {
   return text.length > length ? text.slice(0, length) + '…' : text
 }
 function label(row) {
@@ -46,8 +47,15 @@ export default function handsight(trees) {
   }
   async function stop() {
     const current = service
+    if (!current) return
+    service = undefined
+    try {
+      await current.close()
+    } catch (error) {
+      reset('服务退出状态待核对。请先检查本机进程。')
+      throw error
+    }
     reset('服务已断开。本项目的记忆保留在本机。')
-    await current?.close()
   }
   async function load(signal, search = query, start = offset) {
     const items = await service.list(search, pageSize + 1, signal, start)
@@ -185,6 +193,9 @@ export default function handsight(trees) {
     refresh: page,
     previous: page,
     next: page,
+    read(data) {
+      return lookup(data)?.content ?? stale
+    },
     edit(data, ctx) {
       const row = lookup(data)
       return row ? save(ctx, row) : stale
@@ -249,6 +260,7 @@ export default function handsight(trees) {
           text: preview(row.content),
           detail: label(row),
           actions: [
+            ...(row.content.length > excerptLength ? [{ id: 'read', label: '查看全文', data }] : []),
             { id: 'task', label: '准备任务', data },
             { id: 'edit', label: '编辑', data },
             { id: 'remove', label: '删除', data },

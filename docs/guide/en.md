@@ -208,6 +208,8 @@ Plugins can add commands, model tools, event listeners and workbench views. **En
 
 **Try the checklist.** From a source checkout, import [the Todo entry file](../../examples/plugins/todo/index.mjs) alone. Pick `/todo` in a session and enter `add Review the requirements`. Run it again with an empty field to see the numbered list. Choose **Update this plugin** on the same entry and import the entire [todo directory](../../examples/plugins/todo/). Confirm the switch in your project. On the board you can click **完成** or drag a card to mark it done. Existing tool records keep read-only snapshots.
 
+**Try project memory.** Follow the [Handsight setup guide](../../examples/plugins/handsight/README.md) to build the local service and import the plugin directory. In the project row, choose **Extensions → 项目记忆**, then connect. Save a decision and use `/handsight` to insert it into a draft. Disable the plugin’s model tools to keep searches manual.
+
 **Versions and removal.** Reload uses the confirmed copy. Import edits as an update and switch each project separately. A separate import gets a new identity, permissions and data. Switch back to a compatible version if necessary. Removing a shared version disables it everywhere it is in use. The plugin manages any files or external data it stores itself.
 
 **Review before sending.** An insertion preserves your draft and attachments. A prepared task has its own draft. Check the branch and model, edit the text, add files or cancel. Only **Send** delivers the task. If delivery is uncertain, check the original operation first. A suggestion shows the material for your approval before sending it to the model. The [author guide](../../examples/plugins/README.md) covers the API and examples.

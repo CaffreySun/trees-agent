@@ -24,6 +24,19 @@ export default function activate(trees) {
 
 **两个可运行的界面。** 先导入 [todo/index.mjs](./todo/index.mjs)，使用 `/todo` 添加一项。然后在原条目上更新为整个 [todo 目录](./todo/)，确认换版。分支清单保留，已加载的新版会用 [board.mjs](./todo/board.mjs) 和 [board.css](./todo/board.css) 绘制看板。对照入口的 `change` 函数可以看到，命令和工具共用相同的保存规则。
 
+**用外部服务做项目记忆。** [Handsight 示例](./handsight/README.md)用项目页管理记忆，用消息动作保存用户选定的材料，再通过命令插入草稿或让模型按关键词检索。[插件入口](./handsight/index.mjs)只用公开接口。[服务连接](./handsight/service.mjs)复用用户确认的服务安装目录中的 MCP 客户端。停用时通过标准输入结束通知服务保存数据。
+
+## 复验 Handsight 示例
+
+在仓库根目录准备好 Trees 的依赖和浏览器。常规 Web 检查覆盖安装、错误路径和取消。要运行真实服务场景，先按[示例说明](./handsight/README.md)准备指定版本，再在当前终端把 `TREES_HANDSIGHT_TEST_ENTRY` 设为可信的 `dist/index.js` 绝对路径。测试使用临时目录和本地模型替身，结束后清除临时数据。
+
+```sh
+npm run build
+node --test test/web/handsight.test.ts
+```
+
+检查三项都执行并通过。未指定测试入口时，依赖真实服务的两项会明确跳过。
+
 ## 怎样选接口
 
 登记在入口返回前完成。可只登记一项。完整签名见 [PluginAPI](../../src/sdk/plugins/api.ts) 和[卡片、动作与回执](../../src/protocol/plugins.ts)。

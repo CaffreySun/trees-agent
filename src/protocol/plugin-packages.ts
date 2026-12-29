@@ -36,8 +36,7 @@ export type ProjectPlugins = PluginLibrary & {
 }
 
 type PackageChange =
-  | { kind: 'import'; source: string; id?: string }
-  | { kind: 'remove'; id: string; version: string }
+  { kind: 'import'; source: string; id?: string } | { kind: 'remove'; id: string; version: string }
 
 export type GlobalPluginChange = {
   scope: 'global'

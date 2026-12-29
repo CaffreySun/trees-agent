@@ -70,7 +70,8 @@ export type PluginDescriptor = {
   commands: PluginCommand[]
   views: PluginDisplay[]
 }
-export type PluginViews = { revision: number; plugins: PluginDescriptor[]; warnings: string[] }
+export type PluginWarning = { pluginId: string; name: string; code?: string }
+export type PluginViews = { revision: number; plugins: PluginDescriptor[]; warnings: PluginWarning[] }
 export type PluginSnapshot = {
   pluginId: string
   version: string

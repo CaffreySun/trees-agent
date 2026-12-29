@@ -8,6 +8,7 @@ import type {
   PluginStep,
   PluginTarget,
   PluginViews,
+  PluginWarning,
 } from '../../protocol/plugins.ts'
 import type { PluginInstance } from '../plugin-host/index.ts'
 import type { CommandRegistration } from './api.ts'
@@ -38,7 +39,7 @@ function argumentsFor(command: CommandRegistration, args: Record<string, unknown
 
 export function pluginRuntime(host: PluginServices) {
   const active = new Map<string, Extension>()
-  const warnings = new Set<string>()
+  const warnings = new Map<string, PluginWarning>()
   const interaction = interactions()
   const work = pluginWork()
   let revision = 0
@@ -46,26 +47,28 @@ export function pluginRuntime(host: PluginServices) {
     revision++
     host.notify()
   }
-  function warn(name: string) {
-    if (!warnings.has(name)) {
-      warnings.add(name)
-      refresh()
-    }
-  }
   const ctx = contexts(host, refresh)
   const all = () =>
     [...active.values()]
       .filter((e) => !e.instance.signal.aborted)
       .sort((a, b) => a.instance.id.localeCompare(b.instance.id, 'en'))
   async function activate(instance: PluginInstance, entry: unknown) {
+    const { id: pluginId, name } = instance
+    function warn() {
+      if (instance.signal.aborted || warnings.has(pluginId)) return
+      warnings.set(pluginId, { pluginId, name })
+      refresh()
+    }
     const ext = registration(instance, { ...host, validate: ctx.validate, refresh, warn })
     requireThat(!active.has(instance.id), 'duplicate_plugin_name')
     await ext.activate(entry)
     active.set(instance.id, ext)
-    warnings.delete(instance.name)
     refresh()
     return async () => {
-      if (active.get(instance.id) === ext) active.delete(instance.id)
+      if (active.get(pluginId) === ext) {
+        active.delete(pluginId)
+        warnings.delete(pluginId)
+      }
       refresh()
       await ext.dispose()
     }
@@ -74,27 +77,28 @@ export function pluginRuntime(host: PluginServices) {
     ctx.validate(target)
     const plugins = []
     const at = revision
+    // A failed read concerns this snapshot only. A different branch or version can be healthy.
+    const notices = new Map(warnings)
     for (const ext of all()) {
       const { instance } = ext
+      const { id: pluginId, name } = instance
+      function failed(error: unknown) {
+        if (instance.signal.aborted) return
+        const code = error instanceof TreesError ? error.code : undefined
+        if (code || !notices.has(pluginId)) notices.set(pluginId, { pluginId, name, code })
+      }
       try {
         ext.check()
         plugins.push(
           await interruptible(instance, () =>
-            describe(
-              ext,
-              target,
-              (t) => ctx.view(ext, t, instance.signal),
-              host,
-              () => warn(instance.name),
-            ),
+            describe(ext, target, (t) => ctx.view(ext, t, instance.signal), host, failed),
           ),
         )
       } catch (e) {
-        if (!instance.signal.aborted)
-          warn(e instanceof TreesError ? instance.name + ' (' + e.code + ')' : instance.name)
+        failed(e)
       }
     }
-    return { revision: at, plugins, warnings: [...warnings] }
+    return { revision: at, plugins, warnings: [...notices.values()] }
   }
   async function invoke(
     ext: Extension,

@@ -626,3 +626,95 @@ test('取消排队中的操作不会让下一个操作绕过仍在运行的命�
   assert.deepEqual(started(), ['first'])
   await s.release()
 })
+
+test('原会话删除后回查与进入均返回原因，不跳转到同名会话', async (t) => {
+  const { app, source } = await environment(t)
+  writeFileSync(
+    source,
+    `export default api => {
+    api.registerView({id:'archive',slot:'project',title:'Archive',actions:{
+      async lookup(data,ctx) {
+        const origin = {...data, project:api.project}
+        return JSON.stringify([await ctx.source(origin),await ctx.enter(origin,{origin})])
+      }
+    }})
+  }`,
+  )
+  const ext = await enable(app, source)
+  const s = await app.sessions.create({ name: 'review', model: 'A' })
+  const branch = s.initialBranchId
+  await s.send({ to: branch, text: 'Excerpt' })
+  await s.idle()
+  const [line] = await s.history({ current: branch })
+  const data = { session: s.id, branch, writer: branch, record: line.id, source: line.source }
+  const lookup = () =>
+    app.plugins.action({
+      ...ext,
+      kind: 'action',
+      view: 'archive',
+      action: 'lookup',
+      data,
+      requestId: randomUUID(),
+    })
+  // A valid interactive request still needs a window.
+  await assert.rejects(lookup(), { code: 'interaction_required' })
+  await app.sessions.archive(await app.sessions.preview(s.id, 'archive'))
+  await app.sessions.delete({ ...(await app.sessions.preview(s.id, 'delete')), confirmed: true })
+  const replacement = await app.sessions.create({ name: 'review' })
+  assert.notEqual(replacement.id, s.id)
+  const receipt = await lookup().then(
+    (step) => (step.kind === 'done' ? JSON.parse(step.text ?? '') : step.kind),
+    (error) => ({ thrown: error.code }),
+  )
+  const failed = { opened: false, reason: 'missing_session' }
+  assert.deepEqual(receipt, [failed, failed])
+})
+
+test('数据不兼容提醒仅属于本次读取，切回旧版与停用后消失', async (t) => {
+  const { app, source } = await environment(t)
+  const path = resolve('examples/plugins/todo/index.mjs')
+  const initial = await enable(app, path)
+  const s = await app.sessions.create({ name: 'Notes', model: 'A' })
+  const target = { session: s.id, branch: s.initialBranchId }
+  const saved = await app.plugins.action({
+    ...initial,
+    ...target,
+    kind: 'command',
+    name: 'todo',
+    version: null,
+    requestId: randomUUID(),
+    args: { input: 'add stay' },
+  })
+  assert.equal(saved.kind, 'done')
+  const id = initial.pluginId
+  const version = app.plugins.view().bindings.find((b) => b.id === id)?.version
+  assert.ok(version)
+  writeFileSync(source, readFileSync(path, 'utf8').replace('todo.v1', 'todo.v2'))
+  await enable(app, source, id)
+  const bad = await app.plugins.views(target)
+  assert.deepEqual(bad.plugins, [])
+  assert.equal(bad.warnings.length, 1)
+  await app.plugins.change({
+    scope: 'project',
+    kind: 'enable',
+    id,
+    version,
+    revision: app.plugins.view().revision,
+    confirmed: true,
+  })
+  const retry = await app.plugins.views(target)
+  assert.deepEqual(retry.warnings, [])
+  assert.deepEqual(retry.plugins[0].views[0].card?.items, saved.card?.items)
+  assert.deepEqual(bad.warnings, [{ pluginId: id, name: 'audit.mjs', code: 'plugin_incompatible' }])
+  await enable(app, source, id)
+  await app.plugins.views(target)
+  assert.deepEqual((await app.plugins.views({})).warnings, [])
+  await app.plugins.change({
+    scope: 'project',
+    kind: 'disable',
+    id,
+    revision: app.plugins.view().revision,
+    confirmed: true,
+  })
+  assert.deepEqual((await app.plugins.views(target)).warnings, [])
+})

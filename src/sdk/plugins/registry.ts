@@ -22,7 +22,7 @@ import type {
 interface Services extends Pick<PluginAPI, 'root' | 'project' | 'sessions' | 'branches'> {
   validate(target: PluginTarget): boolean
   refresh(): void
-  warn(name: string): void
+  warn(): void
 }
 type EventName = keyof PluginEventMap
 type Handlers = { [K in EventName]: Set<EventHandler<K>> }
@@ -55,7 +55,7 @@ export function checkTarget(view: PluginView, { session, branch }: PluginTarget)
 }
 
 export function registration(instance: PluginInstance, host: Services) {
-  const { id, signal, name } = instance
+  const { id, signal } = instance
   const commands = new Map<string, CommandRegistration>()
   const views = new Map<string, ViewRegistration>()
   const tools = new Map<string, PluginTool>()
@@ -206,7 +206,7 @@ export function registration(instance: PluginInstance, host: Services) {
           if (reason) return String(reason)
         } catch {
           abort.throwIfAborted()
-          if (!signal.aborted) host.warn(name)
+          if (!signal.aborted) host.warn()
           throw new TreesError('tool_check_failed')
         }
       }
@@ -220,10 +220,10 @@ export function registration(instance: PluginInstance, host: Services) {
           // Only the handler for the discriminant above is selected.
           const work = (fn as EventHandler<typeof event.type>)(structuredClone(params))
           Promise.resolve(work).catch(() => {
-            if (!signal.aborted) host.warn(name)
+            if (!signal.aborted) host.warn()
           })
         } catch {
-          host.warn(name)
+          host.warn()
         }
       }
     },

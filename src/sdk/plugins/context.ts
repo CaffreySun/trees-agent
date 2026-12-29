@@ -1,6 +1,6 @@
 import type { BranchSummary } from '../../core/branches.ts'
 import type { PluginState, Thinking, Tree } from '../../core/index.ts'
-import { fingerprint, requireThat } from '../../core/ledger.ts'
+import { fingerprint, requireThat, TreesError } from '../../core/ledger.ts'
 import type { PluginAction, PluginSource, PluginTarget, TaskReceipt } from '../../protocol/plugins.ts'
 import type { ActionContext, ChangeContext, MessageExcerpt, PluginAPI, ViewContext } from './api.ts'
 import type { Ask } from './interactions.ts'
@@ -106,6 +106,10 @@ export function contexts(host: PluginServices, refresh: () => void) {
   }
   function user(ext: Extension, base: ChangeContext, ask: Ask): ActionContext {
     type Opened = { opened: boolean; reason?: string }
+    function unavailable(error: unknown) {
+      if (!(error instanceof TreesError)) throw error
+      return { opened: false, reason: error.code }
+    }
     return {
       ...base,
       async confirm(title, text) {
@@ -151,24 +155,33 @@ export function contexts(host: PluginServices, refresh: () => void) {
         return ((await ask({ kind: 'open', view })) as Opened | undefined) ?? { opened: false }
       },
       async source(origin) {
-        const msg = await original(origin)
+        let text: string
+        try {
+          text = (await original(origin)).text
+        } catch (error) {
+          return unavailable(error)
+        }
         return (
-          ((await ask({ kind: 'source', origin, text: msg.text })) as Opened | undefined) ?? {
+          ((await ask({ kind: 'source', origin, text })) as Opened | undefined) ?? {
             opened: false,
           }
         )
       },
       async enter(target, { item, directory, origin } = {}) {
-        if (target.project === host.project) {
-          validate(target)
-          if (origin) {
-            requireThat(
-              origin.session === target.session && origin.branch === target.branch,
-              'invalid_plugin_source',
-            )
-            await original(origin)
-          }
-        } else requireThat(!origin, 'invalid_plugin_source')
+        try {
+          if (target.project === host.project) {
+            validate(target)
+            if (origin) {
+              requireThat(
+                origin.session === target.session && origin.branch === target.branch,
+                'invalid_plugin_source',
+              )
+              await original(origin)
+            }
+          } else requireThat(!origin, 'invalid_plugin_source')
+        } catch (error) {
+          return unavailable(error)
+        }
         const result = (await ask({ kind: 'enter', target, item, directory, origin })) as
           | (Opened & { readOnly?: boolean })
           | undefined

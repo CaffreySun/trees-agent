@@ -16,7 +16,7 @@ export async function describe(
   target: PluginTarget,
   read: (target: PluginTarget) => Promise<ViewContext>,
   host: PluginServices,
-  warn: () => void,
+  warn: (error: unknown) => void,
 ): Promise<PluginDescriptor> {
   const { id, name, version, instance, commands } = ext.instance
   const views: PluginDisplay[] = []
@@ -42,8 +42,8 @@ export async function describe(
         const session = entry.id
         if (scope === 'session') targets.push({ session })
         else for (const b of host.branches(session)) targets.push({ session, branch: b.id })
-      } catch {
-        warn()
+      } catch (error) {
+        warn(error)
       }
     }
     rows.set(scope, targets)
@@ -64,8 +64,8 @@ export async function describe(
           try {
             const ctx = await scoped(p)
             views.push({ ...structuredClone(p), scope, version: ctx.state.version })
-          } catch {
-            warn()
+          } catch (error) {
+            warn(error)
           }
         }
       }
@@ -93,8 +93,8 @@ export async function describe(
           version: ctx.state.version,
           card: structuredClone(card),
         })
-      } catch {
-        warn()
+      } catch (error) {
+        warn(error)
       }
     }
   }

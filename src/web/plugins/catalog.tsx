@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PluginTarget, PluginViews } from '../../protocol/plugins.ts'
 import { request } from '../client.ts'
 import { useLoad } from '../live.ts'
-import { t } from '../locale.ts'
+import { describeCode, t } from '../locale.ts'
 import type { Space } from '../types.ts'
 import type { Site } from '../ui.tsx'
 import { type Catalog, currentBranch, sourceName } from './state.ts'
@@ -88,10 +88,11 @@ export function useCatalogs(site: Site) {
     ]
   })
   const active = branch.value && key ? { space, views: branch.value } : undefined
-  const warnings = JSON.stringify([
-    ...(projects.get(space.id)?.views.warnings ?? []),
-    ...(active?.views.warnings ?? []),
-  ])
+  const warnings = JSON.stringify(
+    [...(projects.get(space.id)?.views.warnings ?? []), ...(active?.views.warnings ?? [])].map(
+      ({ name, code }) => (code ? name + ' · ' + describeCode(code) : name),
+    ),
+  )
   const shown = useRef(new Set<string>())
   useEffect(() => {
     const next = new Set<string>(JSON.parse(warnings))

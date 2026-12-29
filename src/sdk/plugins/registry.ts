@@ -1,3 +1,4 @@
+import { interruptible } from '../../core/async.ts'
 import type { CoreEvent, ToolCheck } from '../../core/index.ts'
 import { fingerprint, requireThat, TreesError } from '../../core/ledger.ts'
 import type { PluginCard, PluginCommand, PluginDisplay, PluginTarget } from '../../protocol/plugins.ts'
@@ -174,10 +175,13 @@ export function registration(instance: PluginInstance, host: Services) {
         abort.throwIfAborted()
         if (signal.aborted) break
         try {
-          const reason = await handler({ ...structuredClone(event), project: host.project })
+          const reason = await interruptible({ signal: AbortSignal.any([signal, abort]) }, async () =>
+            handler({ ...structuredClone(event), project: host.project }),
+          )
           if (reason) return String(reason)
         } catch {
-          host.warn(name)
+          abort.throwIfAborted()
+          if (!signal.aborted) host.warn(name)
           throw new TreesError('tool_check_failed')
         }
       }

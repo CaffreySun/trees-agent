@@ -405,3 +405,41 @@ test('折叠的分支有独立标记，重开不必逐个打开会话，撤下�
     before.filter((v) => v.id === 'count'),
   )
 })
+
+test('停用插件后不再等待未返回的视图与独立命令', async (t) => {
+  const { app, workspace, source } = await environment(t)
+  writeFileSync(
+    source,
+    `import {writeFileSync} from 'node:fs'
+import {join} from 'node:path'
+export default function(trees) {
+  function stall(name) {
+    writeFileSync(join(trees.root, name), 'started')
+    return new Promise(() => {})
+  }
+  trees.registerView({id:'late',title:'Late',slot:'project',render:()=>stall('view')})
+  trees.registerCommand({name:'wait',title:'Wait',run:()=>stall('command')})
+}`,
+  )
+  const plugin = await enable(app, source)
+  const views = app.plugins.views({})
+  const command = app.plugins
+    .action({ ...plugin, kind: 'command', name: 'wait', requestId: randomUUID() })
+    .then(
+      () => 'returned',
+      (error) => error.code,
+    )
+  await new Promise<void>((ready) => setImmediate(ready))
+  assert.ok(existsSync(join(workspace, 'view')) && existsSync(join(workspace, 'command')))
+  await app.plugins.change({
+    scope: 'project',
+    kind: 'disable',
+    id: plugin.pluginId,
+    confirmed: true,
+    revision: app.plugins.view().revision,
+  })
+  // Revocation must settle both requests before control returns to the next event loop turn.
+  const pending = new Promise<string>((ready) => setImmediate(() => ready('still waiting')))
+  const final = await Promise.race([Promise.all([views.then((v) => v.plugins), command]), pending])
+  assert.deepEqual(final, [[], 'aborted'])
+})

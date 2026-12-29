@@ -1,4 +1,5 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core'
+import { interruptible } from '../../core/async.ts'
 import type { CoreEvent, ToolCheck, Turn } from '../../core/index.ts'
 import { requireThat, TreesError } from '../../core/ledger.ts'
 import type {
@@ -77,12 +78,14 @@ export function pluginRuntime(host: PluginServices) {
       try {
         ext.check()
         plugins.push(
-          await describe(
-            ext,
-            target,
-            (t) => ctx.view(ext, t, instance.signal),
-            host,
-            () => warn(instance.name),
+          await interruptible(instance, () =>
+            describe(
+              ext,
+              target,
+              (t) => ctx.view(ext, t, instance.signal),
+              host,
+              () => warn(instance.name),
+            ),
           ),
         )
       } catch (e) {
@@ -191,7 +194,8 @@ export function pluginRuntime(host: PluginServices) {
     const ext = active.get(request.pluginId)
     requireThat(ext && request.instance === ext.instance.instance, 'stale_plugin')
     ext.check()
-    if (!interactive) return invoke(ext, request, noWindow, ext.instance.signal)
+    if (!interactive)
+      return interruptible(ext.instance, () => invoke(ext, request, noWindow, ext.instance.signal))
     return interaction.run(request, ext.instance.signal, (ask, signal) =>
       invoke(ext, request, ask, signal),
     )
@@ -240,14 +244,16 @@ export function pluginRuntime(host: PluginServices) {
             const base = await ctx.view(ext, target, signal)
             const ids = { callId, executionId: io.executionId }
             const context = ctx.change(ext, base, check, ids)
-            const answer = await tool.execute(structuredClone(input), {
-              ...context,
-              ...ids,
-              progress(text) {
-                check()
-                return io.progress(callId, text)
-              },
-            })
+            const answer = await interruptible({ signal }, async () =>
+              tool.execute(structuredClone(input), {
+                ...context,
+                ...ids,
+                progress(text) {
+                  check()
+                  return io.progress(callId, text)
+                },
+              }),
+            )
             check()
             requireThat(typeof answer.text === 'string', 'invalid_plugin_result')
             const snapshot: PluginSnapshot | undefined =

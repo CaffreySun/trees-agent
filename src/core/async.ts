@@ -1,5 +1,8 @@
 import { TreesError } from './ledger.ts'
-export async function interruptible<T>(controller: AbortController, work: () => Promise<T>) {
+export async function interruptible<T>(
+  controller: Pick<AbortController, 'signal'>,
+  work: () => Promise<T>,
+) {
   const { signal } = controller
   signal.throwIfAborted()
   const cancelled = Promise.withResolvers<never>()

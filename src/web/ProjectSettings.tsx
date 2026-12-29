@@ -1,10 +1,11 @@
-import { BookOpen, Check, Folder, Plug, Search, Settings2 } from 'lucide-react'
+import { BookOpen, Check, Folder, Plug, Puzzle, Search, Settings2 } from 'lucide-react'
 import { useState } from 'react'
 import { describe, request } from './client.ts'
 import { useT } from './i18n.tsx'
 import { providerLabel } from './locale.ts'
 import { McpSettings } from './Mcp.tsx'
 import { ProjectAccess } from './Projects.tsx'
+import { ProjectPluginSettings } from './plugins/ProjectPluginSettings.tsx'
 import { type SettingsSection, SettingsTabs } from './SettingsTabs.tsx'
 import { lastName, Modal, useProjectSettings } from './ui.tsx'
 
@@ -200,6 +201,13 @@ export const projectSections = {
     medium: true,
   },
   mcp: { scope: 'project', label: 'mcp.tab', icon: Plug, page: McpSettings, medium: true },
+  plugins: {
+    scope: 'project',
+    label: 'plugins.tab',
+    icon: Puzzle,
+    page: ProjectPluginSettings,
+    medium: true,
+  },
 } satisfies Record<string, SettingsSection<'project'>>
 
 export function ProjectSettings({ initial = 'project' }: { initial?: keyof typeof projectSections }) {

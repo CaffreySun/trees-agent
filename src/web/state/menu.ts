@@ -15,6 +15,7 @@ export function candidates(
   space: Space,
   s: Snapshot,
   entries: Folder | undefined,
+  pluginOptions: Option[] = [],
 ) {
   if (!token) return []
   const options: Option[] = []
@@ -48,6 +49,7 @@ export function candidates(
         kind: 'command',
         group,
       },
+      ...pluginOptions,
       ...space.skills.map((m) => ({
         id: m.id,
         label: m.name,

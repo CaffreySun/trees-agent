@@ -26,6 +26,7 @@ import { useT } from './i18n.tsx'
 import { t } from './locale.ts'
 import { McpName, mcpLabel } from './McpName.tsx'
 import { policyLabel } from './McpTools.tsx'
+import { ToolSnapshot, TurnSnapshots } from './plugins/Messages.tsx'
 import { CopyText, lookup, useTree } from './ui.tsx'
 
 // Keep the tool's identity stable through every state. The last value is
@@ -317,6 +318,7 @@ function Detail({ c, record }: { c: Call; record: string }) {
       {body !== undefined && (
         <pre className="raw tool-output">{body || tr('composer.tool.emptyOutput')}</pre>
       )}
+      <ToolSnapshot call={c} record={record} />
       {c.truncated && <p className="negative">{tr('composer.tool.truncated')}</p>}
       {page?.expired && <p className="negative">{tr('composer.tool.expired')}</p>}
       <div className="tool-links">
@@ -462,6 +464,7 @@ export function ToolCalls({
       {line.calls?.map((c) => (
         <Tool key={c.id} c={c} record={line.id} expanded={expanded} />
       ))}
+      <TurnSnapshots line={line} />
       <div className="tool-actions">{children}</div>
     </div>
   )

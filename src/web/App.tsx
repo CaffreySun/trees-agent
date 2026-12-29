@@ -15,6 +15,9 @@ import { Navigation, Topbar, useSessionExpansion } from './Navigation.tsx'
 import { Access, CreateSession, QuickStart } from './Opening.tsx'
 import { ProjectSettings } from './ProjectSettings.tsx'
 import { ApprovalNotice, useApprovals } from './Projects.tsx'
+import { usePlugins } from './plugins/context.ts'
+import { PluginPanel, ProjectPage, SessionView } from './plugins/Surfaces.tsx'
+import { PluginWorkbench } from './plugins/Workbench.tsx'
 import { Relations } from './Relations.tsx'
 import { Settings } from './Settings.tsx'
 import { type CompressionNotice, compressionText } from './state/compression.ts'
@@ -31,7 +34,6 @@ import {
   ProjectSettingsContext,
   SettingsLauncher,
   type SettingsRoute,
-  SiteContext,
   TreeContext,
   type TreeContextValue,
   useDialogs,
@@ -435,7 +437,7 @@ export function App() {
             />
           </Dialogs>
         ) : (
-          <SiteContext.Provider value={site}>
+          <PluginWorkbench site={site}>
             <div className={'workbench' + (left ? ' show-nav' : '')}>
               <Dialogs key={space.id + '/' + session + '/' + (space.grant ?? '')}>
                 {left && <Navigation expansion={expansion} />}
@@ -449,23 +451,26 @@ export function App() {
                     {feed.error ?? tr('app.sync')}
                   </div>
                 )}
-                {snap && branch ? (
-                  <Tree
-                    key={snap.epoch}
-                    ready={current.status === 'ready'}
-                    refresh={current.refresh}
-                    error={current.error}
-                  />
-                ) : session && !current.error ? (
-                  <main className="welcome">
-                    <Load />
-                  </main>
-                ) : (
-                  <Welcome error={current.error} />
-                )}
+                <ProjectPage>
+                  {snap && branch ? (
+                    <Tree
+                      key={snap.epoch}
+                      ready={current.status === 'ready'}
+                      refresh={current.refresh}
+                      error={current.error}
+                    />
+                  ) : session && !current.error ? (
+                    <main className="welcome">
+                      <Load />
+                    </main>
+                  ) : (
+                    <Welcome error={current.error} />
+                  )}
+                </ProjectPage>
+                <PluginPanel />
               </Dialogs>
             </div>
-          </SiteContext.Provider>
+          </PluginWorkbench>
         )}
       </SettingsLauncher.Provider>
       {/* Every global shortcut mounts here, outside all project and tree providers.
@@ -592,8 +597,9 @@ function Tree({ ready, error, refresh }: { ready: boolean; error?: string; refre
   const tr = useT()
   const layer = useStack()
   const { open } = layer
-  const [mode, setMode] = useState<'chat' | 'context'>('chat')
-  const [right, panel] = useState(false)
+  const { navigation, mode: setMode, right: panel, tab } = usePlugins()
+  const { mode } = navigation
+  const right = navigation.right === 'relations'
   if (!s || !b) return null
   const base = sessionPath(s.sessionId)
   const writable = online && ready && !s.info.archived && !s.storagePending
@@ -647,7 +653,7 @@ function Tree({ ready, error, refresh }: { ready: boolean; error?: string; refre
     <TreeContext.Provider value={context}>
       <Dialogs key={b.id} layer={layer}>
         <main className="main">
-          <Topbar mode={mode} onMode={setMode} right={right} onRight={panel} />
+          <Topbar mode={tab ? 'plugin' : mode} onMode={setMode} right={right} onRight={panel} />
           <ApprovalNotice />
           {error && (
             <div className="notice negative" role="alert">
@@ -682,7 +688,9 @@ function Tree({ ready, error, refresh }: { ready: boolean; error?: string; refre
             </div>
           )}
           <CompressionSync />
-          <Conversation mode={mode} />
+          <SessionView>
+            <Conversation mode={mode} />
+          </SessionView>
         </main>
         {right && <Relations close={() => panel(false)} />}
       </Dialogs>

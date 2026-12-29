@@ -409,8 +409,8 @@ function useFiles(
 
 // A branch dialog owns its draft. Closing it also discards late upload results,
 // without writing to the composer or the workspace's first-message draft.
-export function useDialogMessage(space: Space) {
-  const [text, setText] = useState('')
+export function useDialogMessage(space: Space, initial = '') {
+  const [text, setText] = useState(initial)
   const [fields, dispatch] = useReducer(updateAttachments<AttachmentFields>, {})
   const [warning, warn] = useState('')
   const [previews] = useState(() => new Map<string, string>())

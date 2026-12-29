@@ -1,6 +1,7 @@
 import type { Attachment } from '../core/index.ts'
 import type { Accepted, CommandBody, Snapshot } from '../protocol/index.ts'
 import type { GlobalMcpRoutes } from '../protocol/mcp.ts'
+import type { GlobalPluginChange } from '../protocol/plugin-packages.ts'
 import { describeCode, t } from './locale.ts'
 import type { GlobalSettings } from './types.ts'
 
@@ -202,18 +203,23 @@ const globalPaths = [
   '/mcp',
   '/mcp/preview',
   '/mcp/export',
+  '/plugins',
 ] as const
 type GlobalPath = (typeof globalPaths)[number]
 // Keep the path and body paired even when the caller specifies the reply type.
 type GlobalRequestArgs = {
   [P in GlobalPath]: P extends keyof GlobalMcpRoutes
     ? [path: P, body: GlobalMcpRoutes[P]['body'], signal?: AbortSignal, method?: 'POST']
-    : [path: P, body?: unknown, signal?: AbortSignal, method?: string]
+    : P extends '/plugins'
+      ? [path: P, body: GlobalPluginChange, signal?: AbortSignal, method?: 'POST']
+      : [path: P, body?: unknown, signal?: AbortSignal, method?: string]
 }[GlobalPath]
 
 export function globalRequest<T>(
   global: Pick<GlobalSettings, 'scope' | 'grant'>,
-  ...args: GlobalRequestArgs | [path: '/mcp', body?: undefined, signal?: AbortSignal, method?: 'GET']
+  ...args:
+    | GlobalRequestArgs
+    | [path: '/mcp' | '/plugins', body?: undefined, signal?: AbortSignal, method?: 'GET']
 ): Promise<T>
 export async function globalRequest<T>(
   global: Pick<GlobalSettings, 'scope' | 'grant'>,

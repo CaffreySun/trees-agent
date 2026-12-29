@@ -2,12 +2,14 @@ import { Ellipsis, GitBranch, GitFork, Layers, Link2, MapPin, Minimize2 } from '
 import type { Line } from '../core/index.ts'
 import { AttachmentItems } from './Attachments.tsx'
 import { useLocale, useT } from './i18n.tsx'
+import { MessageActions } from './plugins/Messages.tsx'
 import { Rich } from './Rich.tsx'
 import { ToolCalls } from './ToolCalls.tsx'
 import { CopyText, lookup, Mark, Menu, Meta, short, useTree } from './ui.tsx'
 
 export function RecordView({
   line: r,
+  chat = false,
   actions = false,
   expanded = false,
   highlight = false,
@@ -15,6 +17,7 @@ export function RecordView({
   connected = false,
 }: {
   line: Line
+  chat?: boolean
   actions?: boolean
   expanded?: boolean
   highlight?: boolean
@@ -123,14 +126,21 @@ export function RecordView({
               <Link2 />
               {tr('shell.record.quote', { count: r.attachment.characters })}
             </button>
-          ) : r.kind === 'response' || r.kind === 'summary' ? (
-            r.text && <Rich text={r.text} />
           ) : (
-            r.text && <div className="raw">{r.text}</div>
+            r.text && (
+              <div className="plugin-message-text">
+                {r.kind === 'response' || r.kind === 'summary' ? (
+                  <Rich text={r.text} />
+                ) : (
+                  <div className="raw">{r.text}</div>
+                )}
+              </div>
+            )
           )}
           {hasTools && (
             <ToolCalls line={r} expanded={expanded}>
               {copy}
+              {chat && <MessageActions line={r} />}
               <Menu icon={<Ellipsis />} label={tr('shell.record.turnMenu')}>
                 {history}
               </Menu>
@@ -142,6 +152,7 @@ export function RecordView({
         </div>
         <div className="entry-actions">
           {!hasTools && copy}
+          {chat && !hasTools && <MessageActions line={r} />}
           {r.from && r.messageId && (
             <button
               type="button"

@@ -18,6 +18,7 @@ const projectCapabilities = new Set([
   'ProjectSettings.tsx:projectSections',
   'Projects.tsx:ProjectAccess',
   'Mcp.tsx:McpSettings',
+  'plugins/ProjectPluginSettings.tsx:ProjectPluginSettings',
 ])
 const globalFields = new Set(['space', 'online', 'refresh', 'preview', 'applied', 'appliedLanguage'])
 
@@ -103,6 +104,11 @@ function check(root) {
         const source = body?.properties?.find((p) => p.name?.text === 'source')?.initializer
         if (!source || checker.getTypeAtLocation(source).value !== 'global')
           report(route, 'model default must be global')
+      }
+      if (routeType.value === '/plugins' && body) {
+        const payload = checker.getTypeAtLocation(skipOuterExpressions(body))
+        if (!(payload.flags & TypeFlags.Undefined) && property(payload, 'scope')?.value !== 'global')
+          report(body, 'plugin change must be global')
       }
     }
 

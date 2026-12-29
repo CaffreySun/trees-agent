@@ -14,6 +14,7 @@ import { Composer } from './Composer.tsx'
 import { describe, Fault } from './client.ts'
 import { useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
+import { SelectionActions } from './plugins/Messages.tsx'
 import { RecordView } from './Record.tsx'
 import { levelText } from './thinking.ts'
 import type { Page, Segment } from './types.ts'
@@ -518,6 +519,7 @@ function Chat() {
                       {start && n > 0 && <hr className="segment-boundary" />}
                       <RecordView
                         line={line}
+                        chat
                         actions={end}
                         connected={adjacentReply(line, next)}
                         continued={adjacentReply(line, view.lines[n - 1])}
@@ -551,6 +553,7 @@ function Chat() {
             )}
           </div>
         </div>
+        {view && <SelectionActions lines={view.lines} />}
         {fresh && (
           <button
             className="to-bottom secondary"

@@ -31,7 +31,7 @@ test('[settings:entry] 打开项目后软件设置只保留全局页签，权限
   await button(page, 'Settings').press('Enter')
   const settings = dialog(page, 'Settings')
   await settings.waitFor()
-  assert.deepEqual(await tabs(settings), ['Appearance', 'Language', 'Models', 'MCP'])
+  assert.deepEqual(await tabs(settings), ['Appearance', 'Language', 'Models', 'MCP', 'Plugins'])
   await controls(settings, 'Disconnect this window').click()
   await dialog(page, 'Disconnect this window').waitFor()
   await page.keyboard.press('Escape')
@@ -41,7 +41,7 @@ test('[settings:entry] 打开项目后软件设置只保留全局页签，权限
   await button(page, 'Project can be edited').press('Enter')
   const project = dialog(page, 'Project settings')
   await project.getByText(realpathSync(workspace), { exact: true }).waitFor()
-  assert.deepEqual(await tabs(project), ['Project & skills', 'Models', 'MCP'])
+  assert.deepEqual(await tabs(project), ['Project & skills', 'Models', 'MCP', 'Plugins'])
 })
 
 test('[settings:catalog] 软件设置打开 MCP 时只读取全局定义，不借用当前项目授权', async (t) => {
@@ -130,7 +130,7 @@ test('[settings:matrix] 无项目、单项目与同名项目切换时遍历全�
     await button(page, '设置').click()
     await settings.waitFor()
     const names = await tabs(settings)
-    assert.deepEqual(names, ['外观', '语言', '模型', 'MCP'])
+    assert.deepEqual(names, ['外观', '语言', '模型', 'MCP', '插件'])
     for (const tab of names) {
       await controls(settings, tab).click()
       if (tab === '外观') {
@@ -147,6 +147,10 @@ test('[settings:matrix] 无项目、单项目与同名项目切换时遍历全�
       } else if (tab === '模型') {
         await controls(settings, '添加模型').waitFor()
         assert.equal(await controls(settings, '设为项目默认').count(), 0)
+      } else if (tab === '插件') {
+        await controls(settings, '导入插件').waitFor()
+        for (const label of ['启用', '导入为项目私有', '重载', '停用'])
+          assert.equal(await controls(settings, label).count(), 0)
       } else {
         await settings.getByText(shared, { exact: true }).waitFor()
         for (const label of ['启用', '测试连接', 'OAuth 授权'])
@@ -164,6 +168,7 @@ test('[settings:matrix] 无项目、单项目与同名项目切换时遍历全�
     page.off('request', record)
     const operations = calls.map((r) => r.method() + ' ' + path(r))
     assert.ok(operations.includes('GET /v1/global/mcp'))
+    assert.ok(operations.includes('GET /v1/global/plugins'))
     assert.ok(operations.includes('PUT /v1/global/appearance'))
     for (const request of calls) {
       assert.ok(path(request).startsWith('/v1/global/'), request.method() + ' ' + path(request))
@@ -204,7 +209,7 @@ test('[settings:sources] 从同名项目行查看各自的指令、技能和 MCP
     const target = key === 'red' ? red : blue
     const other = key === 'red' ? 'blue' : 'red'
     const project = await otherProject(page, key)
-    assert.deepEqual(await tabs(project), ['项目与技能', '模型', 'MCP'])
+    assert.deepEqual(await tabs(project), ['项目与技能', '模型', 'MCP', '插件'])
     const visible = (await project.innerText()).replace(/\s+/g, ' ')
     assert.ok(visible.includes(root(key)))
     assert.ok(visible.includes('全局 · ' + join(base, '.trees', 'AGENTS.md')))
@@ -226,6 +231,13 @@ test('[settings:sources] 从同名项目行查看各自的指令、技能和 MCP
     await local.getByText('本项目', { exact: true }).waitFor()
     await reusable.getByText('全局', { exact: true }).waitFor()
     assert.ok(!(await project.innerText()).includes('Catalog-' + other))
+    const plugins = page.waitForResponse((r) => path(r.request()) === '/v1/plugins')
+    await controls(project, '插件').click()
+    const read = (await plugins).request()
+    assert.equal(read.headers()['x-trees-workspace'], target.id)
+    assert.equal(read.headers()['x-trees-grant'], target.grant)
+    await project.getByText('仅允许直接执行本机命令的项目才能加载插件。').waitFor()
+    assert.ok(await controls(project, '导入为项目私有').isDisabled())
     await page.keyboard.press('Escape')
     await project.waitFor({ state: 'detached' })
   }

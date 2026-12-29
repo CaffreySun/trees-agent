@@ -47,6 +47,7 @@ export interface Branch {
   tip: Id | null
   queue: Id[]
   origin?: Route
+  originVersion?: Id
   source: string
   active?: string
   paused?: boolean
@@ -94,6 +95,7 @@ export interface Rows {
   jobs: Job
   results: { text: string; truncated?: boolean }
   cursors: { origin: string; offset: number }
+  pluginVersions: PluginRevision
 }
 export type Table = keyof Rows
 export interface Options {
@@ -117,6 +119,12 @@ export interface Options {
   lookupAttachment?: (id: Id) => Attachment | undefined
   generate?: (material: Material, signal: AbortSignal) => Promise<string>
   execute?: (turn: Turn) => Promise<void>
+  /** The host checks its own permissions before asking listeners for a veto. */
+  beforeTool?: (
+    event: ToolCheck,
+    signal: AbortSignal,
+  ) => string | void | Promise<string | undefined> | Promise<void>
+  onEvent?: (event: CoreEvent) => void
 }
 
 type StoredTable = Exclude<Table, 'jobs'>
@@ -162,11 +170,15 @@ export interface Position {
   branch: Id
   tip: Id | null
   omitted: string[]
+  /** Explicit state at this tip, e.g. after a local edit without a new record. */
+  pluginVersion?: Id
 }
 export interface Node {
   id: Id
   record: Id
   prev: Id | null
+  /** State on this path immediately before the record was appended. */
+  previousVersion?: Id
 }
 export interface Item extends Input {
   id: Id
@@ -204,6 +216,8 @@ export interface Execution {
   capacity?: Capacity
   record?: Id
   finished: boolean
+  /** All paths waiting on this response see the same tool commits. */
+  pluginVersion?: Id
   pendingReplacement?: { replacement: Id; callId: Id }
   model: string
   modelInfo?: { provider: string; model: string; target?: string }
@@ -214,6 +228,7 @@ export interface Invocation {
   id: Id
   name: string
   args: Record<string, unknown>
+  pluginId?: Id
 }
 export interface Page {
   origin: string
@@ -230,8 +245,10 @@ export interface Outcome {
   exitCode?: number
   truncated?: boolean
   page?: Page
+  snapshot?: unknown
 }
 export interface Call extends Invocation {
+  snapshot?: unknown
   progress?: string
   /** Host decision, saved before dispatch and independent of the external result. */
   authorization?: {
@@ -273,7 +290,79 @@ export interface Turn {
   respond(text: string, calls?: Invocation[], activity?: string): Promise<string | false>
   invoke(id: string, textBeforeTools?: string): Promise<Outcome>
   startCall(id: string): Promise<boolean>
+  checkTool?(id: string, args: Record<string, unknown>): Promise<void>
   finishCall(id: string, outcome: Outcome): Promise<boolean>
+}
+
+export interface ToolIdentity {
+  sessionId: Id
+  branch: Id
+  executionId: Id
+  callId: Id
+  name: string
+  source: 'builtin' | 'plugin' | 'mcp'
+  pluginId?: Id
+}
+export interface ToolCheck extends ToolIdentity {
+  args: Record<string, unknown>
+}
+export type CoreEvent =
+  | (ToolIdentity & {
+      type: 'toolResult'
+      state: Exclude<Call['state'], 'pending' | 'running'>
+    })
+  | {
+      type: 'branchCreated'
+      sessionId: Id
+      branch: Id
+      origin?: Route
+      version?: Id
+      executionId?: Id
+    }
+
+export interface PluginState {
+  version: Id | null
+  value?: unknown
+  schema?: string
+}
+export interface PluginWrite extends PluginState {
+  value: unknown
+  branch: Id
+  pluginId: Id
+  executionId?: Id
+  callId?: Id
+}
+export interface PluginVersion extends Route {
+  version: Id
+  created: number
+}
+export interface PluginRevision extends PluginVersion {
+  pluginId: Id
+  value: unknown
+  schema?: string
+  previous?: Id
+  executionId?: Id
+  callId?: Id
+}
+export interface PluginFork {
+  branch: Id
+  pluginId: Id
+  version: Id
+  name?: string
+  operationId?: Id
+}
+export interface MessagePoint {
+  branch: Id
+  source: Id
+  record: Id
+  writer?: Id
+}
+export interface MessageSource extends MessagePoint {
+  writer: Id
+  kind: 'user' | 'branch' | 'response' | 'summary'
+  text: string
+  complete: boolean
+  reason?: string
 }
 
 export interface Job {

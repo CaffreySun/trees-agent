@@ -1,6 +1,8 @@
+import { checkTool } from './events.ts'
 import { add, at } from './history.ts'
 import { type Draft, type Ledger, requireThat } from './ledger.ts'
 import { savePage } from './pages.ts'
+import { checkPluginValue } from './plugin-state.ts'
 import type { Execution, Options, Turn } from './types.ts'
 
 export function activeCall(d: Draft, e: Execution, callId: string) {
@@ -30,7 +32,7 @@ export function output(
   key: string,
   signal: AbortSignal,
   options: Options,
-): Pick<Turn, 'progress' | 'respond' | 'startCall' | 'finishCall' | 'retry'> {
+): Pick<Turn, 'progress' | 'respond' | 'startCall' | 'checkTool' | 'finishCall' | 'retry'> {
   function update<T>(apply: (d: Draft, e: Execution) => T) {
     if (signal.aborted) return Promise.resolve(false as const)
     return db.write((d) => {
@@ -38,6 +40,38 @@ export function output(
       if (e.finished || signal.aborted) return false as const
       if (e.record && at(d, d.get('branches', e.owner)).record !== e.record) return false as const
       return apply(d, e)
+    })
+  }
+  // Pi can dispatch a batch in parallel. Keep later calls from the same
+  // plugin pending until the preceding result is durably visible.
+  function waitForEarlier(callId: string) {
+    const record = db.state.get('executions', key).record
+    if (!record || signal.aborted) return
+    function waiting() {
+      const calls = db.state.get('records', record as string).calls ?? []
+      const index = calls.findIndex((call) => call.id === callId)
+      const plugin = calls[index]?.pluginId
+      return (
+        plugin &&
+        calls.some(
+          (call, i) =>
+            i < index &&
+            call.pluginId === plugin &&
+            (call.state === 'pending' || call.state === 'running'),
+        )
+      )
+    }
+    if (!waiting()) return
+    return new Promise<void>((resolve) => {
+      function done() {
+        off()
+        signal.removeEventListener('abort', done)
+        resolve()
+      }
+      const off = db.subscribe(() => {
+        if (!waiting()) done()
+      })
+      signal.addEventListener('abort', done, { once: true })
     })
   }
   return {
@@ -82,7 +116,9 @@ export function output(
         return e.record
       })
     },
-    startCall(callId) {
+    async startCall(callId) {
+      const prior = waitForEarlier(callId)
+      if (prior) await prior
       return update((d, e) => {
         const call = activeCall(d, e, callId)
         requireThat(call.state === 'pending', 'already_started')
@@ -90,13 +126,23 @@ export function output(
         return true
       })
     },
+    checkTool: (id, args) => checkTool(db, options, key, id, args, signal),
     finishCall(callId, outcome) {
-      const value = structuredClone(outcome)
+      const { snapshot, ...value } = structuredClone(outcome)
       return update((d, e) => {
         const call = activeCall(d, e, callId)
-        requireThat(call.state === 'running', 'not_running')
+        // Missing tools and invalid arguments fail during preparation, before
+        // a function has started or a plugin check could be requested.
+        requireThat(
+          call.state === 'running' || (call.state === 'pending' && value.state === 'error'),
+          'not_running',
+        )
         delete call.progress
         Object.assign(call, savePage(d, options, e, call, value))
+        if (call.pluginId && snapshot !== undefined) {
+          checkPluginValue(snapshot)
+          call.snapshot = snapshot
+        }
         return true
       })
     },

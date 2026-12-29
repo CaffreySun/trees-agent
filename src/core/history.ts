@@ -3,6 +3,7 @@ import type { Locale } from '../i18n/types.ts'
 import { sameAttachments, validAttachments } from './attachments.ts'
 import { language } from './language.ts'
 import { type Draft, id, requireThat, type View } from './ledger.ts'
+import { versionAt } from './plugin-state.ts'
 import { validSkillSnapshot } from './skills.ts'
 import type {
   Branch,
@@ -13,7 +14,10 @@ import type {
   Line,
   ManualRange,
   Message,
+  MessagePoint,
+  MessageSource,
   Options,
+  PluginVersion,
   Position,
   Route,
   Selection,
@@ -93,6 +97,11 @@ export function nodes(s: View, tip: string | null) {
   }
   return reverse.reverse()
 }
+// The next node remembers the last local edit at the cut. At the tip, keep
+// the raw pointer so an unfinished response can still acquire tool updates.
+function versionBefore(s: View, pos: Position, next: string | undefined) {
+  return next ? s.get('nodes', next).previousVersion : pos.pluginVersion
+}
 // A reusable reference names only its original interval. Its context is a different, full path.
 export function restrict(d: Draft, range: Interval): Interval {
   const pos = d.get('sources', range.source)
@@ -106,6 +115,7 @@ export function restrict(d: Draft, range: Interval): Interval {
   d.put('sources', source, {
     ...pos,
     tip: range.last,
+    pluginVersion: versionBefore(d, pos, path[end + 1]),
     bounds: { first: range.first, context: pos.bounds?.context ?? range.source },
   })
   return { ...range, source }
@@ -144,17 +154,61 @@ export function history(s: View, selection: Selection): Line[] {
     }
   })
 }
-export function move(d: Draft, b: Branch, tip: string | null, omitted: string[] = []) {
+// Internal host lookup for a user-selected message. A record ID alone is
+// insufficient: the same record can appear on distinct paths and branches.
+export function messageSource(s: View, point: MessagePoint): MessageSource {
+  const { branch, record, source, writer } = point
+  const pos = s.find('sources', source)
+  requireThat(pos && pos.branch === branch && s.find('branches', branch), 'invalid_plugin_source')
+  const line = history(s, { source }).find((r) => r.id === record)
+  requireThat(
+    line && line.kind !== 'omit' && (writer === undefined || writer === line.branch),
+    'invalid_plugin_source',
+  )
+  const text = line.attachment && line.messageId ? s.get('deliveries', line.messageId).text : line.text
+  const execution = line.executionId ? s.get('executions', line.executionId) : undefined
+  let reason: string | undefined
+  if (line.inProgress || line.calls?.some((c) => c.state === 'pending' || c.state === 'running'))
+    reason = 'in_progress'
+  else if (line.truncated) reason = 'output_limit'
+  else if (execution?.error) reason = execution.error
+  else if (line.interrupted) reason = 'execution_failed'
+  else if (!text.trim()) reason = 'empty_message'
+  return {
+    branch,
+    record,
+    source,
+    writer: line.branch,
+    kind: line.kind === 'message' ? (line.from ? 'branch' : 'user') : line.kind,
+    text,
+    complete: !reason,
+    ...(reason && { reason }),
+  }
+}
+export function move(
+  d: Draft,
+  b: Branch,
+  tip: string | null,
+  omitted: string[] = [],
+  pluginVersion?: string,
+) {
   b.tip = tip
   b.source = id()
-  d.put('sources', b.source, { branch: b.id, tip, omitted })
+  d.put('sources', b.source, { branch: b.id, tip, omitted, ...(pluginVersion && { pluginVersion }) })
 }
-export function add(d: Draft, b: Branch, body: Omit<Item, 'id' | 'branch' | 'created'>) {
+export function add(
+  d: Draft,
+  b: Branch,
+  body: Omit<Item, 'id' | 'branch' | 'created'>,
+  replacing?: { before?: string; after?: string },
+) {
   const record = id(),
     node = id()
   d.put('records', record, { ...body, id: record, branch: b.id, created: Date.now() })
-  d.put('nodes', node, { id: node, prev: b.tip, record })
-  move(d, b, node, d.get('sources', b.source).omitted)
+  const current = d.get('sources', b.source)
+  const previousVersion = replacing ? replacing.before : versionAt(d, current)
+  d.put('nodes', node, { id: node, prev: b.tip, record, ...(previousVersion && { previousVersion }) })
+  move(d, b, node, current.omitted, replacing?.after)
   return record
 }
 export function fork(
@@ -163,27 +217,42 @@ export function fork(
   options: Options,
   sender?: Branch,
   locale?: Locale,
+  local?: PluginVersion,
 ): { branchId: string; messageId?: string; to?: string } {
   const { from, task } = request
-  const pos: Position =
-    'start' in from ? { branch: from.start, tip: null, omitted: [] } : position(d, from)
+  const pos: Position = local
+    ? d.get('sources', local.source)
+    : 'start' in from
+      ? { branch: from.start, tip: null, omitted: [] }
+      : position(d, from)
   const parent = d.get('branches', pos.branch)
+  const path = nodes(d, pos.tip)
   const tip = 'start' in from ? null : history(d, from).find((r) => r.id === from.record)?.node
   requireThat(tip !== undefined, 'stale_point')
   const record = tip ? d.get('nodes', tip).record : null
   const branchId = id()
-  const base = 'start' in from ? parent.source : (from.source ?? parent.source)
-  const included = new Set(nodes(d, tip).map((p) => d.get('nodes', p).record))
+  const base = local?.source ?? ('start' in from ? parent.source : (from.source ?? parent.source))
+  const end = tip ? path.indexOf(tip) + 1 : 0
+  const pluginVersion = local?.version ?? (tip ? versionBefore(d, pos, path[end]) : undefined)
+  const included = new Set(path.slice(0, end).map((p) => d.get('nodes', p).record))
   const omitted = pos.omitted.filter((k) => included.has(k.split('/')[0]))
   const whole = d.get('sources', base)
-  const source = !whole.bounds && whole.tip === tip ? base : id()
-  if (source !== base) d.put('sources', source, { branch: parent.id, tip, omitted })
+  const source =
+    !whole.bounds && whole.tip === tip && whole.pluginVersion === pluginVersion ? base : id()
+  if (source !== base)
+    d.put('sources', source, {
+      branch: parent.id,
+      tip,
+      omitted,
+      ...(pluginVersion && { pluginVersion }),
+    })
   const origin = { branch: parent.id, source, record }
   const model = request.model ?? parent.model
   const inherit = model === parent.model
   const b: Branch = {
     id: branchId,
     origin,
+    ...(local && { originVersion: local.version }),
     name:
       request.name?.trim() ||
       translate(locale ?? language(options), 'server.branch.default', {
@@ -196,7 +265,7 @@ export function fork(
     source: '',
     queue: [],
   }
-  move(d, b, tip, omitted)
+  move(d, b, tip, omitted, pluginVersion)
   const active = record ? d.get('records', record).executionId : undefined
   if (active && !d.get('executions', active).finished) b.active = active
   d.put('branches', branchId, b)
@@ -251,20 +320,27 @@ export function replace(
   requireThat(mode === 'omit' || summary?.trim(), 'empty_summary')
   b.tip = d.get('nodes', range.first).prev
   const count = end - start + 1
-  const record = add(d, b, {
-    kind: mode,
-    text: mode === 'omit' ? translate(locale, 'server.omit.notice', { count }) : (summary ?? ''),
-    reference,
-    ...(mode === 'omit' ? { omittedRecords: count } : {}),
-    ...(automatic ? { automatic: true } : {}),
-  })
+  const original = d.get('sources', before)
+  const after = path[end + 1] ? versionBefore(d, original, path[end + 1]) : versionAt(d, original)
+  const record = add(
+    d,
+    b,
+    {
+      kind: mode,
+      text: mode === 'omit' ? translate(locale, 'server.omit.notice', { count }) : (summary ?? ''),
+      reference,
+      ...(mode === 'omit' ? { omittedRecords: count } : {}),
+      ...(automatic ? { automatic: true } : {}),
+    },
+    { before: d.get('nodes', range.first).previousVersion, after },
+  )
   if (end + 1 < path.length) {
     for (const previous of path.slice(end + 1)) {
       const node = id()
-      d.put('nodes', node, { id: node, prev: b.tip, record: d.get('nodes', previous).record })
+      d.put('nodes', node, { ...d.get('nodes', previous), id: node, prev: b.tip })
       b.tip = node
     }
-    move(d, b, b.tip, d.get('sources', before).omitted)
+    move(d, b, b.tip, original.omitted, original.pluginVersion)
   }
   const key = id()
   d.put('replacements', key, {

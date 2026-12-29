@@ -1,6 +1,7 @@
 import { history, move, replace } from './history.ts'
 import { language } from './language.ts'
 import { type Draft, id, requireThat, TreesError, type View } from './ledger.ts'
+import { modelItem } from './plugin-state.ts'
 import { batch, checkTarget, messages, overflow, project, tooLarge } from './queue.ts'
 import type { Branch, Capacity, Interval, Line, Material, Options } from './types.ts'
 
@@ -51,7 +52,7 @@ export function freeOldResults(d: Draft, b: Branch, needsSpace: (records: Line[]
     }
     if (omitted.length > source.omitted.length && !needsSpace(records)) break
   }
-  if (omitted.length !== source.omitted.length) move(d, b, b.tip, omitted)
+  if (omitted.length !== source.omitted.length) move(d, b, b.tip, omitted, source.pluginVersion)
 }
 function notice(record: string, call: string) {
   return (
@@ -61,7 +62,7 @@ function notice(record: string, call: string) {
   )
 }
 export function requestRecords(s: View, source: string) {
-  const lines = retained(history(s, { source }))
+  const lines = retained(history(s, { source }).map(modelItem))
   for (const line of lines) {
     if (line.messageId && line.skills?.length)
       line.skillBodies = s.get('deliveries', line.messageId).skillBodies

@@ -5,6 +5,7 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 ## Unreleased · 未发布
 
 - Import trusted local plugins, choose versions per project and add commands, model tools and workbench views. Review a prepared task in a separate draft before sending it to a branch. (#13)
+- Standalone workbenches can explicitly trust one directory for the current run with `--single-workspace --trust-project`. 独立前台可显式信任本次打开的项目，启用直接命令与已确认的插件。 (#13)
 - 可导入受信任的本机插件，在各项目分别选用版本，扩展命令、模型工具和工作台界面。插件准备的分支任务由用户在独立草稿中核对并发送。(#13)
 
 ## 0.4.13-preview.14 · Preview · 预览版

@@ -198,6 +198,8 @@ Next to the current branch’s message box, choose **+ → MCP resources and pro
 
 Plugins can add commands, model tools, event listeners and workbench views. **Enable only code you trust.** Local code runs as the system user running Trees and can access other directories, credentials, the network and local commands. Custom components run in the workbench page. Project settings control where Trees calls a plugin. The workbench only loads plugins in projects that allow direct local commands.
 
+**Windows and standalone use.** In a directory you have checked, run `trees . --single-workspace --trust-project`. This grants read/write access and direct local commands for this run and loads previously enabled plugins for that project. New plugins still need separate approval. The service does not remember this project trust on exit. Use no other permission flag with it. `--allow-shell` asks before each command and keeps plugins off.
+
 ### Import and enable a plugin
 
 1. Choose **Settings → Plugins → Import plugin**. Enter the absolute path to a file or directory, or an exact package version such as `npm:example@1.2.3`. The shared library works even with no open project. Importing saves a copy without running install scripts or the plugin.

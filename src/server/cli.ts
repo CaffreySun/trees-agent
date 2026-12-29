@@ -31,6 +31,7 @@ function argumentsForCli() {
       'allow-shell': { type: 'boolean' },
       'read-only': { type: 'boolean' },
       'single-workspace': { type: 'boolean' },
+      'trust-project': { type: 'boolean' },
       calls: { type: 'string' },
       parallelism: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
@@ -55,6 +56,7 @@ const helpLines: CliKey[] = [
   'cli.help.option.status',
   'cli.help.option.stop',
   'cli.help.option.single',
+  'cli.help.option.trustProject',
   'cli.help.option.port',
   'cli.help.option.dataDir',
   'cli.help.option.dataDirHint',
@@ -243,6 +245,13 @@ async function main() {
     !values['new-window'] || (!values['no-open'] && !values['single-workspace']),
     'invalid_command',
   )
+  // This opt-in only applies to the single foreground process. It cannot
+  // upgrade the shared workbench or change a remembered permission.
+  if (values['trust-project'])
+    requireThat(
+      values['single-workspace'] && !values['read-only'] && !values.write && !values['allow-shell'],
+      'invalid_single_trust',
+    )
   const access = values['read-only']
     ? 'locked'
     : values.write
@@ -290,7 +299,8 @@ async function main() {
   }
   if (!values['single-workspace'])
     return show(await run(open, data, credentials), values['no-open'], active)
-  const { server, initial } = await startService({ data, open, credentials }, true, () => {})
+  const mode = values['trust-project'] ? 'trusted' : 'single'
+  const { server, initial } = await startService({ data, open, credentials }, mode, () => {})
   requireThat(initial, 'missing_workspace')
   console.log(
     translate(active, 'cli.opened', {

@@ -14,7 +14,7 @@ export default function activate(trees) {
     fields: [{ name: 'text', label: '片段', required: true }],
     async run({ text }, ctx) {
       const result = await ctx.insert(text)
-      return result.inserted ? '已插入草稿' : result.reason ?? '未插入'
+      return result.inserted ? '已插入草稿' : (result.reason ?? '未插入')
     },
   })
 }
@@ -28,23 +28,23 @@ export default function activate(trees) {
 
 登记在入口返回前完成。可只登记一项。完整签名见 [PluginAPI](../../src/sdk/plugins/api.ts) 和[卡片、动作与回执](../../src/protocol/plugins.ts)。
 
-| 目标 | 在入口中登记 | Trees 什么时候调用 |
-| --- | --- | --- |
-| 用户发起操作 | `registerCommand({name, title, description, usage, fields, run})` | 用户确认参数后调用 `run(args, ctx)`。名称省略斜杠。字段支持 `text`、`number` 和带 `options` 的 `select`，可选字段留空时省略 |
-| 供模型选择的工具 | `registerTool({name, description, parameters, execute})` | 参数通过对象 JSON Schema 校验和调用前检查后调用 `execute(args, ctx)`。Trees 给名称加插件前缀。用 `ctx.progress(text)` 报进度，返回 `{text, card?, turn?, error?}`。模型只收到文字回执和成功或错误状态 |
-| 展示与操作 | `registerView({id, slot, title, scope, render, actions})` | `render(ctx)` 按需生成卡片，刷新时也会调用，应保持只读。按钮的 `id` 对应 `actions` 中的处理函数，收到 `(data, ctx)`。命令和动作可返回文字或 `{text, card, view}`，其中 `view` 指向处理后续动作的视图 |
-| 观察事件或否决工具 | `on(event, handler)` | 返回取消订阅函数，事件见下表。异步工作要响应 `trees.signal` 或本次操作的 `ctx.signal` |
+| 目标               | 在入口中登记                                                      | Trees 什么时候调用                                                                                                                                                                                    |
+| ------------------ | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 用户发起操作       | `registerCommand({name, title, description, usage, fields, run})` | 用户确认参数后调用 `run(args, ctx)`。名称省略斜杠。字段支持 `text`、`number` 和带 `options` 的 `select`，可选字段留空时省略                                                                           |
+| 供模型选择的工具   | `registerTool({name, description, parameters, execute})`          | 参数通过对象 JSON Schema 校验和调用前检查后调用 `execute(args, ctx)`。Trees 给名称加插件前缀。用 `ctx.progress(text)` 报进度，返回 `{text, card?, turn?, error?}`。模型只收到文字回执和成功或错误状态 |
+| 展示与操作         | `registerView({id, slot, title, scope, render, actions})`         | `render(ctx)` 按需生成卡片，刷新时也会调用，应保持只读。按钮的 `id` 对应 `actions` 中的处理函数，收到 `(data, ctx)`。命令和动作可返回文字或 `{text, card, view}`，其中 `view` 指向处理后续动作的视图  |
+| 观察事件或否决工具 | `on(event, handler)`                                              | 返回取消订阅函数，事件见下表。异步工作要响应 `trees.signal` 或本次操作的 `ctx.signal`                                                                                                                 |
 
 工具返回的 `card` 是单次快照，`turn` 是该插件的本轮汇总。同一响应可调用多个工具，按各次保留详情。写工具时请只把适合交给模型的内容放进 `text`。头部、面板、卡片和状态不会自动交给模型。
 
 ### 可以订阅哪些事件
 
-| 事件 | 可用信息和返回值 |
-| --- | --- |
-| `beforeTool` | 项目、会话、发起分支、执行和调用标识、工具名、来源与实际参数 `args`。正常返回放行，返回非空字符串拒绝。第一次拒绝或检查抛错后停止派发 |
-| `toolResult` | 结果保存后按同一执行和调用标识取得 `state`，含失败、停止、未执行或结果未知。不附参数和输出，可能只收到结果事件 |
-| `branchCreated` | 新分支、会话及可用的来源、状态版本或共享执行标识 |
-| `deactivate` | 项目实例正在卸载。可在这里或入口返回的清理函数中撤销监听、停止自己启动的服务。不要重复清理同一资源 |
+| 事件            | 可用信息和返回值                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `beforeTool`    | 项目、会话、发起分支、执行和调用标识、工具名、来源与实际参数 `args`。正常返回放行，返回非空字符串拒绝。第一次拒绝或检查抛错后停止派发 |
+| `toolResult`    | 结果保存后按同一执行和调用标识取得 `state`，含失败、停止、未执行或结果未知。不附参数和输出，可能只收到结果事件                        |
+| `branchCreated` | 新分支、会话及可用的来源、状态版本或共享执行标识                                                                                      |
+| `deactivate`    | 项目实例正在卸载。可在这里或入口返回的清理函数中撤销监听、停止自己启动的服务。不要重复清理同一资源                                    |
 
 关闭视图或浏览器不会停止项目实例。停用、重载、换版或关闭项目时，Trees 取消旧实例并等待异步清理，最长五秒。同步死循环会阻塞宿主。回执不明的外部写入应先查原操作，避免重复执行。
 
@@ -52,6 +52,7 @@ export default function activate(trees) {
 
 `slot` 决定入口。项目整页用 `project`，会话标签用 `session`。左栏用 `sessionRow`、`branchRow`。消息用 `message`、`selection`，工具详情和本轮末尾随工具回执的 `card`、`turn` 返回。输入区用 `toolbar`、`above`、`status`，另有会话顶栏 `header` 和右侧 `panel`。项目整页与面板默认按项目取数，会话行按会话取数。分支面板应明确设 `scope: 'branch'`。
 
+- **仅登记命令结果。** 如果按钮只出现在命令的返回卡片上，可用 `slot: 'result'` 登记 `actions`，在命令回执中指定同一个 `view` 标识。默认沿用发起命令的分支。
 - **内置卡片。** 用 `title`、`text`、`items`、`progress` 和 `actions` 提供内容。每行可带 `text`、`detail`、`done` 和自己的操作。按钮可给 `command` 绑定已有命令，`data` 是其参数。关闭命令后该入口不可执行。
 - **自定义组件。** 卡片用 `component` 和可选的 `style` 指向包内独立的浏览器模块和 CSS。把依赖打进模块，避免相对导入。默认导出 `mount(element, options)`，用 `options.data` 绘制，结合 `options.actions` 和 `readOnly` 控制按钮。在用户实际点击或拖放时调用 `options.action(id, data)`。可以返回清理函数或带 `update(options)`、`dispose()` 的对象。窗口内的筛选可放在 `options.state`。保留文字或列表供加载失败时阅读，历史快照只读。
 - **主动刷新。** 视图可以只给 `card` 静态内容，也可用 `trees.publish(id, card, target)` 更新特定目标或用 `trees.withdraw(id, target)` 撤下。项目目标用空对象，会话给 `session`，分支同时给 `session` 和 `branch`。自存数据变更后可用 `trees.refresh()` 触发重新取数。后台更新不会替用户切换页面。

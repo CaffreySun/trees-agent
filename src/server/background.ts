@@ -55,9 +55,10 @@ function sharedSearchPath(home?: string) {
 
 export async function startService(
   { data, open, credentials }: Bootstrap,
-  single: boolean,
+  mode: 'shared' | 'single' | 'trusted',
   verify: () => void,
 ) {
+  const single = mode !== 'shared'
   const keys = new Map(credentials.keys)
   // Text the program generates while working follows the latest browser
   // request; before the first request, the terminal decides.
@@ -74,7 +75,8 @@ export async function startService(
     connections: credentials.connections,
   })
   const target = open.kind === 'open' ? open : undefined
-  const projects = await managedProjects(start, target?.target, target?.access, {
+  const access = mode === 'trusted' ? 'trusted' : target?.access
+  const projects = await managedProjects(start, target?.target, access, {
     single,
     recent: single ? undefined : recentProjects(data, verify),
     workbench: single ? undefined : workbenchState(data, verify),
@@ -122,7 +124,7 @@ async function host({ data, open, credentials }: Bootstrap) {
     }
   }
   try {
-    const running = await startService({ data, open, credentials }, false, dir.verify)
+    const running = await startService({ data, open, credentials }, 'shared', dir.verify)
     server = running.server
     const service = server
     const port = Number(new URL(service.origin).port)

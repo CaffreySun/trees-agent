@@ -32,6 +32,8 @@ const en = {
   'cli.help.option.stop': '  --stop                  Stop the background service and all its projects',
   'cli.help.option.single':
     '  --single-workspace      Standalone foreground service with only the starting project; stop with Ctrl+C',
+  'cli.help.option.trustProject':
+    '  --trust-project         With --single-workspace alone, trust this directory for this run. Allow writes, direct local commands and previously enabled plugins with your system permissions.',
   'cli.help.option.port': '  --port <port>           Reuse the last port by default; 0 picks a new one',
   'cli.help.option.dataDir':
     '  --data-dir <directory>  Separate service, settings and sessions; defaults to ~/.trees and must be outside the project',
@@ -85,6 +87,8 @@ const en = {
   'cli.hint.workspace_required':
     'A project directory is missing. Give its path, or use . for the current directory.',
   'cli.hint.invalid_workspace': 'Choose a project directory that exists.',
+  'cli.hint.invalid_single_trust':
+    'Use --trust-project only with --single-workspace and no other permission flag.',
   'cli.hint.invalid_permissions': 'Choose only one of --read-only, --write or --allow-shell.',
   'cli.hint.invalid_command':
     'Check the option combination. --status and --stop only accept --data-dir as an extra option.',
@@ -164,6 +168,8 @@ const zhCN: Record<CliKey, Message> = {
   'cli.help.option.status': '  --status             查看当前后台、项目与权限',
   'cli.help.option.stop': '  --stop               停止当前后台及其全部项目',
   'cli.help.option.single': '  --single-workspace   独立前台服务，只打开启动项目，按 Ctrl+C 停止',
+  'cli.help.option.trustProject':
+    '  --trust-project      仅用于 --single-workspace。本次信任指定目录，允许写入、直接运行本机命令及已启用的插件，具有当前系统用户的权限。',
   'cli.help.option.port': '  --port <端口>        后台默认优先复用上次端口，0 表示重新分配',
   'cli.help.option.dataDir': '  --data-dir <目录>    独立服务、设置和会话，默认 ~/.trees，须在项目外',
   'cli.help.option.dataDirHint':
@@ -201,6 +207,8 @@ const zhCN: Record<CliKey, Message> = {
   'cli.hint.ENOENT': '找不到目录，请核对项目路径和数据目录。',
   'cli.hint.workspace_required': '缺少项目目录。请写明路径，用 . 表示当前目录。',
   'cli.hint.invalid_workspace': '请指定一个已存在的项目目录。',
+  'cli.hint.invalid_single_trust':
+    '--trust-project 仅可与 --single-workspace 配合使用，且不能同时指定其他权限参数。',
   'cli.hint.invalid_permissions': '只能选择 --read-only、--write、--allow-shell 中的一项。',
   'cli.hint.invalid_command': '请检查命令组合。--status 和 --stop 仅可另加 --data-dir。',
   'cli.hint.unsafe_control_socket': '本地控制入口异常，请检查数据目录的 run/control.sock。',

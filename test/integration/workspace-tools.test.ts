@@ -672,7 +672,7 @@ test('同仓库的 git worktree 可读写，其他仓库、越界链接和受保
   assert.deepEqual(effects, [
     {
       kind: 'write',
-      path: join(realpathSync(wt), 'audit.txt'),
+      path: join(realpathSync.native(wt), 'audit.txt'),
       content: 'audit',
       branch: 'b',
     },

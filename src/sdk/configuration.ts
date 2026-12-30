@@ -161,7 +161,7 @@ export async function openConfiguration(options: Configuration, profiles = conne
   const readOnly = options.readOnly === true
   const allowShell = options.trusted === true && options.allowShell === true
   requireThat(!readOnly || !allowShell, 'invalid_permissions')
-  const home = realpathSync(options.home ?? homedir()),
+  const home = realpathSync.native(options.home ?? homedir()),
     directory = resolve(options.workspace)
   const root = realpathSync.native(directory),
     trusted = options.trusted === true

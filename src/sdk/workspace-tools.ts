@@ -43,10 +43,11 @@ export function inside(root: string, target: string) {
   return diff !== '..' && !diff.startsWith('..' + sep) && !isAbsolute(diff)
 }
 function canonicalPath(target: string) {
-  if (existsSync(target)) return realpathSync(target)
+  // Match the workspace root even when Windows returns an 8.3 name for a parent.
+  if (existsSync(target)) return realpathSync.native(target)
   let parent = dirname(target)
   while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent)
-  return resolve(realpathSync(parent), relative(parent, target))
+  return resolve(realpathSync.native(parent), relative(parent, target))
 }
 // A git worktree of the same repository is part of the authorized repository:
 // agents create worktrees for separate branches, and the shell already reaches
@@ -67,7 +68,7 @@ function gitCommonDirectory(entry: string) {
       const target = readFileSync(common, 'utf8').trim()
       if (target) dir = resolve(dir, target)
     }
-    return realpathSync(dir)
+    return realpathSync.native(dir)
   } catch {
     return undefined
   }
@@ -132,7 +133,7 @@ export function workspaceTools(directory: string, options: Permissions) {
     }
     let current = entry?.isDirectory() ? path : dirname(path)
     while (true) {
-      if (gitCommonDirectory(join(current, '.git')) === repository) return realpathSync(current)
+      if (gitCommonDirectory(join(current, '.git')) === repository) return realpathSync.native(current)
       const parent = dirname(current)
       if (parent === current) return undefined
       current = parent

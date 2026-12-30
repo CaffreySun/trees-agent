@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { constants } from 'node:os'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { delimiter, isAbsolute, join } from 'node:path'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import type { ToolOutput } from '../core/runtime-tool.ts'
 
@@ -46,16 +46,17 @@ export async function runBash(root: string, command: string, options: BashOption
   const script = windows
     ? 'printf "%s:%s\\n" "$$" "$(< /proc/$$/pgid)" && IFS= read -r -d "" trees_command && eval -- "$trees_command"'
     : command
+  const env = {
+    PATH: options.commandSearchPath ?? process.env.PATH,
+    LANG: process.env.LANG ?? 'en_US.UTF-8',
+    HOME: process.env.HOME,
+    TMPDIR: process.env.TMPDIR,
+  }
   const child = spawn(bash, ['--noprofile', '--norc', '-c', script], {
     cwd: root,
     windowsHide: true,
     detached: !windows,
-    env: {
-      PATH: options.commandSearchPath ?? process.env.PATH,
-      LANG: process.env.LANG ?? 'en_US.UTF-8',
-      HOME: process.env.HOME,
-      TMPDIR: process.env.TMPDIR,
-    },
+    env,
   })
   const max = options.maxOutputBytes ?? 2 * 1024 * 1024
   const chunks: Buffer[] = []
@@ -100,33 +101,20 @@ export async function runBash(root: string, command: string, options: BashOption
   child.stdin.on('error', () => {})
   if (!windows) child.stdin.end()
 
-  function stopWindowsTree() {
-    if (child.exitCode !== null || child.signalCode !== null) return
-    const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
-    execFile(
-      taskkill,
-      ['/pid', String(child.pid), '/t', '/f'],
-      { windowsHide: true, timeout: 5000 },
-      (error) => {
-        if (error) child.kill()
-      },
-    )
-  }
   function stop() {
     if (stopping || !child.pid) return
     stopping = true
     if (windows) {
       if (child.exitCode !== null || child.signalCode !== null) return
-      if (!group) {
-        child.stdin.end()
-        return stopWindowsTree()
-      }
+      // Before the handshake, EOF alone cancels the pending read.
+      if (!group) return child.stdin.end()
       // taskkill /T can end the foreground command first, letting Bash run
-      // the next command. Signal the isolated group via the same Git install.
-      const kill = join(dirname(bash), '..', 'usr', 'bin', 'kill.exe')
-      execFile(kill, ['-KILL', '--', '-' + group], { windowsHide: true, timeout: 5000 }, (error) => {
-        if (error) stopWindowsTree()
-      })
+      // the next command. Use the same Bash's builtin to signal the whole group.
+      execFile(
+        bash,
+        ['--noprofile', '--norc', '-c', 'builtin kill -KILL -- "-$1"', 'trees-stop', String(group)],
+        { env, windowsHide: true, timeout: 5000 },
+      )
     } else {
       try {
         process.kill(-child.pid, 'SIGKILL')

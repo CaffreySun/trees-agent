@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { constants } from 'node:os'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import type { ToolOutput } from '../core/runtime-tool.ts'
 
@@ -42,8 +42,11 @@ export async function runBash(root: string, command: string, options: BashOption
   signal?.throwIfAborted()
   // The Git for Windows launcher has a command-line length limit. Pass the
   // entire approved script as data, and run it only once the delimiter arrives.
-  const script = windows ? 'IFS= read -r -d "" trees_command && eval -- "$trees_command"' : command
-  const child = spawn(bashPath(), ['--noprofile', '--norc', '-c', script], {
+  const bash = bashPath()
+  const script = windows
+    ? 'printf "%s:%s\\n" "$$" "$(< /proc/$$/pgid)" && IFS= read -r -d "" trees_command && eval -- "$trees_command"'
+    : command
+  const child = spawn(bash, ['--noprofile', '--norc', '-c', script], {
     cwd: root,
     windowsHide: true,
     detached: !windows,
@@ -74,26 +77,56 @@ export async function runBash(root: string, command: string, options: BashOption
       })
     }
   }
-  child.stdout.on('data', collect)
+  let stopping = false
+  let group: number | undefined
+  let greeting = ''
+  // Git for Windows starts a launcher, then a Bash with its own MSYS process
+  // group. Only trust the group leader before sending any user script.
+  child.stdout.on('data', (data: Buffer) => {
+    if (!windows || group) return collect(data)
+    if (stopping || child.stdin.writableEnded) return
+    greeting += data.toString('utf8')
+    if (!greeting.includes('\n') && greeting.length < 32) return
+    const match = /^([1-9]\d{0,8}):\1\r?\n$/.exec(greeting)
+    if (!match || Number(match[1]) < 2) {
+      child.stdin.end()
+      return
+    }
+    group = Number(match[1])
+    child.stdin.end(command + '\0')
+  })
   child.stderr.on('data', collect)
   // Early shell termination can close the pipe before the write completes.
   child.stdin.on('error', () => {})
-  child.stdin.end(windows ? command + '\0' : undefined)
-  let stopping = false
+  if (!windows) child.stdin.end()
+
+  function stopWindowsTree() {
+    if (child.exitCode !== null || child.signalCode !== null) return
+    const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
+    execFile(
+      taskkill,
+      ['/pid', String(child.pid), '/t', '/f'],
+      { windowsHide: true, timeout: 5000 },
+      (error) => {
+        if (error) child.kill()
+      },
+    )
+  }
   function stop() {
     if (stopping || !child.pid) return
     stopping = true
     if (windows) {
       if (child.exitCode !== null || child.signalCode !== null) return
-      const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
-      execFile(
-        taskkill,
-        ['/pid', String(child.pid), '/t', '/f'],
-        { windowsHide: true, timeout: 5000 },
-        (error) => {
-          if (error) child.kill()
-        },
-      )
+      if (!group) {
+        child.stdin.end()
+        return stopWindowsTree()
+      }
+      // taskkill /T can end the foreground command first, letting Bash run
+      // the next command. Signal the isolated group via the same Git install.
+      const kill = join(dirname(bash), '..', 'usr', 'bin', 'kill.exe')
+      execFile(kill, ['-KILL', '--', '-' + group], { windowsHide: true, timeout: 5000 }, (error) => {
+        if (error) stopWindowsTree()
+      })
     } else {
       try {
         process.kill(-child.pid, 'SIGKILL')
@@ -128,6 +161,7 @@ export async function runBash(root: string, command: string, options: BashOption
     'command_timeout',
     'Bash timed out after ' + timeout + 's. Check for partial effects.',
   )
+  requireThat(!windows || group, 'bash_unavailable', 'Git Bash did not start an isolated process group')
   const exitCode =
     child.exitCode ?? (child.signalCode ? 128 + (constants.signals[child.signalCode] ?? 0) : 1)
   const status = (truncated ? '\n[超出保存上限，剩余输出未保存]' : '') + '\n[退出码 ' + exitCode + ']'

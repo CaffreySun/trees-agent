@@ -302,15 +302,7 @@ async function main() {
   const mode = values['trust-project'] ? 'trusted' : 'single'
   const { server, initial } = await startService({ data, open, credentials }, mode, () => {})
   requireThat(initial, 'missing_workspace')
-  console.log(
-    translate(active, 'cli.opened', {
-      directory: open.target.directory,
-      access: accessLabel(initial.access, active),
-    }),
-  )
-  link(server.openUrl, active)
-  console.log(translate(active, process.stdin.isTTY ? 'cli.single.footerTty' : 'cli.single.footer'))
-  if (process.stdin.isTTY) process.stdin.on('data', () => console.log(server.issue()))
+  // A terminal can send Ctrl+C as soon as it receives the startup message.
   const stop = async () => {
     process.stdin.pause()
     try {
@@ -322,6 +314,15 @@ async function main() {
   }
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
+  console.log(
+    translate(active, 'cli.opened', {
+      directory: open.target.directory,
+      access: accessLabel(initial.access, active),
+    }),
+  )
+  link(server.openUrl, active)
+  console.log(translate(active, process.stdin.isTTY ? 'cli.single.footerTty' : 'cli.single.footer'))
+  if (process.stdin.isTTY) process.stdin.on('data', () => console.log(server.issue()))
 }
 export async function postinstall() {
   const { upgrade } = await import('./upgrade.ts')

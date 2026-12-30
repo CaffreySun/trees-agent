@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { type TestContext, test } from 'node:test'
 import { openConfiguration } from '../../src/sdk/configuration.ts'
 import { fixture } from '../support/completions.ts'
+import { type FileLink, linkDirectory, linkFile } from '../support/links.ts'
 
 test('只允许项目选择已授权的模型，指令和技能保留来源与版本，连接凭据不进入视图', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'trees-settings-')),
@@ -156,8 +157,12 @@ test('先核对所有连接和完整目标，再取真正需要的凭据。失�
   assert.equal(stored.connection('a').apiKey, 'test-one')
 })
 
-test('数据区不能充当项目，项目指令、技能和默认模型不能从链接读取其他文件', async (t) => {
-  const { symlinkSync, linkSync, unlinkSync } = await import('node:fs')
+test('数据区不能充当项目，项目指令、技能和默认模型不能从链接读取其他文件', (t) =>
+  checkControlLinks(t, 'hard'))
+test('项目指令、技能、默认模型和全局配置拒绝文件符号链接', (t) => checkControlLinks(t, 'symbolic'))
+
+async function checkControlLinks(t: TestContext, kind: FileLink) {
+  const { unlinkSync } = await import('node:fs')
   const home = mkdtempSync(join(tmpdir(), 'trees-controls-')),
     workspace = join(home, 'work'),
     dataDir = join(home, 'data')
@@ -175,15 +180,14 @@ test('数据区不能充当项目，项目指令、技能和默认模型不能�
   for (const name of ['AGENTS.md', '.agents/skills/task/SKILL.md', '.trees/settings.json']) {
     const path = join(workspace, name)
     mkdirSync(join(path, '..'), { recursive: true })
-    for (const link of [symlinkSync, linkSync]) {
-      link(secret, path)
-      assert.throws(() => c.view(), /unsafe_control_file|outside_workspace/)
-      unlinkSync(path)
-    }
+    if (!linkFile(t, kind, secret, path)) return
+    assert.throws(() => c.view(), /unsafe_control_file|outside_workspace/)
+    unlinkSync(path)
   }
-  symlinkSync(secret, join(dataDir, 'settings.json'))
+  if (!linkFile(t, kind, secret, join(dataDir, 'settings.json'))) return
   await assert.rejects(openConfiguration(config), /unsafe_control_file/)
-})
+  assert.equal(readFileSync(secret, 'utf8'), 'private')
+}
 
 test('一次授权同服务多个模型，增补、换钥和清除仅影响这一组，重启保留模型不保存密钥', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'trees-presets-')),
@@ -244,13 +248,13 @@ test('一次授权同服务多个模型，增补、换钥和清除仅影响这�
 })
 
 test('在任何建目录和读取密钥动作之前检查数据目录的实际位置，并拒绝用敏感目录作为工作区', async (t) => {
-  const { symlinkSync, existsSync, renameSync } = await import('node:fs')
+  const { existsSync, renameSync } = await import('node:fs')
   const home = mkdtempSync(join(tmpdir(), 'trees-roots-')),
     workspace = join(home, 'project')
   t.after(() => rmSync(home, { recursive: true, force: true }))
   mkdirSync(workspace)
   const alias = join(home, 'alias')
-  symlinkSync(workspace, alias)
+  linkDirectory(workspace, alias)
   const options = { home, workspace, trusted: true, readOnly: true }
   await assert.rejects(
     openConfiguration({ ...options, dataDir: join(alias, 'should-not-exist') }),
@@ -271,14 +275,14 @@ test('在任何建目录和读取密钥动作之前检查数据目录的实际�
     chmodSync(target, 0o700)
   }
   const workspaceData = join(home, 'data')
-  symlinkSync(target, workspaceData)
+  linkDirectory(target, workspaceData)
   await assert.rejects(
     openConfiguration({ ...options, dataDir: workspaceData }),
     /unsafe_data_directory/,
   )
   const c = await openConfiguration(options)
   renameSync(join(home, '.trees'), join(home, 'original'))
-  symlinkSync(target, join(home, '.trees'))
+  linkDirectory(target, join(home, '.trees'))
   const profile = { ...fixture, id: 'do-not-write' }
   assert.throws(() => c.addConnection(profile, true), /unsafe_data_directory/)
   assert.equal(existsSync(join(target, 'settings.json')), false)

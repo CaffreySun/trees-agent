@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { type TestContext, test } from 'node:test'
 import { openTrees } from '../../src/sdk/index.ts'
 import { serve } from '../../src/server/http.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
+import { type FileLink, linkFile } from '../support/links.ts'
 
 test('回环 HTTP 核对一次性凭据、来源、实例、服务端事件、只读重连和重启', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'trees-service-')),
@@ -197,30 +198,35 @@ test('主动断开立即废止本令牌和事件流，其他配对独立，过�
   assert.equal((await call('workspaces', two)).status, 403)
 })
 
-test('每个服务只返回启动时读入的工作台文件，拒绝链接和额外构建产物', async (t) => {
+test('每个服务只返回启动时读入的工作台文件，拒绝链接和额外构建产物', (t) => checkWebLinks(t, 'hard'))
+test('工作台静态样式与图标拒绝文件符号链接', (t) => checkWebLinks(t, 'symbolic'))
+
+async function checkWebLinks(t: TestContext, kind: FileLink) {
   const home = mkdtempSync(join(tmpdir(), 'trees-web-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
   const workspace = join(home, 'project')
   const webRoot = join(workspace, 'web')
   mkdirSync(webRoot, { recursive: true })
   writeFileSync(join(webRoot, 'index.html'), 'public')
   writeFileSync(join(webRoot, 'app.js'), 'initial')
-  const other = join(home, 'other')
-  writeFileSync(other, 'private')
-  symlinkSync(other, join(webRoot, 'app.css'))
-  linkSync(other, join(webRoot, 'icon.svg'))
+  for (const name of ['app.css', 'icon.svg']) {
+    const other = join(home, 'private-' + name)
+    writeFileSync(other, 'private')
+    if (!linkFile(t, kind, other, join(webRoot, name))) return
+  }
   writeFileSync(join(webRoot, 'app.js.map'), 'internal')
   const server = await serve(await openTrees({ home, workspace, trusted: true }), { webRoot })
-  t.after(async () => {
+  try {
+    const get = (path: string) => fetch(server.origin + path)
+    writeFileSync(join(webRoot, 'app.js'), 'changed')
+    assert.equal(await (await get('/')).text(), 'public')
+    const script = await get('/app.js')
+    assert.match(script.headers.get('content-type') ?? '', /javascript/)
+    assert.equal(await script.text(), 'initial')
+    for (const file of ['app.css', 'icon.svg', 'app.js.map', 'App.js']) {
+      assert.equal((await get('/' + file)).status, 404)
+    }
+  } finally {
     await server.close()
-    rmSync(home, { recursive: true, force: true })
-  })
-  const get = (path: string) => fetch(server.origin + path)
-  writeFileSync(join(webRoot, 'app.js'), 'changed')
-  assert.equal(await (await get('/')).text(), 'public')
-  const script = await get('/app.js')
-  assert.match(script.headers.get('content-type') ?? '', /javascript/)
-  assert.equal(await script.text(), 'initial')
-  for (const file of ['app.css', 'icon.svg', 'app.js.map', 'App.js']) {
-    assert.equal((await get('/' + file)).status, 404)
   }
-})
+}

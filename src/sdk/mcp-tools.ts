@@ -1,6 +1,6 @@
-import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { Turn } from '../core/index.ts'
 import { requireThat, TreesError } from '../core/ledger.ts'
+import type { RuntimeTool, ToolDeclaration, ToolOutput } from '../core/runtime-tool.ts'
 import { type Locale, type MessageKey, translate } from '../i18n/index.ts'
 import type { ApproveCommand } from '../policy/project-access.ts'
 import type { McpPolicy, McpToolSummary } from '../protocol/mcp.ts'
@@ -9,7 +9,7 @@ import type { McpClient, McpTool } from './mcp-client.ts'
 // Keep external schemas as untrusted tool results, never as executable validators or
 // system instructions. A pair of fixed names works even for duplicate or long tool names.
 const server = { type: 'string', minLength: 1 }
-export const mcpSchemas = [
+export const mcpSchemas: ToolDeclaration[] = [
   {
     name: 'mcp_list_tools',
     description:
@@ -79,7 +79,7 @@ export function reviewTools(server: string, tools: (McpTool & McpToolSummary)[])
   return summary
 }
 
-function result(text: string, isError = false, truncated = false) {
+function result(text: string, isError = false, truncated = false): ToolOutput {
   return { content: [{ type: 'text' as const, text }], details: { truncated }, isError }
 }
 
@@ -89,7 +89,7 @@ export function mcpTools(
   approve: ApproveCommand,
   currentProject: () => boolean,
   locale: () => Locale,
-): (AgentTool & { deferredCheck?: boolean })[] {
+): RuntimeTool[] {
   if (!servers.length) return []
   const fail = (key: MessageKey) => result(translate(locale(), key), true)
   const { branch, sessionId } = io
@@ -188,7 +188,7 @@ export function mcpTools(
         if (current.aborted) return fail('server.mcp.unavailable')
         if (!allowed) return fail('server.mcp.denied')
         if (!currentProject()) return fail('server.mcp.unavailable')
-        await io.checkTool?.(callId, input as Record<string, unknown>)
+        await io.checkTool?.(callId, input)
         if (current.aborted || !currentProject()) return fail('server.mcp.unavailable')
         // The lease is for this exact connection, not a new server registered under the same name.
         const call = AbortSignal.any([current, AbortSignal.timeout(60_000)])

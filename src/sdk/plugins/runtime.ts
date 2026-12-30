@@ -1,7 +1,7 @@
-import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { interruptible } from '../../core/async.ts'
 import type { CoreEvent, ToolCheck, Turn } from '../../core/index.ts'
 import { requireThat, TreesError } from '../../core/ledger.ts'
+import type { RuntimeTool, ToolDeclaration } from '../../core/runtime-tool.ts'
 import type {
   PluginAction,
   PluginSnapshot,
@@ -211,82 +211,80 @@ export function pluginRuntime(host: PluginServices) {
       ? interaction.run(input, ext.instance.signal, start)
       : start(noWindow, ext.instance.signal)
   }
-  function schemas() {
-    return all()
-      .filter((e) => e.instance.tools)
-      .flatMap((ext) =>
-        [...ext.tools.values()].map((tool) => ({
-          name: ext.prefix + tool.name,
-          description: tool.description,
-          parameters: structuredClone(tool.parameters),
-        })),
-      )
-  }
-  function tools(io: Turn): AgentTool[] {
-    const result: (AgentTool & { pluginId: string; deferredCheck: true })[] = []
+  function* enabledTools() {
     for (const ext of all()) {
-      const instance = ext.instance
-      if (!instance.tools) continue
+      if (!ext.instance.tools) continue
       for (const tool of ext.tools.values()) {
-        result.push({
+        const declaration: ToolDeclaration = {
           name: ext.prefix + tool.name,
-          label: instance.name,
           description: tool.description,
           parameters: structuredClone(tool.parameters),
-          pluginId: instance.id,
-          deferredCheck: true,
-          async execute(callId, args, callSignal) {
-            const signal = AbortSignal.any([
-              instance.signal,
-              io.signal,
-              ...(callSignal ? [callSignal] : []),
-            ])
-            const check = () => {
-              ext.check()
-              signal.throwIfAborted()
-              requireThat(instance.tools, 'plugin_disabled')
-            }
-            const target = { branch: io.branch, session: io.sessionId }
-            const answer = await work.run(instance.instance, target, signal, async () => {
-              check()
-              requireThat(io.sessionId && !ctx.validate(target), 'archived')
-              const input = args as Record<string, unknown>
-              await io.checkTool?.(callId, input)
-              check()
-              const base = await ctx.view(ext, target, signal)
-              const ids = { callId, executionId: io.executionId }
-              const context = ctx.change(ext, base, check, ids)
-              return tool.execute(structuredClone(input), {
-                ...context,
-                ...ids,
-                progress(text) {
-                  check()
-                  return io.progress(callId, text)
-                },
-              })
-            })
-            check()
-            requireThat(typeof answer.text === 'string', 'invalid_plugin_result')
-            const snapshot: PluginSnapshot | undefined =
-              answer.card || answer.turn
-                ? {
-                    pluginId: instance.id,
-                    version: instance.version,
-                    name: instance.name,
-                    card: answer.card ?? { text: answer.text },
-                    turn: answer.turn,
-                  }
-                : undefined
-            return {
-              content: [{ type: 'text', text: answer.text }],
-              isError: !!answer.error,
-              details: { snapshot: structuredClone(snapshot) },
-            }
-          },
-        })
+        }
+        yield { ext, tool, declaration }
       }
     }
-    return result
+  }
+  function schemas() {
+    return Array.from(enabledTools(), ({ declaration }) => declaration)
+  }
+  function tools(io: Turn): RuntimeTool[] {
+    return Array.from(enabledTools(), ({ ext, tool, declaration }): RuntimeTool => {
+      const instance = ext.instance
+      return {
+        ...declaration,
+        label: instance.name,
+        pluginId: instance.id,
+        deferredCheck: true,
+        async execute(callId, input, callSignal) {
+          const signal = AbortSignal.any([
+            instance.signal,
+            io.signal,
+            ...(callSignal ? [callSignal] : []),
+          ])
+          const check = () => {
+            ext.check()
+            signal.throwIfAborted()
+            requireThat(instance.tools, 'plugin_disabled')
+          }
+          const target = { branch: io.branch, session: io.sessionId }
+          const answer = await work.run(instance.instance, target, signal, async () => {
+            check()
+            requireThat(io.sessionId && !ctx.validate(target), 'archived')
+            await io.checkTool?.(callId, input)
+            check()
+            const base = await ctx.view(ext, target, signal)
+            check()
+            const ids = { callId, executionId: io.executionId }
+            const context = ctx.change(ext, base, check, ids)
+            return tool.execute(structuredClone(input), {
+              ...context,
+              ...ids,
+              progress(text) {
+                check()
+                return io.progress(callId, text)
+              },
+            })
+          })
+          check()
+          requireThat(typeof answer.text === 'string', 'invalid_plugin_result')
+          const snapshot: PluginSnapshot | undefined =
+            answer.card || answer.turn
+              ? {
+                  pluginId: instance.id,
+                  version: instance.version,
+                  name: instance.name,
+                  card: answer.card ?? { text: answer.text },
+                  turn: answer.turn,
+                }
+              : undefined
+          return {
+            content: [{ type: 'text', text: answer.text }],
+            isError: !!answer.error,
+            details: { snapshot: structuredClone(snapshot) },
+          }
+        },
+      }
+    })
   }
   return {
     activate,

@@ -188,6 +188,8 @@ export function schedule(db: Ledger, options: Options) {
       if (streak) streaks.set(branch, streak)
       else streaks.delete(branch)
     } catch (e) {
+      // A failed save can interrupt a batch while sibling tools are still awaiting permission.
+      controller.abort()
       await db.write((d) => finish(d, key, e instanceof TreesError ? e.code : 'execution_failed'))
     } finally {
       controllers.delete(key)

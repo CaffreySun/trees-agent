@@ -92,6 +92,21 @@ async function workbench(
   assert.equal(service.exitCode, 0, diagnostic)
 }
 
+test('模型接入保留 pi-ai，直接和间接依赖均不再引入旧 Agent 运行时和工具包', () => {
+  const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
+  const { packages } = JSON.parse(readFileSync('package-lock.json', 'utf8'))
+  const ai = '@earendil-works/pi-ai'
+  assert.ok(manifest.devDependencies[ai])
+  assert.equal(packages['node_modules/' + ai].version, manifest.devDependencies[ai])
+  for (const name of ['@earendil-works/pi-agent-core', '@earendil-works/pi-coding-agent']) {
+    assert.ok(!JSON.stringify(manifest).includes(name), name)
+    assert.deepEqual(
+      Object.keys(packages).filter((path) => path.endsWith('node_modules/' + name)),
+      [],
+    )
+  }
+})
+
 test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据', { timeout: 90_000 }, async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'trees-package-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
@@ -402,7 +417,8 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     }
   })
   const notice = readFileSync(join(dirname(realpathSync(bin)), '..', 'THIRD-PARTY-NOTICES.txt'), 'utf8')
-  assert.match(notice, /@earendil-works\/pi-agent-core@/)
+  assert.match(notice, /^@earendil-works\/pi-ai@/m)
+  assert.doesNotMatch(notice, /^@earendil-works\/pi-(?:agent-core|coding-agent)@/m)
   assert.match(notice, /lucide-react@/)
   const project = join(home, '试用 项目')
   mkdirSync(project)

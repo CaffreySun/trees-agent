@@ -4,7 +4,6 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-// Already pinned in the npm ci tree used by the workbench.
 import { parse } from 'yaml'
 
 const read = (path) => readFileSync(path, 'utf8')

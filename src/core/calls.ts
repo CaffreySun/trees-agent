@@ -42,38 +42,6 @@ export function output(
       return apply(d, e)
     })
   }
-  // Pi can dispatch a batch in parallel. Keep later calls from the same
-  // plugin pending until the preceding result is durably visible.
-  function waitForEarlier(callId: string) {
-    const record = db.state.get('executions', key).record
-    if (!record || signal.aborted) return
-    const waiting = () => {
-      const calls = db.state.get('records', record).calls ?? []
-      const index = calls.findIndex((call) => call.id === callId)
-      const plugin = calls[index]?.pluginId
-      return (
-        plugin &&
-        calls.some(
-          (call, i) =>
-            i < index &&
-            call.pluginId === plugin &&
-            (call.state === 'pending' || call.state === 'running'),
-        )
-      )
-    }
-    if (!waiting()) return
-    return new Promise<void>((resolve) => {
-      function done() {
-        off()
-        signal.removeEventListener('abort', done)
-        resolve()
-      }
-      const off = db.subscribe(() => {
-        if (!waiting()) done()
-      })
-      signal.addEventListener('abort', done, { once: true })
-    })
-  }
   return {
     retry(waiting) {
       return update((d) => {
@@ -116,14 +84,12 @@ export function output(
         return e.record
       })
     },
-    async startCall(callId, needsCheck) {
-      const prior = waitForEarlier(callId)
-      if (prior) await prior
+    startCall(callId, needsCheck) {
       return update((d, e) => {
         const call = activeCall(d, e, callId)
         requireThat(call.state === 'pending', 'already_started')
         call.state = 'running'
-        if (needsCheck && options.beforeTool) call.checking = true
+        if (needsCheck) call.checking = true
         return true
       })
     },

@@ -132,11 +132,11 @@ test('重试等待可取消，额度和参数错误不会重试，切换密钥�
         { status, headers: mode === 'long' ? { 'Retry-After': '301' } : {} },
       )
     })
-    let key = fixture.apiKey
+    const connection = { ...fixture }
     const tree = await createTreesCore({
       model: 'm',
       ...createPi({
-        connection: () => ({ ...fixture, apiKey: key }),
+        connection: () => connection,
         fetch: f.fetch,
         retry: () => ({ count: 1, interval: 1 }),
       }),
@@ -150,7 +150,7 @@ test('重试等待可取消，额度和参数错误不会重试，切换密钥�
         assert.equal((await tree.snapshot()).branches[0].retry?.attempt, 1)
         if (mode === 'cancel')
           await tree.control({ branch, kind: 'stop', guard: await tree.guard(branch, 'stop') })
-        else key = 'fake-replacement'
+        else connection.apiKey = 'fake-replacement'
       }
       await tree.idle()
       const state = (await tree.snapshot()).branches[0]
@@ -168,7 +168,7 @@ test('重试等待可取消，额度和参数错误不会重试，切换密钥�
   }
 })
 
-test('Pi 用真实流解析和单轮循环，按协议传工具结果和调用编号', async () => {
+test('pi-ai 解析真实流，Trees 执行单轮，按协议传工具结果和调用编号', async () => {
   const f = capture((_, i) =>
     i === 0 ? frames('我来查', [{ name: 'check', args: { name: '根目录' } }]) : frames('核对完成'),
   )
@@ -214,7 +214,7 @@ test('Pi 用真实流解析和单轮循环，按协议传工具结果和调用�
   await tree.close()
 })
 
-test('Pi 参数截断、断流、服务拒绝均不执行工具或重试，不在记录中暴露凭据', async () => {
+test('参数截断、断流、服务拒绝均不执行工具或重试，不在记录中暴露凭据', async () => {
   for (const reason of ['length', null, 'denied']) {
     let ran = 0
     const f = capture(() =>
@@ -342,7 +342,7 @@ test('独立摘要只发一次纯文本请求，不携带项目指令、工具�
   assert.match(summary, /language preferences/)
 })
 
-test('Pi 提供八个原生会话树工具，只接收经本次执行绑定的调用', async () => {
+test('Trees 提供八个原生会话树工具，只接收经本次执行绑定的调用', async () => {
   const f = capture((_, i) =>
     i === 0
       ? frames('', [{ name: 'fork_trees_branch', args: { from: { response: 'this' }, name: '备选' } }])
@@ -470,7 +470,7 @@ test('并发名额限制实际请求，父响应交给工具时释放名额供�
   await tree.close()
 })
 
-test('Pi 空历史也超过本地输入字节预算时可按序恢复，不能把未知窗口当作超限', async () => {
+test('空历史也超过本地输入字节预算时可按序恢复，不能把未知窗口当作超限', async () => {
   let to = ''
   const source = '约束'.repeat(4500)
   const f = capture((_, i) =>

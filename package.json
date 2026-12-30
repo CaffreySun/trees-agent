@@ -66,17 +66,9 @@
     "prepack": "npm run build",
     "test:package": "node --test test/package/install.test.ts"
   },
-  "overrides": {
-    "@earendil-works/pi-coding-agent@1.10.0": {
-      "minimatch": "11.0.25",
-      "semver": "7.8.6"
-    }
-  },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
-    "@earendil-works/pi-agent-core": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-coding-agent": "1.10.0",
     "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "24.19.5",
     "@types/react": "19.3.3",
@@ -92,6 +84,7 @@
     "remark-gfm": "4.0.1",
     "smol-toml": "1.9.1",
     "typescript": "7.0.2",
+    "yaml": "2.9.0",
     "zod": "4.6.7"
   }
 }

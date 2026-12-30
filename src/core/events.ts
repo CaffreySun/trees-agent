@@ -26,7 +26,6 @@ export async function checkTool(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted()
-  if (!options.beforeTool) return
   const e = db.state.get('executions', executionId)
   const record = e.record
   const call = record && db.state.get('records', record).calls?.find((c) => c.id === callId)
@@ -34,7 +33,7 @@ export async function checkTool(
   let reason: string | undefined
   try {
     reason =
-      (await options.beforeTool(
+      (await options.beforeTool?.(
         { ...identity(db.sessionId, e, call), args: structuredClone(args) },
         signal,
       )) ?? undefined

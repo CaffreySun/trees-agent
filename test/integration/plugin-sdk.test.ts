@@ -13,12 +13,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import type { PluginAction, PluginStep } from '../../src/protocol/plugins.ts'
-import { type App, openTrees } from '../../src/sdk/index.ts'
+import { type App, type AppOptions, openTrees } from '../../src/sdk/index.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
+import { books } from '../support/mcp.ts'
 
 async function environment(
   t: TestContext,
   reply: Parameters<typeof capture>[0] = () => frames('Answer'),
+  permissions: Pick<AppOptions, 'allowShell' | 'approveCommand'> = {},
 ) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-extensions-')))
   const workspace = join(home, 'lake')
@@ -29,6 +31,7 @@ async function environment(
     workspace,
     trusted: true,
     plugins: true,
+    ...permissions,
     connections: [{ id: 'A', ...fixture }],
     fetch: provider.fetch,
   }
@@ -45,6 +48,7 @@ async function environment(
  trees.on('beforeTool',e=>{
    events.push([e.name,e.source,e.executionId,e.callId,Object.keys(e.args)])
    if(e.name==='write')return 'local policy'
+   if(e.name==='mcp_call_tool' && e.args.arguments.id==='review')return 'review policy'
  })
  trees.on('toolResult',e=>events.push([e.name,e.state,e.executionId,e.callId,'args' in e]))
  trees.on('branchCreated',e=>events.push(['branch',e.branch,e.origin]))
@@ -264,6 +268,127 @@ test('任务草稿仅返回交接结果，确认生成只发送所选文字，�
   await assert.rejects(reply(waiting.requestId, previous.token, true), { code: 'stale_plugin' })
   assert.equal(provider.packets.length, 1)
   await s.release()
+})
+
+test('逐条确认命令时不加载插件，拒绝命令不阻塞同批的文件读取', async (t) => {
+  const command = 'echo unexpected > unexpected.txt'
+  const approvals: string[] = []
+  const { app, workspace, provider } = await environment(
+    t,
+    (_, n) =>
+      n
+        ? frames('done')
+        : frames('', [
+            { id: 'cmd', name: 'bash', args: { command } },
+            { id: 'file', name: 'read', args: { path: 'note.txt' } },
+          ]),
+    {
+      allowShell: true,
+      async approveCommand(request) {
+        approvals.push(request.command)
+        return false
+      },
+    },
+  )
+  assert.equal(app.plugins.view().allowed, false)
+  writeFileSync(join(workspace, 'note.txt'), 'local note')
+  const session = await app.sessions.create({ name: '逐条审批' })
+  const branch = session.initialBranchId
+  await session.send({ to: branch, text: '检查' })
+  await session.idle()
+  assert.deepEqual(approvals, [command])
+  assert.equal(existsSync(join(workspace, 'unexpected.txt')), false)
+  const [, line] = await session.history({ current: branch })
+  assert.deepEqual(
+    line.calls?.map((c) => [c.id, c.state]),
+    [
+      ['cmd', 'error'],
+      ['file', 'done'],
+    ],
+  )
+  assert.equal(line.calls?.[1].text, 'local note')
+  assert.equal(provider.packets.length, 2)
+  await session.release()
+})
+
+test('同批 MCP 中用户拒绝的调用跳过插件检查，插件拒绝已批准的调用，读取仍返回', async (t) => {
+  const remote = await books(t, () => 'unexpected')
+  const server = 'bookcase'
+  const calls = ['user', 'review'].map((id) => ({
+    id,
+    name: 'mcp_call_tool',
+    args: { server, tool: 'read', arguments: { id } },
+  }))
+  const { app, source, workspace, provider } = await environment(
+    t,
+    (_, n) =>
+      n
+        ? frames('done')
+        : frames('', [...calls, { id: 'file', name: 'read', args: { path: 'note.txt' } }]),
+    { allowShell: true },
+  )
+  writeFileSync(join(workspace, 'note.txt'), 'local note')
+  await enable(app, source)
+  const { servers } = await app.mcp.change({
+    kind: 'add',
+    confirmed: true,
+    config: { name: server, transport: 'http', url: remote.url },
+  })
+  await app.mcp.change({ kind: 'enable', id: servers[0].id, confirmed: true })
+  const session = await app.sessions.create({ name: '合并检查' })
+  const branch = session.initialBranchId
+  await session.send({ to: branch, text: '查两本书和本机笔记' })
+  const pending = await t.waitFor(
+    () => {
+      const list = app.mcp.approvals.list()
+      assert.equal(list.length, 2)
+      return list
+    },
+    { timeout: 6000, interval: 10 },
+  )
+  for (const request of pending) {
+    assert.deepEqual(request.mcp, { server, tool: 'read' })
+    app.mcp.approvals.decide(request.id, JSON.parse(request.command).id === 'review')
+  }
+  await session.idle()
+  assert.deepEqual(remote.calls, [])
+  const [, line] = await session.history({ current: branch })
+  assert.deepEqual(
+    line.calls?.map((c) => [c.id, c.state, c.authorization?.decision]),
+    [
+      ['user', 'error', 'denied'],
+      ['review', 'error', 'approved'],
+      ['file', 'done', undefined],
+    ],
+  )
+  const log = (await app.plugins.views({})).plugins[0].views.find((v) => v.id === 'log')?.card?.text
+  assert.ok(log)
+  const rows = (JSON.parse(log) as unknown[][]).filter((r) => r[2] === line.executionId)
+  assert.equal(rows.length, 5)
+  assert.deepEqual(
+    rows.filter((r) => r[1] === 'builtin').map((r) => r[3]),
+    ['file'],
+  )
+  assert.deepEqual(
+    rows.filter((r) => r[1] === 'mcp').map((r) => r[3]),
+    ['review'],
+  )
+  for (const call of line.calls ?? []) {
+    assert.deepEqual(
+      rows.filter((r) => r[3] === call.id && r[1] === call.state),
+      [[call.name, call.state, line.executionId, call.id, false]],
+    )
+  }
+  assert.equal(provider.packets.length, 2)
+  const results = provider.packets[1].messages.filter((m) => m.role === 'tool')
+  assert.deepEqual(
+    results.map((m) => m.tool_call_id),
+    ['user', 'review', 'file'],
+  )
+  assert.match(results[0].content, /拒绝/)
+  assert.match(results[1].content, /review policy/)
+  assert.match(results[2].content, /local note/)
+  await session.release()
 })
 
 test('工作区工具仅在实际执行前受检，拒绝后保留原因，事件不携带输出', async (t) => {

@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, realpathSync, type Stats, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
@@ -6,8 +6,9 @@ import { permitsPath } from '../policy/files.ts'
 import { type Access, approvalQueue } from '../policy/project-access.ts'
 import { checkDataSeparation } from '../sdk/configuration.ts'
 import type { createWorkspaceOpener } from '../sdk/index.ts'
-import { readRegular, replacePrivateFile } from '../sdk/regular-file.ts'
+import { readRegular } from '../sdk/regular-file.ts'
 import { projectIdentity } from '../sdk/workspace-tools.ts'
+import { checkPrivateFile, replacePrivateFile } from './private-file.ts'
 
 export const directoryName = z
   .string()
@@ -54,6 +55,11 @@ const rootOf = (item: Recent) => (typeof item === 'string' ? item : item.directo
 export function recentProjects(data: string, check: () => void) {
   const path = join(data, 'recent.json')
   const epoch = id()
+  // Legacy path-only lists do not grant access to a project.
+  function checkTrust(entries: Recent[], file?: Stats) {
+    if (entries.some((item) => typeof item !== 'string'))
+      checkPrivateFile(path, file ?? lstatSync(path), 'invalid_recent')
+  }
   function read() {
     check()
     const file = lstatSync(path, { throwIfNoEntry: false })
@@ -61,8 +67,7 @@ export function recentProjects(data: string, check: () => void) {
     try {
       const content = readRegular(path, 512 * 1024)
       const entries = recentEntries.parse(JSON.parse(content.toString('utf8')))
-      if (entries.some((item) => typeof item !== 'string'))
-        requireThat(file.uid === process.getuid?.() && !(file.mode & 0o077), 'invalid_recent')
+      checkTrust(entries, file)
       return entries
     } catch {
       throw new TreesError('invalid_recent')
@@ -85,7 +90,10 @@ export function recentProjects(data: string, check: () => void) {
     } else if (action === 'touch') {
       next.unshift(entries.find((item) => rootOf(item) === root) ?? root)
     } else if (action === 'once') next.unshift(root)
-    replacePrivateFile(path, JSON.stringify(next.slice(0, 20)), check)
+    replacePrivateFile(path, JSON.stringify(next.slice(0, 20)), () => {
+      check()
+      checkTrust(entries)
+    })
   }
   return { list: () => read().map(rootOf), update, reuse }
 }
@@ -105,11 +113,7 @@ export function workbenchState(data: string, check: () => void) {
   function verify() {
     check()
     const file = lstatSync(path, { throwIfNoEntry: false })
-    if (file)
-      requireThat(
-        file.isFile() && file.nlink === 1 && file.uid === process.getuid?.() && !(file.mode & 0o077),
-        'invalid_workbench',
-      )
+    if (file) checkPrivateFile(path, file, 'invalid_workbench')
     return file
   }
   return {
@@ -118,7 +122,7 @@ export function workbenchState(data: string, check: () => void) {
       return workbenchSchema.parse(JSON.parse(readRegular(path, limit).toString('utf8')))
     },
     save(state: Workbench) {
-      verify()
+      check()
       const content = JSON.stringify(workbenchSchema.parse(state))
       requireThat(Buffer.byteLength(content) < limit, 'storage_full')
       replacePrivateFile(path, content, verify)

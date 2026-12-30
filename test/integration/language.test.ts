@@ -13,12 +13,12 @@ test('语言偏好全局保存，跨项目可见，冲突和非法语言被拒�
     dataDir = join(home, 'trees')
   mkdirSync(workspace)
   mkdirSync(second)
-  t.after(() => rmSync(home, { recursive: true, force: true }))
   const options = { home, dataDir, trusted: true, connections: [{ id: 'local', ...fixture }] }
   const a = await openTrees({ ...options, workspace })
   const b = await openTrees({ ...options, workspace: second })
   t.after(async () => {
     await Promise.all([a.close(), b.close()])
+    rmSync(home, { recursive: true, force: true })
   })
   const appearance = await a.settings.appearance()
   const initial = await a.settings.language()
@@ -46,7 +46,6 @@ test('保存的语言值无效或来自更新版本时按跟随系统读取，�
     workspace = join(home, 'project'),
     dataDir = join(home, 'trees')
   mkdirSync(workspace)
-  t.after(() => rmSync(home, { recursive: true, force: true }))
   const app = await openTrees({
     home,
     dataDir,
@@ -54,7 +53,10 @@ test('保存的语言值无效或来自更新版本时按跟随系统读取，�
     trusted: true,
     connections: [{ id: 'local', ...fixture }],
   })
-  t.after(() => app.close())
+  t.after(async () => {
+    await app.close()
+    rmSync(home, { recursive: true, force: true })
+  })
   const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(dataDir, 'catalog.db'))
   db.prepare(

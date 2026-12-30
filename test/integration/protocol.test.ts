@@ -211,7 +211,6 @@ test('自定义模型目录仅接受确认后的地址和可选密钥，拒绝�
   const home = mkdtempSync(join(tmpdir(), 'trees-model-list-')),
     workspace = join(home, 'project')
   mkdirSync(workspace)
-  t.after(() => rmSync(home, { force: true, recursive: true }))
   const { router } = await import('../../src/server/router.ts')
   const requests: (string | null)[] = []
   const app = await openTrees({
@@ -227,6 +226,7 @@ test('自定义模型目录仅接受确认后的地址和可选密钥，拒绝�
   t.after(async () => {
     await api.close()
     await app.close()
+    rmSync(home, { force: true, recursive: true })
   })
   const url = new URL('http://local/v1/connections/models')
   const call = (body: unknown) => api.handle('POST', url, body)
@@ -251,13 +251,13 @@ test('自定义网关批量添加需明确确认，模型行不能替换服务�
   const home = mkdtempSync(join(tmpdir(), 'trees-batch-'))
   const workspace = join(home, 'demo')
   mkdirSync(workspace)
-  t.after(() => rmSync(home, { force: true, recursive: true }))
   const { router } = await import('../../src/server/router.ts')
   const app = await openTrees({ workspace, home, trusted: true })
   const api = router(app)
   t.after(async () => {
     await api.close()
     await app.close()
+    rmSync(home, { force: true, recursive: true })
   })
   const add = (body: unknown) => api.handle('POST', new URL('http://local/v1/connections/batch'), body)
   const model = { id: 'first', model: 'alpha', maxTokens: 4096, reasoning: 'effort-5' }
@@ -290,7 +290,6 @@ test('模型目录、成组授权与思考切换走正式协议，校验失败�
   const home = mkdtempSync(join(tmpdir(), 'trees-models-')),
     workspace = join(home, 'project')
   mkdirSync(workspace)
-  t.after(() => rmSync(home, { force: true, recursive: true }))
   const { router } = await import('../../src/server/router.ts')
   const { capture, frames } = await import('../support/completions.ts')
   const f = capture(() => frames('已收到'))
@@ -299,6 +298,7 @@ test('模型目录、成组授权与思考切换走正式协议，校验失败�
   t.after(async () => {
     await api.close()
     await app.close()
+    rmSync(home, { force: true, recursive: true })
   })
   const call = (part: string, body?: unknown) =>
     api.handle(body ? 'POST' : 'GET', new URL('http://local/v1/' + part), body)

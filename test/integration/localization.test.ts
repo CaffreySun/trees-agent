@@ -6,16 +6,26 @@ import { type TestContext, test } from 'node:test'
 import type { Line, Material } from '../../src/core/index.ts'
 import type { Locale } from '../../src/i18n/types.ts'
 import { materialMessages } from '../../src/pi/transcript.ts'
-import { openTrees } from '../../src/sdk/index.ts'
+import { type AppOptions, openTrees } from '../../src/sdk/index.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
 import { active, until } from '../support/gated.ts'
 
-function env(t: TestContext) {
+async function localizedApp(t: TestContext, options: Pick<AppOptions, 'fetch' | 'locale'>) {
   const home = mkdtempSync(join(tmpdir(), 'trees-localized-')),
     workspace = join(home, 'project')
   mkdirSync(workspace)
-  t.after(() => rmSync(home, { recursive: true, force: true }))
-  return { home, workspace, trusted: true, connections: [{ id: 'local', ...fixture }] }
+  const app = await openTrees({
+    home,
+    workspace,
+    trusted: true,
+    connections: [{ id: 'local', ...fixture }],
+    ...options,
+  })
+  t.after(async () => {
+    await app.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  return app
 }
 
 function line(overrides: Partial<Line>): Line {
@@ -78,8 +88,7 @@ function heldToolCall(released: Promise<void>) {
 
 test('直接调用 SDK 默认生成中文名称和提示，显式 locale 时生成并保存英文文字', async (t) => {
   const f = capture(() => frames('Done'))
-  const app = await openTrees({ ...env(t), fetch: f.fetch })
-  t.after(() => app.close())
+  const app = await localizedApp(t, { fetch: f.fetch })
   const chinese = await app.sessions.create({ name: '中文' })
   const to = chinese.initialBranchId
   assert.equal((await chinese.snapshot()).branches[0].name, '起始分支')
@@ -140,8 +149,7 @@ test('直接调用 SDK 默认生成中文名称和提示，显式 locale 时生�
 test('宿主切换语言后新生成的名称跟随，已保存的名称和提示不回译', async (t) => {
   const language = { current: 'en' as Locale }
   const f = capture(() => frames('Done'))
-  const app = await openTrees({ ...env(t), fetch: f.fetch, locale: () => language.current })
-  t.after(() => app.close())
+  const app = await localizedApp(t, { fetch: f.fetch, locale: () => language.current })
   const s = await app.sessions.create({ name: 'Live' })
   const to = s.initialBranchId
   assert.equal((await s.snapshot()).branches[0].name, 'Start')
@@ -196,8 +204,7 @@ test('模型始终读到英文省略提示，旧中文记录和英文记录都�
 
 test('中英文省略记录在后续请求里都以英文提示交给模型，历史记录保持保存时的文字', async (t) => {
   const f = capture(() => frames('Done'))
-  const app = await openTrees({ ...env(t), fetch: f.fetch })
-  t.after(() => app.close())
+  const app = await localizedApp(t, { fetch: f.fetch })
   const s = await app.sessions.create({ name: 'Notices' })
   const to = s.initialBranchId
   await s.send({ to, text: 'Keep the original for reference.' })
@@ -261,8 +268,7 @@ test('工具调用准备阶段的进度文字跟随界面语言，切换后新�
     if (calls === 3) return heldToolCall(second.promise)
     return frames('All done again.')
   })
-  const app = await openTrees({ ...env(t), fetch: f.fetch, locale: () => language.current })
-  t.after(() => app.close())
+  const app = await localizedApp(t, { fetch: f.fetch, locale: () => language.current })
   const s = await app.sessions.create({ name: 'Activity' })
   const to = s.initialBranchId
   await s.send({ to, text: 'Run a tool.' })

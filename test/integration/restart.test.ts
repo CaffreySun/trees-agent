@@ -15,7 +15,6 @@ function checkNoJobInputs(entries: { table: string }[]) {
 for (const exit of ['取消', '中断']) {
   test(`发送摘要在生效前${exit}，存储只保留操作凭据，不保留选区、重点和收件人`, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'trees-summary-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
     const child = spawnSync(
       process.execPath,
       [
@@ -54,7 +53,6 @@ for (const exit of ['取消', '中断']) {
     )
     assert.equal(child.status, exit === '中断' ? 73 : 0, child.stderr)
     const storage = openSessionStore(dir)
-    t.after(() => storage.close())
     const saved = storage.load('p')
     assert.ok(saved)
     checkNoJobInputs(saved.entries)
@@ -69,7 +67,11 @@ for (const exit of ['取消', '中断']) {
         return '不应生成'
       },
     })
-    t.after(() => tree.close())
+    t.after(async () => {
+      await tree.close()
+      storage.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
     await tree.idle()
     const op = await tree.operation('s')
     assert.equal(op?.phase, 'cancelled')
@@ -89,7 +91,6 @@ for (const exit of ['取消', '中断']) {
 
 test('子进程写到半组工具后退出，重开不执行，能分别恢复两条分支', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'trees-reopen-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
   const child = spawnSync(
     process.execPath,
     [
@@ -131,6 +132,7 @@ test('子进程写到半组工具后退出，重开不执行，能分别恢复�
   t.after(async () => {
     await tree.close()
     storage.close()
+    rmSync(dir, { recursive: true, force: true })
   })
   await tree.idle()
   assert.equal(turns.length, 0)
@@ -164,7 +166,6 @@ test('子进程写到半组工具后退出，重开不执行，能分别恢复�
 for (const mode of ['summary', 'omit']) {
   test('替换本次响应后、写回前退出仍能补齐原调用 · ' + mode, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'trees-replacement-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
     const child = spawnSync(
       process.execPath,
       [
@@ -219,6 +220,7 @@ for (const mode of ['summary', 'omit']) {
     t.after(async () => {
       await tree.close()
       storage.close()
+      rmSync(dir, { recursive: true, force: true })
     })
     await tree.idle()
     assert.equal(turns.length, 0)

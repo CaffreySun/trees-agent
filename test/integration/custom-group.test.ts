@@ -3,14 +3,22 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
-import { openTrees } from '../../src/sdk/index.ts'
+import { type AppOptions, openTrees } from '../../src/sdk/index.ts'
 
-function environment(t: TestContext) {
+function environment() {
   const home = mkdtempSync(join(tmpdir(), 'trees-custom-'))
   const workspace = join(home, 'project')
-  t.after(() => rmSync(home, { recursive: true, force: true }))
   mkdirSync(workspace)
   return { trusted: true, home, workspace, dataDir: join(home, 'data') }
+}
+
+async function reopen(t: TestContext, options: AppOptions & { home: string }) {
+  const app = await openTrees(options)
+  t.after(async () => {
+    await app.close()
+    rmSync(options.home, { recursive: true, force: true })
+  })
+  return app
 }
 
 const first = { id: 'quick', model: 'demo/fast', maxTokens: 512, contextWindow: 8000 }
@@ -31,7 +39,7 @@ const gateway = {
 }
 
 test('同一网关一次保存多项，模型参数独立，重开后仍按组补充和清除密钥', async (t) => {
-  const options = environment(t)
+  const options = environment()
   const app = await openTrees(options)
   const initial = await app.workspace()
   const saved = await app.settings.addConnections({ ...gateway, version: initial.version })
@@ -52,8 +60,7 @@ test('同一网关一次保存多项，模型参数独立，重开后仍按组�
   const disk = readFileSync(join(options.dataDir, 'settings.json'), 'utf8')
   for (const value of [disk, JSON.stringify(saved)]) assert.doesNotMatch(value, /sk-custom|apiKey/)
 
-  const reopened = await openTrees(options)
-  t.after(() => reopened.close())
+  const reopened = await reopen(t, options)
   const before = await reopened.workspace()
   assert.deepEqual(
     before.connections,
@@ -66,7 +73,7 @@ test('同一网关一次保存多项，模型参数独立，重开后仍按组�
 })
 
 test('本机免密可以同时保存多个模型，重开不读取凭据，也不能混传密钥', async (t) => {
-  const options = environment(t)
+  const options = environment()
   const app = await openTrees(options)
   const { version } = await app.workspace()
   const request = {
@@ -84,16 +91,15 @@ test('本机免密可以同时保存多个模型，重开不读取凭据，也�
   assert.ok(saved.connections.every((c) => c.baseUrl === 'http://127.0.0.1:11434/v1'))
   assert.ok(saved.connections.every((c) => c.keyless && c.available && c.shared === 1))
   await app.close()
-  const reopened = await openTrees({
+  const reopened = await reopen(t, {
     ...options,
     credentials: async () => assert.fail('免密连接不应查找密钥'),
   })
-  t.after(() => reopened.close())
   assert.deepEqual((await reopened.workspace()).connections, saved.connections)
 })
 
 test('单项不能覆盖网关、凭据或预设，任一项无效时整批不写入', async (t) => {
-  const options = environment(t)
+  const options = environment()
   const app = await openTrees(options)
   const add = app.settings.addConnections
   const original = await app.settings.addConnection(
@@ -140,8 +146,7 @@ test('单项不能覆盖网关、凭据或预设，任一项无效时整批不�
   )
   assert.deepEqual(await app.workspace(), original)
   await app.close()
-  const reopened = await openTrees(options)
-  t.after(() => reopened.close())
+  const reopened = await reopen(t, options)
   assert.deepEqual(
     (await reopened.workspace()).connections.map((c) => c.id),
     ['quick'],
@@ -149,7 +154,7 @@ test('单项不能覆盖网关、凭据或预设，任一项无效时整批不�
 })
 
 test('每批须有 1 到 128 项，旧版本不得追加，临时批次不会跨重启保留', async (t) => {
-  const options = environment(t)
+  const options = environment()
   const app = await openTrees(options)
   const add = app.settings.addConnections
   const { version } = await app.workspace()
@@ -170,7 +175,6 @@ test('每批须有 1 到 128 项，旧版本不得追加，临时批次不会跨
   assert.equal(more.connections.length, 129)
   assert.equal(more.connections.at(-1)?.shared, 1)
   await app.close()
-  const reopened = await openTrees(options)
-  t.after(() => reopened.close())
+  const reopened = await reopen(t, options)
   assert.deepEqual((await reopened.workspace()).connections, [])
 })

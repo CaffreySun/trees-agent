@@ -299,7 +299,6 @@ for (const [scenario, table, code] of [
   test(`${scenario}引用的 ${table} 缺失时拒绝打开，不能写入会话`, async (t) => {
     const { DatabaseSync } = await import('node:sqlite')
     const dir = mkdtempSync(join(tmpdir(), 'trees-missing-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
     const storage = openSessionStore(dir)
     const options = { model: 'm', sessionId: 'test' }
     const tree = await createTreesCore({
@@ -358,7 +357,10 @@ for (const [scenario, table, code] of [
       db.close()
     }
     const reopened = openSessionStore(dir)
-    t.after(() => reopened.close())
+    t.after(() => {
+      reopened.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
     const initialState = reopened.load('test')
     assert.ok(initialState)
     assert.equal(initialState.version, version)
@@ -404,7 +406,6 @@ test('加载断开的节点引用要失败，不能覆盖持久化会话', async
 test('会话库混入仅供运行中使用的摘要任务时，拒绝恢复且不改写记录', async (t) => {
   const { DatabaseSync } = await import('node:sqlite')
   const dir = mkdtempSync(join(tmpdir(), 'trees-job-inputs-'))
-  t.after(() => rmSync(dir, { force: true, recursive: true }))
   const initial = openSessionStore(dir)
   const options = { sessionId: 'sample', model: 'demo' }
   const tree = await createTreesCore({ ...options, storage: initial, initialState: null })
@@ -416,7 +417,10 @@ test('会话库混入仅供运行中使用的摘要任务时，拒绝恢复且�
   )
   db.close()
   const storage = openSessionStore(dir)
-  t.after(() => storage.close())
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { force: true, recursive: true })
+  })
   const initialState = storage.load(options.sessionId)
   assert.ok(initialState)
   await assert.rejects(createTreesCore({ ...options, storage, initialState }), { code: 'corrupt_store' })

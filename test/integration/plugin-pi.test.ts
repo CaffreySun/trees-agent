@@ -96,6 +96,17 @@ test('参数解析错误不能退化成无参调用，原生工具严格检查�
     { id: 'native-strict', name: 'list_trees_branches', args: { branch: 42 } },
     { id: 'coerced', name: definition.name, args: { count: '2' } },
     { id: 'empty', name: definition.name, args: {} },
+    { id: 'native-missing', name: 'check_delivery', args: {} },
+    {
+      id: 'native-duplicate',
+      name: 'fork_trees_branch',
+      args: { from: { response: 'this' }, task: { attachments: ['same', 'same'] } },
+    },
+    {
+      id: 'native-limit',
+      name: 'send_to_trees_branch',
+      args: { to: 'other', message: { attachments: Array.from({ length: 21 }, (_, i) => 'id-' + i) } },
+    },
   ]
   const provider = capture((_, n) => (n ? frames('完成') : frames('检查', calls)))
   const seen: unknown[] = []
@@ -128,7 +139,7 @@ test('参数解析错误不能退化成无参调用，原生工具严格检查�
   const [, line] = await tree.history({ current: to })
   assert.deepEqual(
     line.calls?.map((c) => c.state),
-    ['error', 'error', 'error', 'done', 'done'],
+    ['error', 'error', 'error', 'done', 'done', 'error', 'error', 'error'],
   )
   assert.deepEqual(line.calls?.[3].args, { count: '2' })
   assert.deepEqual(seen, [
@@ -143,6 +154,9 @@ test('参数解析错误不能退化成无参调用，原生工具严格检查�
     calls.map((c) => c.id),
   )
   for (const item of results.slice(0, 3)) assert.match(item.content, /invalid_arguments/)
+  assert.match(results[5].content, /messageId: missing/)
+  assert.match(results[6].content, /task\.attachments: expected unique items/)
+  assert.match(results[7].content, /message\.attachments: expected at most 20/)
 })
 
 test('只发送并执行本轮声明，模型请求期间的注册变化不替换绑定，宿主私有信息不计入预算', async (t) => {

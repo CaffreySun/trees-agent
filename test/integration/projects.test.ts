@@ -28,7 +28,7 @@ import { linkDirectory } from '../support/links.ts'
 import { allowOtherReaders, assertPrivateFile, replaceOnOpen } from '../support/private-file.ts'
 
 async function setup(t: TestContext, provider?: ReturnType<typeof capture>) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-projects-')))
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'trees-projects-')))
   const a = join(home, 'alpha'),
     b = join(home, 'beta'),
     c = join(b, 'nested'),
@@ -249,7 +249,7 @@ test('最近路径和终端权限不授予长期信任，降权或更换目录�
 })
 
 test('仅含路径的旧列表可以读取但不授予信任，明确记住后写入私有文件', (t) => {
-  const data = realpathSync(mkdtempSync(join(tmpdir(), 'trees-legacy-')))
+  const data = realpathSync.native(mkdtempSync(join(tmpdir(), 'trees-legacy-')))
   t.after(() => rmSync(data, { recursive: true, force: true }))
   const file = join(data, 'recent.json')
   const directory = join(data, '项目')
@@ -266,7 +266,7 @@ test('仅含路径的旧列表可以读取但不授予信任，明确记住后�
 })
 
 test('工作台核对权限后文件被替换，即使内容相同也不能沿用原检查', (t) => {
-  const data = realpathSync(mkdtempSync(join(tmpdir(), 'trees-load-')))
+  const data = realpathSync.native(mkdtempSync(join(tmpdir(), 'trees-load-')))
   t.after(() => rmSync(data, { recursive: true, force: true }))
   const state = workbenchState(data, () => {})
   state.save({ projects: [] })
@@ -276,7 +276,7 @@ test('工作台核对权限后文件被替换，即使内容相同也不能沿�
 })
 
 test('保存中途放宽原件权限或替换临时文件都不能覆盖工作台', (t) => {
-  const data = realpathSync(mkdtempSync(join(tmpdir(), 'trees-save-')))
+  const data = realpathSync.native(mkdtempSync(join(tmpdir(), 'trees-save-')))
   t.after(() => rmSync(data, { recursive: true, force: true }))
   const file = join(data, 'workbench.json')
   const state = workbenchState(data, () => {})

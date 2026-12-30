@@ -80,7 +80,7 @@ test('文件和技能均可按行续读，达到行数或字节上限给出可�
   await assert.rejects(read.execute('past', { path, offset: 4 }), /invalid_offset/)
 })
 
-test('文件末尾的换行不产生第 2001 行或超长行后的空白页', async (t) => {
+test('刚好 2000 行的文件末尾有换行也不产生第 2001 行', async (t) => {
   const { root, tools } = sandbox(t)
   const path = 'notes'
   const { read } = tools.forBranch('a')
@@ -89,6 +89,12 @@ test('文件末尾的换行不产生第 2001 行或超长行后的空白页', as
   const page = await read.execute('exact', { path })
   assert.equal(page.details.truncated, undefined)
   assert.equal(page.content[0].text, exact)
+})
+
+test('超长行在文件末尾只有换行时不提示续读空白页', async (t) => {
+  const { root, tools } = sandbox(t)
+  const path = 'notes'
+  const { read } = tools.forBranch('a')
   writeFileSync(join(root, path), '页'.repeat(18000) + '\n')
   const over = await read.execute('over', { path })
   assert.match(over.content[0].text, /50 KiB/)
@@ -511,6 +517,24 @@ test('命令放行前工作区被替换或任务被取消，不进入命令执�
   )
 })
 
+test('文件符号链接不能绕过敏感路径检查', async (t) => {
+  const { root, tools } = sandbox(t)
+  const target = join(root, '.env.local')
+  const path = 'file-alias'
+  writeFileSync(target, 'PRIVATE')
+  try {
+    symlinkSync(target, join(root, path), 'file')
+  } catch (error) {
+    if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM')
+      return t.skip('Windows 未授予创建文件符号链接的权限')
+    throw error
+  }
+  const client = tools.forBranch('scope')
+  await assert.rejects(client.read.execute('r', { path }), /protected_path/)
+  await assert.rejects(client.write.execute('w', { path, content: 'new' }), /protected_path/)
+  assert.equal(readFileSync(target, 'utf8'), 'PRIVATE')
+})
+
 test('普通文件工具拒绝敏感文件、控制目录和它们的别名，仍能编辑示例配置', async (t) => {
   const { root, tools } = sandbox(t)
   const { linkSync } = await import('node:fs')
@@ -519,12 +543,10 @@ test('普通文件工具拒绝敏感文件、控制目录和它们的别名，�
   writeFileSync(join(root, '.env.local'), 'PRIVATE')
   writeFileSync(join(root, '.ssh', 'record.txt'), 'PRIVATE')
   symlinkSync(join(root, '.ssh'), join(root, 'alias'), directoryLink)
-  if (process.platform !== 'win32') symlinkSync(join(root, '.env.local'), join(root, 'file-alias'))
   linkSync(join(root, '.env.local'), join(root, 'link'))
   for (const path of [
     '.env.local',
     'alias/record.txt',
-    ...(process.platform === 'win32' ? [] : ['file-alias']),
     'link',
     '.git/config',
     '.trees/settings.json',

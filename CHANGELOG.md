@@ -2,7 +2,42 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.15 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.15`
+
+- fix(web): preserve project plugin prompts when another window opens the first session (#13)
+- fix(handsight): flush acknowledged writes when the Windows host exits unexpectedly (#13)
+- feat(handsight): read long memories, wait for shutdown and document installation (#13)
+- test(workflow): replay each revision with its own executable plugin examples (#13)
+- fix(handsight): keep unchanged memory actions valid when a competing edit is rejected (#13)
+- test(plugins): race a model tool and an interactive command on one branch (#13)
+- feat(examples): connect project memory to a local Handsight service through the public plugin API (#13)
+- fix(web): identify a failing plugin when names collide (#13)
+- test(plugins): keep version rollback reproduction independent of example paths (#13)
+- fix(plugins): return unavailable destinations and scope read warnings to current views (#13)
+- fix(web): release plugin interactions on page exit and return target project (#13)
+- fix(sdk): serialize plugin writes and protect active interactions during reload (#13)
+- feat(cli): allow explicit project trust for one standalone run (#13)
+- test(web): wait for confirmed plugin switch changes (#13)
+- fix(web): preserve message structure and plugin interaction versions (#13)
+- fix(plugins): dispatch result-only card actions on the originating branch (#13)
+- docs(plugins): explain project activation, author APIs and the board example (#13)
+- fix(sdk): release blocked requests when a plugin is disabled (#13)
+- test(service): verify project plugin grants and revocation across windows (#13)
+- feat(web): integrate plugin settings, workbench views and handoffs (#13)
+- fix(core): distinguish interrupted checks and verify plugin recovery (#13)
+- feat(sdk): refresh plugin rows and verify the end-to-end author API (#13)
+- fix(sdk): revoke stale plugin instances and cover package recovery (#13)
+- feat(sqlite): read plugin state without opening sessions (#13)
+- feat(examples): demonstrate upgrading a branch checklist to a custom board (#13)
+- feat(sdk): connect local plugins to tools, views and user-confirmed actions (#13)
+- feat(sdk): manage plugin snapshots and trusted project instances (#13)
+- feat(core): track plugin state across forks and guard tool execution (#13)
+- feat(protocol): define plugin views and user interactions (#13)
+- feat(protocol): define shared and project plugin management (#13)
+
+### Changes for users · 用户可见的变化
 
 - Import trusted local plugins, choose versions per project and add commands, model tools and workbench views. Review a prepared task in a separate draft before sending it to a branch. (#13)
 - Standalone workbenches can explicitly trust one directory for the current run with `--single-workspace --trust-project`. 独立前台可显式信任本次打开的项目，启用直接命令与已确认的插件。 (#13)

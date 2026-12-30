@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { TreesError } from '../../src/core/index.ts'
 import { openTrees } from '../../src/sdk/index.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
+import { type FileLink, linkDirectory, linkFile } from '../support/links.ts'
 
 test('网关前缀后的完整模型名可以提示参考窗口，不改动实际请求预算', async (t) => {
   const options = env(t)
@@ -913,7 +914,6 @@ test('中断的目录操作在重启时按原意图收尾，未知文件和工�
   const options = env(t),
     app = await openTrees(options)
   const { DatabaseSync } = await import('node:sqlite')
-  const { symlinkSync } = await import('node:fs')
   const states = ['creating', 'archiving', 'deleting', 'deleting', 'deleting']
   const ids: string[] = []
   for (const name of states) ids.push((await app.sessions.create({ name })).id)
@@ -925,7 +925,8 @@ test('中断的目录操作在重启时按原意图收尾，未知文件和工�
   const folder = join(options.dataDir, 'sessions')
   const surprise = join(folder, ids[3], 'private.md')
   writeFileSync(surprise, 'leave alone')
-  symlinkSync(options.workspace, join(folder, ids[4], 'alias'))
+  const alias = join(folder, ids[4], 'alias')
+  linkDirectory(options.workspace, alias)
   const restarted = await openTrees(options)
   assert.deepEqual(
     (await restarted.sessions.list()).items.map((x) => x.id),
@@ -937,6 +938,7 @@ test('中断的目录操作在重启时按原意图收尾，未知文件和工�
   )
   assert.equal(existsSync(join(folder, ids[2])), false)
   assert.equal(existsSync(surprise), true)
+  assert.equal(readFileSync(join(alias, 'AGENTS.md'), 'utf8'), '约定测试')
   assert.equal(existsSync(join(options.workspace, 'AGENTS.md')), true)
   assert.deepEqual((await restarted.sessions.incomplete()).map((x) => x.id).sort(), ids.slice(3).sort())
   await assert.rejects(restarted.sessions.open(ids[3]), /not_ready/)
@@ -1190,13 +1192,13 @@ test('分叉和切换已受理后移除原文件或连接，原请求仍能查�
 })
 
 test('新建过程中目录被换成项目链接，立即保留失败原因，不在项目里建库', async (t) => {
-  const { renameSync, symlinkSync, readdirSync } = await import('node:fs')
+  const { renameSync, readdirSync } = await import('node:fs')
   const options = env(t)
   const app = await openTrees(options)
   try {
     const folder = join(options.dataDir, 'sessions')
     renameSync(folder, join(options.dataDir, 'original-sessions'))
-    symlinkSync(options.workspace, folder)
+    linkDirectory(options.workspace, folder)
     const request = { name: '未建成', operationId: 'folder-changed' }
     await assert.rejects(app.sessions.create(request), /creation_failed|invalid_session_path/)
     const op = await app.sessions.operation(request.operationId)
@@ -1272,18 +1274,21 @@ test('只读工作区只提供读取工具，拒绝变更项目默认值，不�
   assert.doesNotMatch(f.packets[0].messages[0].content, /command -v/)
 })
 
-test('会话目录库及附属日志不能链接到其他文件', async (t) => {
-  const { symlinkSync, unlinkSync } = await import('node:fs')
+test('会话目录库及附属日志不能链接到其他文件', (t) => checkCatalogLinks(t, 'hard'))
+test('会话目录库及附属日志拒绝文件符号链接', (t) => checkCatalogLinks(t, 'symbolic'))
+
+async function checkCatalogLinks(t: TestContext, kind: FileLink) {
+  const { unlinkSync } = await import('node:fs')
   const o = env(t)
   mkdirSync(o.dataDir)
   for (const suffix of ['', '-wal', '-shm', '-journal']) {
     const p = join(o.dataDir, 'catalog.db' + suffix)
-    symlinkSync(join(o.workspace, 'AGENTS.md'), p)
+    if (!linkFile(t, kind, join(o.workspace, 'AGENTS.md'), p)) return
     await assert.rejects(openTrees(o), /unsafe_database_file/)
     unlinkSync(p)
   }
   assert.equal(readFileSync(join(o.workspace, 'AGENTS.md'), 'utf8'), '约定测试')
-})
+}
 
 test('新会话原子选定首轮模型与思考等级，重复创建不改变原选择，不支持的参数不占用目录', async (t) => {
   const options = env(t)

@@ -24,9 +24,17 @@ import { id, requireThat } from '../core/ledger.ts'
 import { maxFileBytes } from '../policy/files.ts'
 
 const flags = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
-export function replacePrivateFile(path: string, content: string, check: () => void) {
+function createPrivateFile(path: string, text: string) {
+  writeFileSync(path, text, { mode: 0o600, flag: 'wx', flush: true })
+}
+export function replacePrivateFile(
+  path: string,
+  content: string,
+  check: () => void,
+  create = createPrivateFile,
+) {
   const temp = path + '.' + id()
-  writeFileSync(temp, content + '\n', { mode: 0o600, flag: 'wx', flush: true })
+  create(temp, content + '\n')
   try {
     check()
     renameSync(temp, path)

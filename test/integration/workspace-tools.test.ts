@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
+import { runBash } from '../../src/sdk/workspace-bash.ts'
 import { workspaceTools } from '../../src/sdk/workspace-tools.ts'
 
 const directoryLink = process.platform === 'win32' ? 'junction' : 'dir'
@@ -187,6 +188,26 @@ test('Bash 在含空格的中文路径执行获准的完整多行长命令，保
   await assert.rejects(shell.execute('nul', { command: 'echo prefix\0suffix' }), /invalid_command/)
   assert.deepEqual(approvals, [command])
 })
+
+test('Bash 保留首段输出，普通非零命令后继续运行并报告最终退出码', async (t) => {
+  const { tools } = sandbox(t)
+  const command = ['printf "457:457\\n"', 'false', 'printf "status=%d" "$?"', 'exit 7'].join('\n')
+  const result = await tools.forBranch('branch').bash.execute('normal', { command })
+  assert.equal(result.content[0].text, '457:457\nstatus=1\n[退出码 7]')
+  assert.equal(result.details.exitCode, 7)
+  assert.equal(result.isError, true)
+})
+
+if (process.platform === 'win32') {
+  test('Git Bash 已启动但尚未确认进程组时取消，不送入脚本', async (t) => {
+    const { root } = sandbox(t)
+    const stop = new AbortController()
+    const running = runBash(root, 'echo reached > early', { signal: stop.signal })
+    stop.abort()
+    await assert.rejects(running, /abort/i)
+    assert.throws(() => readFileSync(join(root, 'early')), /ENOENT/)
+  })
+}
 
 for (const action of ['取消', '超时']) {
   test('命令' + action + '后实际子进程退出，保留已产生的结果', async (t) => {

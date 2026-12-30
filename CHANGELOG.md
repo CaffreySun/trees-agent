@@ -2,7 +2,34 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.17 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.17`
+
+- test(server): resolve project fixtures to native paths on Windows (#15)
+- fix(sdk): resolve Windows short paths consistently for files and worktrees (#15)
+- fix(server): bind private reads to checked files and combine recent file checks (#15)
+- ci(windows): exercise private records, upgrades and link behavior on pushes and pull requests (#15)
+- fix(server): verify private replacements and reuse the checked read within one update (#15)
+- fix(server): enforce private access for trust, workbench and browser records (#15)
+- test(windows): exercise link protections without symlink privileges (#15)
+- fix(server): create and verify private Windows records with owner access (#15)
+- fix(cli): handle interrupts before announcing the standalone service (#14)
+- test(web): wait for the sent draft to enter history after compression (#14)
+- test(web): await both outcomes before checking partial upload failures (#14)
+- fix(sdk): signal Windows command groups with the same Bash builtin (#14)
+- test(runtime): cover independent plugin results while branches share a turn (#14)
+- fix(sdk): stop the isolated Git Bash process group on Windows (#14)
+- test(integration): close session stores before removing Windows fixtures (#14)
+- test(sdk): verify file links and pagination limits independently (#14)
+- fix(core): preserve schema diagnostics for native tool calls (#14)
+- docs(runtime): explain turn execution, tool permissions and upgrade behavior (#14)
+- refactor(core): execute model turns and schedule tool calls in Trees (#14)
+- fix(sdk): avoid empty read pages and partial UTF-8 output (#14)
+- feat(sdk): own workspace file and Bash tools in Trees (#14)
+- refactor(core): define the turn-scoped Trees tool contract (#14)
+
+### Changes for users · 用户可见的变化
 
 - Trees now runs each model turn and its tools in Core. Existing sessions, plugin snapshots, queued messages and model configurations remain usable. On Windows, local commands run in Bash from Git for Windows.
 - Trees Core 统一执行模型响应和工具调用，沿用原有会话、插件快照、排队消息和模型配置。Windows 的本机命令使用 Git for Windows 自带的 Bash。

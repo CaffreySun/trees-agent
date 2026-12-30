@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { openTrees } from '../../src/sdk/index.ts'
 import { browserLogins } from '../../src/server/browser-logins.ts'
 import { serve } from '../../src/server/http.ts'
+import { allowOtherReaders, assertPrivateFile } from '../support/private-file.ts'
 
 async function fixture(t: TestContext) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-logins-')))
@@ -45,7 +46,7 @@ async function fixture(t: TestContext) {
     assert.deepEqual(Object.keys(await response.json()), ['expires'])
     const cookie = set.split(';')[0]
     const file = join(directory, 'browser.json')
-    assert.equal(lstatSync(file).mode & 0o077, 0)
+    assertPrivateFile(file)
     const disk = readFileSync(file, 'utf8')
     for (const secret of [browser, cookie.split('=')[1], ticket]) assert.ok(!disk.includes(secret))
     return { ...proof, cookie }
@@ -61,6 +62,25 @@ async function fixture(t: TestContext) {
   }
   return { call, login, restart }
 }
+
+test('登录记录不再私有时拒绝读取及覆盖，恢复权限后可重新登录', (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trees-login 文件-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const open = () => browserLogins(dir, () => {})
+  const logins = open()
+  logins.bind(12345)
+  const file = join(dir, 'browser.json')
+  const before = readFileSync(file)
+  const headers = { 'x-trees-browser': randomUUID() }
+  const restore = allowOtherReaders(file)
+  assert.throws(open, { code: 'unsafe_browser_logins' })
+  assert.throws(() => logins.issue(headers), { code: 'unsafe_browser_logins' })
+  assert.deepEqual(readFileSync(file), before)
+  assert.deepEqual(readdirSync(dir), ['browser.json'])
+  restore()
+  const { cookie } = logins.issue(headers)
+  assert.ok(open().authenticate({ ...headers, cookie: cookie.split(';')[0] }))
+})
 
 test('登录须同时有签名 Cookie 和当前来源的随机值，跨站、伪造和过期请求均拒绝', async (t) => {
   const { call, login, restart } = await fixture(t)

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -24,6 +23,10 @@ import {
 } from '../../src/server/projects.ts'
 import { manage } from '../../src/server/workspaces.ts'
 import { capture, fixture, frames, pauseStream } from '../support/completions.ts'
+import { allowOtherReaders, assertPrivateFile } from '../support/private-file.ts'
+
+// A junction redirects a directory without needing the Windows symlink privilege.
+const directoryLink = process.platform === 'win32' ? 'junction' : 'dir'
 
 async function setup(t: TestContext, provider?: ReturnType<typeof capture>) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-projects-')))
@@ -33,9 +36,7 @@ async function setup(t: TestContext, provider?: ReturnType<typeof capture>) {
     alias = join(home, 'link'),
     data = join(home, '.trees')
   for (const dir of [a, b, c, data]) mkdirSync(dir)
-  // A directory junction exercises the same project alias without requiring
-  // the Windows privilege for creating symbolic links.
-  symlinkSync(b, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  symlinkSync(b, alias, directoryLink)
   const recent = recentProjects(data, () => {})
   const opener = () =>
     createWorkspaceOpener({
@@ -180,11 +181,12 @@ test('工作台记录不能代替信任，损坏或不再私有时不从最近�
   const next = await restart()
   assert.equal((await next.list())[1].access, 'read')
   const path = join(data, 'workbench.json')
-  chmodSync(path, 0o644)
+  assertPrivateFile(path)
+  const restore = allowOtherReaders(path)
   const unsafe = await (await restart()).desktop()
   assert.deepEqual(unsafe.spaces, [])
   assert.equal(unsafe.workbench?.unavailable, true)
-  chmodSync(path, 0o600)
+  restore()
   writeFileSync(path, '{')
   const broken = await restart()
   const invalid = await broken.desktop()
@@ -254,11 +256,12 @@ test('最近记录损坏或不再私有时不沿用信任，旧预览不能代�
   const saved = spaces.inspect({ directory: b })
   assert.ok(saved.reuse)
   const file = join(data, 'recent.json')
-  chmodSync(file, 0o644)
+  assertPrivateFile(file)
+  const restore = allowOtherReaders(file)
   assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
   assert.equal((await spaces.desktop()).recentUnavailable, true)
   await assert.rejects(spaces.add({ ...saved, confirmed: true }), /invalid_recent/)
-  chmodSync(file, 0o600)
+  restore()
   writeFileSync(file, '{')
   assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
   await assert.rejects(spaces.add({ ...saved, confirmed: true }), /invalid_recent/)
@@ -268,13 +271,13 @@ test('取消信任未能写入时停止项目并报告问题，不能再静默�
   const { spaces, data, b } = await setup(t)
   const opened = await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
   const file = join(data, 'recent.json')
-  chmodSync(file, 0o644)
+  const restore = allowOtherReaders(file)
   await assert.rejects(
     spaces.change(opened.id, opened.grant, { confirmed: true, access: 'read' }),
     /trust_not_revoked/,
   )
   assert.throws(() => spaces.get(opened.id), /missing_workspace/)
-  chmodSync(file, 0o600)
+  restore()
   assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
 })
 
@@ -286,12 +289,12 @@ test('终端按只读重开已关闭的项目，最近记录暂时不可写也�
   const saved = spaces.inspect({ directory: b })
   assert.ok(saved.reuse)
   const file = join(data, 'recent.json')
-  chmodSync(file, 0o644)
+  const restore = allowOtherReaders(file)
   const reader = await spaces.terminal(target)
   assert.equal(reader.access, 'read')
   assert.equal((await spaces.desktop()).recentUnavailable, true)
   await spaces.remove(reader.id, reader.grant, { confirmed: true })
-  chmodSync(file, 0o600)
+  restore()
   assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
   await assert.rejects(spaces.add({ ...saved, confirmed: true }), /stale_project_preview/)
 })
@@ -318,7 +321,7 @@ test('从最近路径打开时若目录变成指向另一个已信任项目的�
     await spaces.remove(opened.id, opened.grant, { confirmed: true })
   }
   renameSync(b, b + '-old')
-  symlinkSync(other, b)
+  symlinkSync(other, b, directoryLink)
   const changed = spaces.inspect({ directory: b })
   assert.equal(changed.directory, other)
   assert.equal(changed.reuse, undefined)

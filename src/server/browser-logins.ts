@@ -1,10 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { lstatSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import type { IncomingHttpHeaders } from 'node:http'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
+import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
 import { readRegular } from '../sdk/regular-file.ts'
+import { checkPrivateFile, replacePrivateFile } from './private-file.ts'
 
 const lifetime = 30 * 24 * 60 * 60
 const browserProof = z.uuidv4()
@@ -27,11 +28,7 @@ export function browserLogins(directory: string, verify: () => void) {
   function check() {
     verify()
     const info = lstatSync(file, { throwIfNoEntry: false })
-    if (info)
-      requireThat(
-        info.isFile() && info.nlink === 1 && info.uid === process.getuid?.() && !(info.mode & 0o077),
-        'unsafe_browser_logins',
-      )
+    if (info) checkPrivateFile(file, info, 'unsafe_browser_logins')
     return info
   }
   let state: State = { port: 0, logins: [] }
@@ -43,19 +40,11 @@ export function browserLogins(directory: string, verify: () => void) {
     }
   }
   function save(next: State) {
-    check()
+    verify()
     const content = JSON.stringify(next)
-    requireThat(content.length <= 1024 * 1024, 'storage_full')
-    const temp = file + '.' + id()
-    writeFileSync(temp, content, { flag: 'wx', mode: 0o600, flush: true })
-    try {
-      check()
-      renameSync(temp, file)
-      state = next
-    } catch (error) {
-      unlinkSync(temp)
-      throw error
-    }
+    requireThat(Buffer.byteLength(content) < 1024 * 1024, 'storage_full')
+    replacePrivateFile(file, content, check)
+    state = next
   }
   function update(browser: string, entry?: Login) {
     const logins = state.logins.filter((x) => x.browser !== browser && x.expires > Date.now())

@@ -5,6 +5,15 @@ import { uniqueEdits } from '../policy/files.ts'
 const lineLimit = 2000
 const byteLimit = 50 * 1024
 
+// A final newline terminates the last line, without starting an empty page.
+function continuation(text: string, end: number, next: number) {
+  if (end < 0 || end + 1 >= text.length) return ''
+  let total = next
+  for (let i = text.indexOf('\n', end + 1); i >= 0 && i + 1 < text.length; i = text.indexOf('\n', i + 1))
+    total++
+  return ' Next line is ' + next + ' of ' + total + '. Use offset=' + next + ' to continue.'
+}
+
 // Keep only the selected range in memory, even for a file with millions of short lines.
 export function readPage(
   text: string,
@@ -29,7 +38,7 @@ export function readPage(
     const size = Buffer.byteLength(text.slice(end, to))
     if (bytes + size > byteLimit) {
       if (lines) break
-      const next = newline < 0 ? '' : ' The next line starts at offset=' + (offset + 1) + '.'
+      const next = continuation(text, newline, offset + 1)
       return {
         content: [
           { type: 'text', text: '[Line ' + offset + ' exceeds 50 KiB and is omitted.' + next + ']' },
@@ -41,12 +50,14 @@ export function readPage(
     bytes += size
     end = to
     if (newline < 0) break
+    if (newline + 1 === text.length) {
+      if (bytes < byteLimit) end++
+      break
+    }
   }
-  const more = end < text.length
   const next = offset + lines
-  const note = more
-    ? '\n\n[Showing lines ' + offset + '-' + (next - 1) + '. Use offset=' + next + ' to continue.]'
-    : ''
+  const more = continuation(text, end, next)
+  const note = more ? '\n\n[Showing lines ' + offset + '-' + (next - 1) + '.' + more + ']' : ''
   return {
     content: [{ type: 'text', text: text.slice(start, end) + note }],
     details: more && lines < limit ? { truncated: true } : {},

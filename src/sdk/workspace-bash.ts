@@ -131,8 +131,12 @@ export async function runBash(root: string, command: string, options: BashOption
   const exitCode =
     child.exitCode ?? (child.signalCode ? 128 + (constants.signals[child.signalCode] ?? 0) : 1)
   const status = (truncated ? '\n[超出保存上限，剩余输出未保存]' : '') + '\n[退出码 ' + exitCode + ']'
+  // When the limit splits a multi-byte character, leave that partial character undecoded.
+  const body = new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.concat(chunks), {
+    stream: truncated,
+  })
   return {
-    content: [{ type: 'text', text: Buffer.concat(chunks).toString() + status }],
+    content: [{ type: 'text', text: body + status }],
     details: { truncated, exitCode },
     isError: exitCode !== 0,
   }

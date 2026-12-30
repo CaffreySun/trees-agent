@@ -57,7 +57,7 @@ test('文件和技能均可按行续读，达到行数或字节上限给出可�
   writeFileSync(join(root, path), '第1行\n' + '正文\n'.repeat(1999) + '最后一行')
   const page = await read.execute('first', { path })
   assert.equal(page.details.truncated, true)
-  assert.match(page.content[0].text, /offset=2001/)
+  assert.match(page.content[0].text, /of 2001.*offset=2001/)
   assert.doesNotMatch(page.content[0].text, /最后一行/)
   assert.equal((await read.execute('next', { path, offset: 2001 })).content[0].text, '最后一行')
   const skill = await read.execute('skill', { path: 'skill://listed', offset: 2, limit: 1 })
@@ -78,6 +78,21 @@ test('文件和技能均可按行续读，达到行数或字节上限给出可�
   assert.doesNotMatch(over.content[0].text, /页|结束/)
   assert.equal((await read.execute('end', { path, offset: 3 })).content[0].text, '结束')
   await assert.rejects(read.execute('past', { path, offset: 4 }), /invalid_offset/)
+})
+
+test('文件末尾的换行不产生第 2001 行或超长行后的空白页', async (t) => {
+  const { root, tools } = sandbox(t)
+  const path = 'notes'
+  const { read } = tools.forBranch('a')
+  const exact = '行\n'.repeat(2000)
+  writeFileSync(join(root, path), exact)
+  const page = await read.execute('exact', { path })
+  assert.equal(page.details.truncated, undefined)
+  assert.equal(page.content[0].text, exact)
+  writeFileSync(join(root, path), '页'.repeat(18000) + '\n')
+  const over = await read.execute('over', { path })
+  assert.match(over.content[0].text, /50 KiB/)
+  assert.doesNotMatch(over.content[0].text, /offset=/)
 })
 
 test('编辑以同一原文为准，拒绝重复或交叠的匹配，保留换行和 BOM 后整体交由宿主批准', async (t) => {
@@ -198,6 +213,18 @@ for (const action of ['取消', '超时']) {
     assert.throws(() => readFileSync(join(root, 'late')), /ENOENT/)
   })
 }
+
+test('命令默认保存前 2 MiB，跨截断位置的半个 UTF-8 字符不变成乱码', async (t) => {
+  const { tools } = sandbox(t)
+  const command = 'node -e \'process.stdout.write("x".repeat(2 * 1024 * 1024 - 1) + "测试")\''
+  const output = await tools.forBranch('a').bash.execute('large', { command })
+  const body = output.content[0].text
+  assert.equal(output.details.truncated, true)
+  assert.equal(output.details.exitCode, 0)
+  assert.equal(body.indexOf('\n['), 2 * 1024 * 1024 - 1)
+  assert.doesNotMatch(body, /测试|\ufffd/)
+  assert.match(body, /剩余输出未保存/)
+})
 test('命令必须等本次批准，批准之前撤销或取消不产生副作用', async (t) => {
   const { root } = sandbox(t)
   const calls: string[] = []

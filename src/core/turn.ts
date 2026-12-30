@@ -90,24 +90,26 @@ async function dispatch(
     await io.finishCall(id, { state: 'error', text: 'invalid_arguments' })
     return
   }
-  if (!tool) {
-    if (!treeTools.some((t) => t.name === name)) {
-      await io.finishCall(id, { state: 'error', text: `Tool ${name} not found` })
-      return
-    }
-    // Native tools validate the unmodified parameters and commit their own result.
-    requireThat(await io.startCall(id, true), 'inactive_execution')
-    await io.invoke(id, name === 'compress_context' ? textBeforeTools : undefined)
+  const schema = tool ?? treeTools.find((t) => t.name === name)
+  if (!schema) {
+    await io.finishCall(id, { state: 'error', text: `Tool ${name} not found` })
     return
   }
   let args: Record<string, unknown>
   try {
-    args = validate(declaration(tool), call)
+    // Preserve field-level schema diagnostics for both native and host tools.
+    args = validate(declaration(schema), call)
   } catch (error) {
     await io.finishCall(id, failure(error))
     return
   }
   requireThat(await io.startCall(id, true), 'inactive_execution')
+  if (!tool) {
+    // Only host tools use coercions. Native tools validate the original saved
+    // arguments before checks and commit their own result.
+    await io.invoke(id, name === 'compress_context' ? textBeforeTools : undefined)
+    return
+  }
   let outcome: Outcome
   let progress: Promise<unknown> | undefined
   let progressError: unknown

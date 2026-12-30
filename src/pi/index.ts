@@ -1,7 +1,13 @@
-import { type AgentTool, runAgentLoopContinue } from '@earendil-works/pi-agent-core'
-import { type Message, normalizeContext } from '@earendil-works/pi-ai'
-import type { Thinking } from '../core/index.ts'
-import { type Material, type Projection, TreesError, type Turn, treeTools } from '../core/index.ts'
+import {
+  declarationsEqual,
+  type JsonObject,
+  type Message,
+  normalizeContext,
+  validateToolArguments,
+} from '@earendil-works/pi-ai'
+import { type Material, type Projection, type Thinking, TreesError, type Turn } from '../core/index.ts'
+import type { RuntimeTool, ToolDeclaration } from '../core/runtime-tool.ts'
+import { declarations, executeTurn } from '../core/turn.ts'
 import { translate } from '../i18n/index.ts'
 import type { Locale } from '../i18n/types.ts'
 import type { Connection } from '../policy/connections.ts'
@@ -12,29 +18,25 @@ import { limiter } from './limits.ts'
 import { requestURL, resolveModel, stream } from './providers.ts'
 import { type ResponseLimits, responseGuard } from './response.ts'
 import { attempts } from './retry.ts'
-import { type AttachmentReader, materialMessages, transcript } from './transcript.ts'
+import { type AttachmentReader, type ChatModel, materialMessages, transcript } from './transcript.ts'
 
 export type { Connection } from '../policy/connections.ts'
-export type PiTool = AgentTool & {
-  pluginId?: string
-  /** The tool calls Turn.checkTool itself after its own permission checks. */
-  deferredCheck?: boolean
-}
 export interface PiOptions {
   retry?: () => RetrySettings
   parallelism?: number
   responseLimits?: ResponseLimits
   connection(model: string): Connection
   instructions?(io: Pick<Turn, 'branch' | 'model' | 'records'>): string
-  toolSchemas?: { name: string; description: string; parameters: object }[]
-  tools?(io: Turn): PiTool[]
+  toolSchemas?: ToolDeclaration[]
+  tools?(io: Turn): RuntimeTool[]
   fetch?: typeof fetch
   attachment?: AttachmentReader
   /** Interface language for progress text saved on a running response. */
   locale?: () => Locale
 }
 function connect(options: PiOptions, id: string, thinking?: Thinking, estimate = false) {
-  const c = options.connection(id)
+  // A host may update its existing connection object while this turn waits.
+  const c = { ...options.connection(id) }
   if (c.keyless && (c.apiKey || c.preset || !loopback(new URL(c.baseUrl))))
     throw new TreesError('invalid_keyless')
   if (!estimate && !c.apiKey && !c.keyless) throw new TreesError('no_credentials')
@@ -52,6 +54,7 @@ function connect(options: PiOptions, id: string, thinking?: Thinking, estimate =
       live.apiKey !== c.apiKey ||
       live.keyless !== c.keyless ||
       live.baseUrl !== c.baseUrl ||
+      live.provider !== c.provider ||
       live.model !== c.model ||
       live.preset !== c.preset ||
       live.reasoning !== c.reasoning ||
@@ -165,6 +168,36 @@ function errorCode(reason: string, detail = '') {
     return 'provider_busy'
   return 'provider_failed'
 }
+function bindTools(tools: RuntimeTool[], schemas?: ToolDeclaration[]) {
+  if (!schemas) return tools
+  // A host may expose fewer tools than it has bindings for. Never send or
+  // dispatch one outside the list used to estimate this request.
+  const bindings = new Map(tools.map((tool) => [tool.name, tool]))
+  if (bindings.size !== tools.length) throw new TreesError('duplicate_tool')
+  return schemas.map((schema) => {
+    const tool = bindings.get(schema.name)
+    if (!tool || !declarationsEqual(tool, schema)) throw new TreesError('settings_changed')
+    return tool
+  })
+}
+
+function estimate(model: ChatModel, messages: Message[], tools: ToolDeclaration[]) {
+  // Local input budget. Provider tokenization is still only estimated.
+  const bytes = (x: unknown) => Buffer.byteLength(JSON.stringify(x), 'utf8')
+  const ratio = 2.5
+  const fixed = Math.ceil(bytes([messages[0], tools]) / ratio) + 96
+  const input = bytes(messages.slice(1))
+  const limit = Math.floor((model.contextWindow - model.maxTokens - fixed) * ratio)
+  return {
+    input: fixed + Math.ceil(input / ratio),
+    localBytes: model.contextWindow && limit > 0 ? { input, limit } : undefined,
+    fixed,
+    window: model.contextWindow || undefined,
+    reserve: model.maxTokens,
+    exact: false,
+  }
+}
+
 export function createPi(options: PiOptions) {
   const replay = continuation()
   const limited = limiter(options.parallelism ?? 4)
@@ -203,9 +236,6 @@ export function createPi(options: PiOptions) {
     maxBatchBytes: (model: string) => options.connection(model).maxBatchBytes,
     measure(p: Projection) {
       const { model, settings, level } = connect(options, p.model, p.thinking, true)
-      // Local input budget. Provider tokenization is still only estimated.
-      const bytes = (x: unknown) => Buffer.byteLength(JSON.stringify(x), 'utf8')
-      const ratio = 2.5
       const messages =
         p.purpose === 'task'
           ? transcript(
@@ -216,18 +246,8 @@ export function createPi(options: PiOptions) {
               options.attachment,
             )
           : materialMessages(p as Material)
-      const tools = p.purpose === 'task' ? [...treeTools, ...(options.toolSchemas ?? [])] : []
-      const fixed = Math.ceil(bytes([messages[0], tools]) / ratio) + 96
-      const input = bytes(messages.slice(1))
-      const limit = Math.floor((model.contextWindow - model.maxTokens - fixed) * ratio)
-      return {
-        input: fixed + Math.ceil(input / ratio),
-        localBytes: model.contextWindow && limit > 0 ? { input, limit } : undefined,
-        fixed,
-        window: model.contextWindow || undefined,
-        reserve: model.maxTokens,
-        exact: false,
-      }
+      const tools = p.purpose === 'task' ? declarations(options.toolSchemas ?? []) : []
+      return estimate(model, messages, tools)
     },
     async probe(id: string, thinking: Thinking | undefined, stop: AbortSignal) {
       const { model, settings, problem } = connect(options, id, thinking)
@@ -279,133 +299,78 @@ export function createPi(options: PiOptions) {
         round.previous,
         options.attachment,
       )
-      let textBeforeTools: string | undefined
-      let written = '',
-        failure: string | undefined
-      const started = new Set<string>()
-      const completed = new Set<string>()
-      const native: PiTool[] = treeTools.map((t) => ({
-        ...t,
-        deferredCheck: true,
-        label: t.name,
-        async execute(id: string) {
-          const result = await io.invoke(id, t.name === 'compress_context' ? textBeforeTools : undefined)
-          completed.add(id)
-          if (result.state === 'error') throw new TreesError(result.text)
-          return { content: [{ type: 'text' as const, text: result.text }], details: {} }
+      const initial = messages[0]
+      if (initial.role !== 'system') throw new TreesError('invalid_request')
+      const schemas = options.toolSchemas
+      const bindings = bindTools(options.tools?.(io) ?? [], schemas)
+      return executeTurn(io, bindings, {
+        validate(tool, { id, name, args }) {
+          return validateToolArguments(tool, {
+            type: 'toolCall',
+            id,
+            name,
+            arguments: args as JsonObject,
+          })
         },
-      }))
-      const registered = [...native, ...(options.tools?.(io) ?? [])]
-      const tools: AgentTool[] = registered.map(
-        (t): AgentTool => ({
-          ...t,
-          async execute(id, args, signal, progress) {
-            io.signal.throwIfAborted()
-            if (failure || !(await io.startCall(id, true))) throw new TreesError('inactive_execution')
-            started.add(id)
-            io.signal.throwIfAborted()
-            if (!t.deferredCheck) await io.checkTool?.(id, args as Record<string, unknown>)
-            io.signal.throwIfAborted()
-            return t.execute(id, args, signal, progress)
-          },
-        }),
-      )
-      await run(
-        io.signal,
-        async () => {
-          failure = undefined
-          await runAgentLoopContinue(
-            { messages: [...messages], tools },
-            {
-              model,
-              convertToLlm: (xs) => xs as Message[],
-              toolExecution: 'parallel',
-              finishTurn: () => ({ action: 'end' }),
-            },
-            async (event) => {
-              if (io.signal.aborted) return
-              if (
-                event.type === 'message_update' &&
-                event.assistantMessageEvent.type === 'toolcall_start'
-              ) {
-                published()
-                textBeforeTools ??= written
-                await io.respond(
-                  '',
-                  [],
-                  translate(options.locale?.() ?? 'zh-CN', 'server.activity.preparingTools'),
-                )
-              }
-              if (event.type === 'tool_execution_update' && started.has(event.toolCallId)) {
-                const text = event.partialResult?.content?.[0]?.text
-                if (typeof text === 'string') await io.progress(event.toolCallId, text)
-              }
-              if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
-                const delta = event.assistantMessageEvent.delta
-                if (delta) {
-                  published()
-                  written += delta
-                  await io.respond(delta)
-                }
-              }
-              if (event.type === 'message_end' && event.message.role === 'assistant') {
-                const { stopReason, content, errorMessage } = event.message
-                failure = problem()
-                if (!failure && !['stop', 'toolUse'].includes(stopReason))
-                  failure = errorCode(stopReason, errorMessage)
-                const calls = content
-                  .filter((x) => x.type === 'toolCall')
-                  .map((c) => {
-                    const pluginId = registered.find((t) => t.name === c.name)?.pluginId
-                    return { id: c.id, name: c.name, args: c.arguments, ...(pluginId && { pluginId }) }
-                  })
-                const body = content
-                  .filter((x) => x.type === 'text')
-                  .map((x) => x.text)
-                  .join('')
-                if (!body.startsWith(written)) throw new TreesError('inconsistent_stream')
-                if (calls.length || body.length > written.length) {
-                  published()
-                  await io.respond(body.slice(written.length), calls)
-                }
-                if (!failure && calls.length && model.reasoning) round.keep(io.executionId, content)
-                else if (!failure) replay.clear(io.branch)
-              }
-              if (event.type === 'tool_execution_end' && !failure) {
-                const id = event.toolCallId
-                if (completed.has(id)) return
-                const result = event.result as {
-                  details?: {
-                    truncated?: boolean
-                    truncation?: unknown
-                    exitCode?: number
-                    snapshot?: unknown
-                    aborted?: boolean
-                  }
-                  content: { type: string; text?: string }[]
-                }
-                const text = result.content
-                  .map((b) => (b.type === 'text' ? b.text : '[Non-text content was not saved]'))
-                  .join('\n')
-                await io.finishCall(id, {
-                  text,
-                  ...(event.toolName === 'bash' && Number.isSafeInteger(result.details?.exitCode)
-                    ? { exitCode: result.details?.exitCode }
-                    : {}),
-                  truncated: result.details?.truncated || !!result.details?.truncation || undefined,
-                  snapshot: result.details?.snapshot,
-                  state: result.details?.aborted ? 'aborted' : event.isError ? 'error' : 'done',
-                })
-              }
-            },
-            io.signal,
-            (_, context) =>
-              limited(io.signal, () => stream(model, context, { ...settings, signal: io.signal })),
+        request(tools, emit) {
+          // The SDK exposes live registrations, and direct callers may supply
+          // bindings only. Check the final request against the same budget.
+          if (
+            model.contextWindow &&
+            estimate(model, messages, tools).input > model.contextWindow - model.maxTokens
           )
-          if (failure) throw new TreesError(failure)
+            throw new TreesError('capacity_exceeded')
+          initial.toolsAdded = tools
+          const context = normalizeContext({ messages })
+          return run(
+            io.signal,
+            async () => {
+              const response = await limited(io.signal, () =>
+                stream(model, context, { ...settings, signal: io.signal }),
+              )
+              for await (const event of response) {
+                io.signal.throwIfAborted()
+                if (event.type === 'toolcall_start') {
+                  published()
+                  await emit(
+                    '',
+                    translate(options.locale?.() ?? 'zh-CN', 'server.activity.preparingTools'),
+                  )
+                } else if (event.type === 'text_delta' && event.delta) {
+                  published()
+                  await emit(event.delta)
+                }
+              }
+              const { content, stopReason, errorMessage } = await response.result()
+              io.signal.throwIfAborted()
+              const failure =
+                problem() ??
+                (stopReason === 'stop' || stopReason === 'toolUse'
+                  ? undefined
+                  : errorCode(stopReason, errorMessage))
+              const text = content
+                .filter((c) => c.type === 'text')
+                .map((c) => c.text)
+                .join('')
+              const calls = content
+                .filter((c) => c.type === 'toolCall')
+                .map((c) => ({
+                  id: c.id,
+                  name: c.name,
+                  args: c.arguments,
+                  malformed: c.argumentsError !== undefined,
+                }))
+              // Only empty transient failures can be retried. A partial reply
+              // must instead reach Core so it can preserve skipped calls.
+              if (failure && !text && !calls.length) throw new TreesError(failure)
+              if (!failure && calls.length && model.reasoning) round.keep(io.executionId, content)
+              else if (!failure) replay.clear(io.branch)
+              return { text, calls, failure }
+            },
+            io.retry,
+          )
         },
-        io.retry,
-      )
+      })
     },
   }
 }

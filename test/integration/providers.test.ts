@@ -169,7 +169,7 @@ test('原生三种协议用匹配的端点、密钥头和思考等级。流结�
   }
 })
 
-test('预设目录逐模型逐等级经 Pi 生成不同参数，非推理模型没有虚假的开关', async () => {
+test('预设目录逐模型逐等级经 pi-ai 生成不同参数，非推理模型没有虚假的开关', async () => {
   const { providerCatalog } = await import('../../src/pi/providers.ts')
   const providers = providerCatalog()
   assert.deepEqual(
@@ -518,6 +518,7 @@ test('原生工具续接携带对应签名或加密块，工具之后的分叉�
     const secret = Buffer.from('synthetic-signature-' + preset).toString('base64')
     const sent: string[] = []
     const adapter = createPi({
+      instructions: () => 'local-project-guidance',
       connection: (id) =>
         id === 'native' ? { ...deepseek, preset, model, baseUrl, contextWindow: 128000 } : deepseek,
       fetch: async (url, init) => {
@@ -539,6 +540,13 @@ test('原生工具续接携带对应签名或加密块，工具之后的分叉�
       )
       assert.equal(lines[1].calls?.[0].state, 'done', preset)
       assert.equal(sent.length, 2, preset)
+      for (const packet of sent) {
+        const body = JSON.parse(packet)
+        if (preset === 'openai') assert.equal(body.input[0].role, 'developer')
+        const prompt = body.input?.[0]?.content ?? body.system ?? body.systemInstruction
+        assert.match(JSON.stringify(prompt), /local-project-guidance/, preset)
+        assert.match(JSON.stringify(body.tools), /list_trees_branches/, preset)
+      }
       assert.ok(sent[1].includes(secret), preset + ' continuation')
       assert.ok(sent[1].includes(field), preset + ' results')
       for (const output of [lines, await tree.snapshot(), await tree.turn(lines[1].id)]) {

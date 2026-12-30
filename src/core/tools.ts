@@ -343,7 +343,7 @@ export async function invoke(
     requireThat(valid(call.name, call.args), 'invalid_arguments')
     if (['fork_trees_branch', 'send_to_trees_branch'].includes(call.name))
       requireThat(!exhausted(db.state), 'call_limit')
-    if (options.beforeTool) await checkTool(db, options, key, callId, call.args, signal)
+    if (call.checking || options.beforeTool) await checkTool(db, options, key, callId, call.args, signal)
     const effect = await prepare(db.state, e, call, options, signal, textBeforeTools)
     const committed = await db.write((d) => {
       signal.throwIfAborted()

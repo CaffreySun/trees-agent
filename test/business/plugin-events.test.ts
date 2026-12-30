@@ -8,6 +8,7 @@ import {
   type Tree,
   TreesError,
 } from '../../src/core/index.ts'
+import { executeTurn } from '../../src/core/turn.ts'
 
 test('只在分支保存已确认后通知一次，失败、重放与未决变更不提前发布', async (t) => {
   let pending: Commit | undefined
@@ -82,10 +83,34 @@ test('工具结果回执丢失后等同一变更核实，既不提前通知也�
       if (e.type === 'toolResult') results.push(e)
     },
     async execute(io) {
-      await io.respond('回答', [{ id: 'call', pluginId: 'p', name: 'plugin_check', args: {} }])
-      await io.startCall('call')
-      dispatches++
-      await io.finishCall('call', { state: 'done', text: 'confirmed', snapshot: { count: 1 } })
+      await executeTurn(
+        io,
+        [
+          {
+            name: 'plugin_check',
+            label: '检查',
+            description: '检查',
+            parameters: { type: 'object' },
+            pluginId: 'p',
+            async execute() {
+              dispatches++
+              return {
+                content: [{ type: 'text', text: 'confirmed' }],
+                details: { snapshot: { count: 1 } },
+              }
+            },
+          },
+        ],
+        {
+          validate: (_tool, call) => call.args,
+          async request() {
+            return {
+              text: '回答',
+              calls: ['call', 'queued'].map((id) => ({ id, name: 'plugin_check', args: {} })),
+            }
+          },
+        },
+      )
     },
   })
   t.after(() => tree.close())
@@ -102,6 +127,10 @@ test('工具结果回执丢失后等同一变更核实，既不提前通知也�
   const line = (await tree.history({ current: branch }))[1]
   assert.equal(dispatches, 1)
   assert.deepEqual(line.calls?.[0].snapshot, { count: 1 })
+  assert.deepEqual(
+    line.calls?.map((call) => call.state),
+    ['done', 'skipped'],
+  )
   assert.deepEqual(results, [
     {
       type: 'toolResult',
@@ -113,6 +142,17 @@ test('工具结果回执丢失后等同一变更核实，既不提前通知也�
       source: 'plugin',
       pluginId: 'p',
       state: 'done',
+    },
+    {
+      type: 'toolResult',
+      sessionId: tree.sessionId,
+      branch,
+      executionId: line.executionId,
+      callId: 'queued',
+      name: 'plugin_check',
+      source: 'plugin',
+      pluginId: 'p',
+      state: 'skipped',
     },
   ])
 })

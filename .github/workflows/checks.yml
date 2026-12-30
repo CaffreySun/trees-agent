@@ -33,6 +33,31 @@ permissions:
   contents: read
 
 jobs:
+  # The Linux suite cannot exercise Windows file permissions or junctions.
+  windows-records:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.14.0'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check private records, upgrades and link handling
+        run: >-
+          node --test --test-timeout=30000 --test-concurrency=2
+          test/integration/projects.test.ts
+          test/integration/sdk.test.ts
+          test/integration/settings.test.ts
+          test/integration/workspace-tools.test.ts
+          test/service/browser-logins.test.ts
+          test/service/http.test.ts
+          test/service/projects.test.ts
+
   suite:
     permissions:
       contents: read

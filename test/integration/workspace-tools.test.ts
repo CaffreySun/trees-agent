@@ -14,12 +14,189 @@ import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { workspaceTools } from '../../src/sdk/workspace-tools.ts'
 
+const directoryLink = process.platform === 'win32' ? 'junction' : 'dir'
+
 function sandbox(t: TestContext) {
   const base = mkdtempSync(join(tmpdir(), 'trees-files-'))
   t.after(() => rmSync(base, { force: true, recursive: true }))
   const root = join(base, 'workspace')
   mkdirSync(root)
   return { base, root, tools: workspaceTools(root, { allowShell: true }) }
+}
+
+test('项目权限同时决定请求、预算和执行可见的工具与参数', (t) => {
+  const { root } = sandbox(t)
+  for (const [options, expected] of [
+    [{ allowShell: true }, ['read', 'bash', 'edit', 'write']],
+    [{ allowShell: false }, ['read', 'edit', 'write']],
+    [{ allowShell: true, readOnly: true }, ['read']],
+  ] as const) {
+    const tools = workspaceTools(root, options)
+    const active = Object.values(tools.forBranch('branch')).filter(tools.enabled)
+    assert.deepEqual(
+      active.map((tool) => tool.name),
+      expected,
+    )
+    assert.deepEqual(
+      active.map(({ name, description, parameters }) => ({ name, description, parameters })),
+      tools.toolSchemas,
+    )
+  }
+})
+
+test('文件和技能均可按行续读，达到行数或字节上限给出可前进的起点', async (t) => {
+  const { root } = sandbox(t)
+  const read = workspaceTools(root, {
+    allowShell: false,
+    readSkill(key) {
+      assert.equal(key, 'listed')
+      return '标题\n内容\n示例'
+    },
+  }).forBranch('a').read
+  const path = 'notes'
+  writeFileSync(join(root, path), '第1行\n' + '正文\n'.repeat(1999) + '最后一行')
+  const page = await read.execute('first', { path })
+  assert.equal(page.details.truncated, true)
+  assert.match(page.content[0].text, /offset=2001/)
+  assert.doesNotMatch(page.content[0].text, /最后一行/)
+  assert.equal((await read.execute('next', { path, offset: 2001 })).content[0].text, '最后一行')
+  const skill = await read.execute('skill', { path: 'skill://listed', offset: 2, limit: 1 })
+  assert.match(skill.content[0].text, /^内容\n.*\n.*offset=3/)
+  assert.doesNotMatch(skill.content[0].text, /标题|示例/)
+  for (const invalid of [0, -1, 0.5, '2', null]) {
+    await assert.rejects(read.execute('bad', { path, offset: invalid }), /invalid_offset/)
+    await assert.rejects(read.execute('bad', { path, limit: invalid }), /invalid_limit/)
+  }
+  const boundary = '页'.repeat(17066) + 'ab'
+  assert.equal(Buffer.byteLength(boundary), 50 * 1024)
+  writeFileSync(join(root, path), boundary + '\n' + boundary + 'c\n结束')
+  const full = (await read.execute('exact', { path })).content[0].text
+  assert.ok(full.startsWith(boundary))
+  assert.match(full, /offset=2/)
+  const over = await read.execute('over', { path, offset: 2 })
+  assert.match(over.content[0].text, /50 KiB.*offset=3/)
+  assert.doesNotMatch(over.content[0].text, /页|结束/)
+  assert.equal((await read.execute('end', { path, offset: 3 })).content[0].text, '结束')
+  await assert.rejects(read.execute('past', { path, offset: 4 }), /invalid_offset/)
+})
+
+test('编辑以同一原文为准，拒绝重复或交叠的匹配，保留换行和 BOM 后整体交由宿主批准', async (t) => {
+  const { root } = sandbox(t)
+  const path = 'source'
+  const file = join(root, path)
+  const original = '\ufeffabc\r\ndef\r\nabc.\r\n'
+  writeFileSync(file, original)
+  const approved: string[] = []
+  const branch = workspaceTools(root, {
+    allowShell: false,
+    allowEffect(effect) {
+      if (effect.kind === 'edit') approved.push(effect.content)
+      return true
+    },
+  }).forBranch('edit')
+  await branch.read.execute('read', { path })
+  for (const [fragments, error] of [
+    [['abc'], /non_unique_match/],
+    [['def', 'missing'], /non_unique_match/],
+    [['de', 'ef'], /overlapping_edits/],
+  ] as const) {
+    const edits = fragments.map((oldText) => ({ oldText, newText: 'X' }))
+    await assert.rejects(branch.edit.execute('bad', { path, edits }), error)
+    assert.equal(readFileSync(file, 'utf8'), original)
+  }
+  assert.deepEqual(approved, [])
+  await branch.edit.execute('edit', {
+    path,
+    edits: [
+      { oldText: 'def\r\nabc.', newText: 'abc\n新行' },
+      { oldText: 'abc\r\n', newText: 'def\n' },
+    ],
+  })
+  const expected = '\ufeffdef\r\nabc\r\n新行\r\n'
+  assert.deepEqual(approved, [expected])
+  assert.equal(readFileSync(file, 'utf8'), expected)
+})
+
+test('同名分支不跨会话共用读版本，审批期间改动或取消时不落盘', async (t) => {
+  const { root, tools } = sandbox(t)
+  const path = 'note'
+  const file = join(root, path)
+  await tools.forBranch('main', 'one').write.execute('new', { path, content: 'first' })
+  const second = tools.forBranch('main', 'two')
+  await assert.rejects(second.write.execute('cross', { path, content: 'other' }), /file_changed/)
+  await second.read.execute('read', { path })
+  const stop = new AbortController()
+  const checked = tools.forBranch('main', 'two', async (id, args) => {
+    if (id === 'append') {
+      assert.deepEqual(args, { path, content: '+', append: true })
+      writeFileSync(file, 'external')
+    } else stop.abort()
+  })
+  await assert.rejects(
+    checked.write.execute('append', { path, content: '+', append: true }),
+    /file_changed/,
+  )
+  assert.equal(readFileSync(file, 'utf8'), 'external')
+  await assert.rejects(
+    checked.write.execute('cancel', { path: 'nested/new', content: 'x' }, stop.signal),
+    /abort/i,
+  )
+  assert.deepEqual(
+    tools.browse().map(({ name }) => name),
+    ['note'],
+  )
+})
+
+test('Bash 在含空格的中文路径执行获准的完整多行长命令，保留引号和重定向', async (t) => {
+  const { root } = sandbox(t)
+  const folder = join(root, '项目 空格')
+  mkdirSync(folder)
+  const marker = '开头' + 'x'.repeat(40000) + '末尾'
+  const command = [
+    "value='" + marker + "'",
+    'printf "%s" "$value" > "结果 文件"',
+    "printf '%s' '\"$value\"' >&2",
+  ].join('\n')
+  const approvals: string[] = []
+  const shell = workspaceTools(folder, {
+    allowShell: true,
+    async approveCommand(input) {
+      approvals.push(input.command)
+      return true
+    },
+  }).forBranch('branch').bash
+  const result = await shell.execute('long', { command })
+  assert.equal(result.details.exitCode, 0)
+  assert.match(result.content[0].text, /^"\$value"/)
+  assert.equal(readFileSync(join(folder, '结果 文件'), 'utf8'), marker)
+  await assert.rejects(shell.execute('nul', { command: 'echo prefix\0suffix' }), /invalid_command/)
+  assert.deepEqual(approvals, [command])
+})
+
+for (const action of ['取消', '超时']) {
+  test('命令' + action + '后实际子进程退出，保留已产生的结果', async (t) => {
+    const { root, tools } = sandbox(t)
+    const stop = new AbortController()
+    const command =
+      'node -e \'require("node:fs").writeFileSync("started", String(process.pid)); setTimeout(()=>{}, 15000)\'; echo finished > late'
+    const timeout = action === '超时' ? 2 : 10
+    const run = tools.forBranch('branch').bash.execute('run', { command, timeout }, stop.signal)
+    const rejected = assert.rejects(run, action === '超时' ? /command_timeout/ : /abort/i)
+    const marker = join(root, 'started')
+    await t.waitFor(() => assert.ok(Number(readFileSync(marker, 'utf8')) > 1), {
+      timeout: 5000,
+      interval: 10,
+    })
+    const pid = Number(readFileSync(marker, 'utf8'))
+    assert.equal(process.kill(pid, 0), true)
+    if (action === '取消') stop.abort()
+    await rejected
+    await t.waitFor(() => assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }), {
+      timeout: 3000,
+    })
+    assert.equal(readFileSync(marker, 'utf8'), String(pid))
+    assert.throws(() => readFileSync(join(root, 'late')), /ENOENT/)
+  })
 }
 test('命令必须等本次批准，批准之前撤销或取消不产生副作用', async (t) => {
   const { root } = sandbox(t)
@@ -116,7 +293,7 @@ test('读写和浏览均限制在实际工作区，不跟随越界目录链接',
   const { root, base, tools } = sandbox(t)
   const a = tools.forBranch('a')
   writeFileSync(join(base, 'outside.txt'), 'test')
-  symlinkSync(base, join(root, 'outside'))
+  symlinkSync(base, join(root, 'outside'), directoryLink)
   for (const path of ['../outside.txt', 'outside/outside.txt']) {
     await assert.rejects(a.read.execute('x', { path }), /outside_workspace/)
     await assert.rejects(a.write.execute('y', { path, content: 'bad' }), /outside_workspace/)
@@ -134,10 +311,14 @@ test('命令从工作区启动且不继承应用凭据，超长输出标记截�
     else process.env.TREES_TOOL_TEST_KEY = saved
   })
   const run = tools.forBranch('a').bash
-  const result = await run.execute('x', { command: 'pwd; printf "%s" "$TREES_TOOL_TEST_KEY"; exit 3' })
+  const pwd = process.platform === 'win32' ? 'pwd -W' : 'pwd'
+  const result = await run.execute('x', {
+    command: pwd + '; printf "%s" "$TREES_TOOL_TEST_KEY"; exit 3',
+  })
   assert.equal(result.isError, true)
-  const text = JSON.stringify(result.content)
-  assert.ok(text.includes(tools.root))
+  assert.equal(result.details.exitCode, 3)
+  const text = result.content[0].text
+  assert.equal(realpathSync.native(text.split('\n')[0]), tools.root)
   assert.doesNotMatch(text, /for-tests-only/)
   const controller = new AbortController()
   const running = run.execute(
@@ -170,7 +351,10 @@ test('经 Pi 请求实际调用工作区工具，保留截断状态并把保存�
       connection: () => fixture,
       fetch: f.fetch,
       toolSchemas: bindings.toolSchemas,
-      tools: (io) => Object.values(bindings.forBranch(io.branch)),
+      tools: (io) =>
+        Object.values(bindings.forBranch(io.branch, io.sessionId, io.checkTool)).filter(
+          bindings.enabled,
+        ),
     }),
   })
   await tree.send({ to: tree.initialBranchId, text: '检查' })
@@ -306,11 +490,14 @@ test('普通文件工具拒绝敏感文件、控制目录和它们的别名，�
   const client = tools.forBranch('scope')
   for (const folder of ['.git', '.trees', '.ssh', '.agents']) mkdirSync(join(root, folder))
   writeFileSync(join(root, '.env.local'), 'PRIVATE')
-  symlinkSync(join(root, '.env.local'), join(root, 'alias'))
+  writeFileSync(join(root, '.ssh', 'record.txt'), 'PRIVATE')
+  symlinkSync(join(root, '.ssh'), join(root, 'alias'), directoryLink)
+  if (process.platform !== 'win32') symlinkSync(join(root, '.env.local'), join(root, 'file-alias'))
   linkSync(join(root, '.env.local'), join(root, 'link'))
   for (const path of [
     '.env.local',
-    'alias',
+    'alias/record.txt',
+    ...(process.platform === 'win32' ? [] : ['file-alias']),
     'link',
     '.git/config',
     '.trees/settings.json',
@@ -396,7 +583,7 @@ test('同仓库的 git worktree 可读写，其他仓库、越界链接和受保
     a.write.execute('w2', { path: join(other, 'note.txt'), content: 'x' }),
     /outside_workspace/,
   )
-  symlinkSync(base, join(wt, 'out'))
+  symlinkSync(base, join(wt, 'out'), directoryLink)
   writeFileSync(join(base, 'outside.txt'), 'test')
   await assert.rejects(
     a.read.execute('r3', { path: join(wt, 'out', 'outside.txt') }),
@@ -430,7 +617,7 @@ test('同仓库的 git worktree 可读写，其他仓库、越界链接和受保
   assert.deepEqual(effects, [
     {
       kind: 'write',
-      path: realpathSync(wt) + '/audit.txt',
+      path: join(realpathSync(wt), 'audit.txt'),
       content: 'audit',
       branch: 'b',
     },
@@ -539,7 +726,10 @@ test('经 Pi 请求模型可用 append 分批写入，文件和工具记录与�
       connection: () => fixture,
       fetch: f.fetch,
       toolSchemas: bindings.toolSchemas,
-      tools: (io) => Object.values(bindings.forBranch(io.branch)),
+      tools: (io) =>
+        Object.values(bindings.forBranch(io.branch, io.sessionId, io.checkTool)).filter(
+          bindings.enabled,
+        ),
     }),
   })
   t.after(() => tree.close())
@@ -587,7 +777,10 @@ test('经 Pi 请求时模型可以直接写入同仓库的 worktree 路径', asy
       connection: () => fixture,
       fetch: f.fetch,
       toolSchemas: bindings.toolSchemas,
-      tools: (io) => Object.values(bindings.forBranch(io.branch)),
+      tools: (io) =>
+        Object.values(bindings.forBranch(io.branch, io.sessionId, io.checkTool)).filter(
+          bindings.enabled,
+        ),
     }),
   })
   t.after(() => tree.close())

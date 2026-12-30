@@ -2,6 +2,12 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## 0.4.13-preview.16 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.16`
+
+- fix(deps): update the bundled minimatch to 11.0.25
+
 ## 0.4.13-preview.15 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.15`

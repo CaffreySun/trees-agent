@@ -842,6 +842,8 @@ test('压缩命令保留正文和附件草稿，只有之后明确发送消息�
   )
   await click(page, '发送消息')
   await draft.locator('.attachment-item').waitFor({ state: 'detached' })
+  // The composer clears the draft before the send reaches the server.
+  await page.locator('.entry').getByText('接下来核对这份文件', { exact: true }).waitFor()
   await session.idle()
   const messages = (await session.history({ current: branch })).filter((r) => r.kind === 'message')
   assert.equal(messages.length, 1)

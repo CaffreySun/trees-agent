@@ -25,7 +25,7 @@ import {
 import { manage } from '../../src/server/workspaces.ts'
 import { capture, fixture, frames, pauseStream } from '../support/completions.ts'
 import { linkDirectory } from '../support/links.ts'
-import { allowOtherReaders, assertPrivateFile } from '../support/private-file.ts'
+import { allowOtherReaders, assertPrivateFile, replaceOnOpen } from '../support/private-file.ts'
 
 async function setup(t: TestContext, provider?: ReturnType<typeof capture>) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-projects-')))
@@ -263,6 +263,16 @@ test('仅含路径的旧列表可以读取但不授予信任，明确记住后�
   recent.update(directory, 'remember', target.identity)
   assertPrivateFile(file)
   assert.ok(recent.reuse(target))
+})
+
+test('工作台核对权限后文件被替换，即使内容相同也不能沿用原检查', (t) => {
+  const data = realpathSync(mkdtempSync(join(tmpdir(), 'trees-load-')))
+  t.after(() => rmSync(data, { recursive: true, force: true }))
+  const state = workbenchState(data, () => {})
+  state.save({ projects: [] })
+  replaceOnOpen(t, join(data, 'workbench.json'), () => {
+    assert.throws(() => state.read(), { code: 'file_changed' })
+  })
 })
 
 test('保存中途放宽原件权限或替换临时文件都不能覆盖工作台', (t) => {

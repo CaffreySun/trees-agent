@@ -136,4 +136,6 @@ npm run verify:fix -- 2626cff HEAD test/web/settings-scope.test.ts:401 "[setting
 | [升级](../../test/service/projects.test.ts) | 空闲时保存并准备升级。任务、审批或保存尚未完成时拒绝。工作台无法保存时旧服务仍可用，恢复文件权限后重试，保存最后一次位置和权限变更。 |
 | [数据库和恢复](../../test/integration/sdk.test.ts)、[设置](../../test/integration/settings.test.ts)、[工具](../../test/integration/workspace-tools.test.ts)与[静态资源](../../test/service/http.test.ts) | 在 Windows 用目录联接验证目录改向，文件硬链接单独检查。仅创建文件符号链接返回 `EPERM` 时跳过该项，在 Linux 补验真实符号链接。核对链接外的文件未被读出、覆盖或清理。 |
 
+对工作台和登录记录，在权限检查之后、打开文件之前换入内容相同的新文件。两者都必须拒绝本次读取。另查工作台启动时记录已损坏的情况。直接升级不能用空清单覆盖损坏文件，用户重新打开项目后可以保存新清单。
+
 [日常检查](../../.github/workflows/checks.yml)在拉取请求、主分支和候选分支推送时用 Windows 运行这七个文件。Linux 继续运行完整集成和服务测试。Windows 的持久登录和升级用例直接启动本地服务，命令行独立前台的安装验证另计。

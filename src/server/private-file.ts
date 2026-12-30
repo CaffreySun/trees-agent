@@ -64,26 +64,27 @@ export function checkPrivateFile(path: string, file: Stats, code: string) {
   checkUnchanged(path, file, code)
 }
 
-// A read-modify-write keeps the exact snapshot checked by that read, including
-// an absent file. Never reuse permission decisions across separate operations.
+// Retain the identity from a read-modify-write, including an absent file.
+// Only legacy lists with no trust decisions can omit the old file's ACL check.
 export function replacePrivateFile(
   path: string,
   content: string,
   check: () => void,
   code: string,
-  read?: { file: Stats | undefined },
+  read?: { file: Stats | undefined; pathsOnly: boolean },
 ) {
   const before = read ? read.file : lstatSync(path, { throwIfNoEntry: false })
   if (before) requireThat(before.isFile() && before.nlink === 1, code)
+  const inspect = before && !read?.pathsOnly
   const verify = () => {
     check()
     checkUnchanged(path, before)
   }
   if (process.platform !== 'win32') {
-    if (before && !read) checkPrivateFile(path, before, code)
+    if (inspect) checkPrivateFile(path, before, code)
     return replace(path, content, verify)
   }
   replace(path, content, verify, (temp, text) =>
-    windowsAccess(before && !read ? path : undefined, code, { temp, text }),
+    windowsAccess(inspect ? path : undefined, code, { temp, text }),
   )
 }

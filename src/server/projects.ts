@@ -55,23 +55,26 @@ const rootOf = (item: Recent) => (typeof item === 'string' ? item : item.directo
 export function recentProjects(data: string, check: () => void) {
   const path = join(data, 'recent.json')
   const epoch = id()
-  function read() {
+  function snapshot() {
     check()
     const file = lstatSync(path, { throwIfNoEntry: false })
-    if (!file) return { file, entries: [] }
+    if (!file) return { file, entries: [], pathsOnly: true }
     try {
-      const content = readRegular(path, 512 * 1024)
+      const content = readRegular(path, 512 * 1024, file)
       const entries = recentEntries.parse(JSON.parse(content.toString('utf8')))
       // Legacy path-only lists do not grant access to a project.
-      if (entries.some((item) => typeof item !== 'string'))
-        checkPrivateFile(path, file, 'invalid_recent')
-      return { file, entries }
+      return { file, entries, pathsOnly: entries.every((item) => typeof item === 'string') }
     } catch {
       throw new TreesError('invalid_recent')
     }
   }
+  function read() {
+    const { file, entries, pathsOnly } = snapshot()
+    if (file && !pathsOnly) checkPrivateFile(path, file, 'invalid_recent')
+    return entries
+  }
   function reuse(target: ProjectPath, requested = target.directory) {
-    const { entries } = read()
+    const entries = read()
     // A recent path that now redirects to a different project needs fresh review.
     if (requested !== target.directory && entries.some((item) => rootOf(item) === requested)) return
     const saved = entries.find((item) => rootOf(item) === target.directory)
@@ -79,8 +82,10 @@ export function recentProjects(data: string, check: () => void) {
       return fingerprint([epoch, saved])
   }
   function update(root: string, action: 'remember' | 'once' | 'touch' | 'forget', identity?: string) {
-    const snapshot = read()
-    const { entries } = snapshot
+    // An update only constructs the next list. Validate the original's ACL
+    // together with staging the write, before persisting any decision.
+    const current = snapshot()
+    const { entries } = current
     const next = entries.filter((item) => rootOf(item) !== root)
     if (action === 'remember') {
       requireThat(identity, 'invalid_workspace')
@@ -88,9 +93,9 @@ export function recentProjects(data: string, check: () => void) {
     } else if (action === 'touch') {
       next.unshift(entries.find((item) => rootOf(item) === root) ?? root)
     } else if (action === 'once') next.unshift(root)
-    replacePrivateFile(path, JSON.stringify(next.slice(0, 20)), check, 'invalid_recent', snapshot)
+    replacePrivateFile(path, JSON.stringify(next.slice(0, 20)), check, 'invalid_recent', current)
   }
-  return { list: () => read().entries.map(rootOf), update, reuse }
+  return { list: () => read().map(rootOf), update, reuse }
 }
 // The workbench describes membership, never authorization. Even a saved
 // 'trusted' entry needs a separate, still valid decision in recent.json.
@@ -105,16 +110,13 @@ export type Workbench = z.infer<typeof workbenchSchema>
 export function workbenchState(data: string, check: () => void) {
   const path = join(data, 'workbench.json')
   const limit = 4 * 1024 * 1024
-  function verify() {
-    check()
-    const file = lstatSync(path, { throwIfNoEntry: false })
-    if (file) checkPrivateFile(path, file, 'invalid_workbench')
-    return file
-  }
   return {
     read(): Workbench {
-      if (!verify()) return { projects: [] }
-      return workbenchSchema.parse(JSON.parse(readRegular(path, limit).toString('utf8')))
+      check()
+      const file = lstatSync(path, { throwIfNoEntry: false })
+      if (!file) return { projects: [] }
+      checkPrivateFile(path, file, 'invalid_workbench')
+      return workbenchSchema.parse(JSON.parse(readRegular(path, limit, file).toString('utf8')))
     },
     save(state: Workbench) {
       check()

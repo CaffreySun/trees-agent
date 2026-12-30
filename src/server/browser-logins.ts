@@ -25,16 +25,13 @@ type Login = z.infer<typeof login>
 // Each login has its own signing key. Removing it also revokes copied cookies after restart.
 export function browserLogins(directory: string, verify: () => void) {
   const file = join(directory, 'browser.json')
-  function check() {
-    verify()
-    const info = lstatSync(file, { throwIfNoEntry: false })
-    if (info) checkPrivateFile(file, info, 'unsafe_browser_logins')
-    return info
-  }
   let state: State = { port: 0, logins: [] }
-  if (check()) {
+  verify()
+  const info = lstatSync(file, { throwIfNoEntry: false })
+  if (info) {
+    checkPrivateFile(file, info, 'unsafe_browser_logins')
     try {
-      state = schema.parse(JSON.parse(readRegular(file, 1024 * 1024).toString('utf8')))
+      state = schema.parse(JSON.parse(readRegular(file, 1024 * 1024, info).toString('utf8')))
     } catch {
       throw new TreesError('invalid_browser_logins')
     }

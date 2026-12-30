@@ -24,9 +24,7 @@ import { id, requireThat } from '../core/ledger.ts'
 import { maxFileBytes } from '../policy/files.ts'
 
 const flags = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
-export function checkUnchanged(path: string, before: Stats | undefined, code = 'file_changed') {
-  const after = lstatSync(path, { throwIfNoEntry: false })
-  if (!before) return requireThat(!after, code)
+function checkSameFile(before: Stats, after: Stats | undefined, code: string) {
   requireThat(
     after?.isFile() &&
       after.nlink === 1 &&
@@ -39,6 +37,12 @@ export function checkUnchanged(path: string, before: Stats | undefined, code = '
       after.mode === before.mode,
     code,
   )
+}
+
+export function checkUnchanged(path: string, before: Stats | undefined, code = 'file_changed') {
+  const after = lstatSync(path, { throwIfNoEntry: false })
+  if (!before) return requireThat(!after, code)
+  checkSameFile(before, after, code)
 }
 
 function createPrivateFile(path: string, text: string) {
@@ -78,8 +82,9 @@ function verify(fd: number, path: string, limit: number) {
   )
   return file
 }
-function bytes(fd: number, path: string, limit: number) {
+function bytes(fd: number, path: string, limit: number, expected?: Stats) {
   const file = verify(fd, path, limit)
+  if (expected) checkSameFile(expected, file, 'file_changed')
   const contents = Buffer.alloc(file.size)
   let offset = 0
   while (offset < contents.length) {
@@ -91,11 +96,11 @@ function bytes(fd: number, path: string, limit: number) {
   requireThat(after.size === file.size && after.ctimeMs === file.ctimeMs, 'file_changed')
   return contents
 }
-export function readRegular(path: string, limit = maxFileBytes) {
+export function readRegular(path: string, limit = maxFileBytes, expected?: Stats) {
   requireThat(lstatSync(path).isFile(), 'unsupported_file')
   const fd = openSync(path, flags | constants.O_RDONLY)
   try {
-    return bytes(fd, path, limit)
+    return bytes(fd, path, limit, expected)
   } finally {
     closeSync(fd)
   }

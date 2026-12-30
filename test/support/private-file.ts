@@ -1,10 +1,36 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, lstatSync } from 'node:fs'
+import fs, { chmodSync, lstatSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
+import type { TestContext } from 'node:test'
 
 const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
 const system32 = join(systemRoot, 'System32')
+
+// Change the actual file at open time, without relying on a timer or replacing
+// the server's permission checks. Even identical JSON must get a fresh check.
+export function replaceOnOpen(t: TestContext, file: string, read: () => void) {
+  const other = file + '.other'
+  fs.copyFileSync(file, other)
+  const open = fs.openSync
+  let changed = false
+  try {
+    t.mock.method(fs, 'openSync', (...args: Parameters<typeof open>) => {
+      if (!changed && args[0] === file) {
+        fs.renameSync(other, file)
+        changed = true
+      }
+      return open(...args)
+    })
+    syncBuiltinESMExports()
+    read()
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+    assert.ok(changed)
+  }
+}
 
 // Grant the local Users group read access to an isolated test file only.
 // The well-known SID works regardless of Windows display language.

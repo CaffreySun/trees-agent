@@ -7,7 +7,7 @@ import { type TestContext, test } from 'node:test'
 import { openTrees } from '../../src/sdk/index.ts'
 import { browserLogins } from '../../src/server/browser-logins.ts'
 import { serve } from '../../src/server/http.ts'
-import { allowOtherReaders, assertPrivateFile } from '../support/private-file.ts'
+import { allowOtherReaders, assertPrivateFile, replaceOnOpen } from '../support/private-file.ts'
 
 async function fixture(t: TestContext) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-logins-')))
@@ -62,6 +62,16 @@ async function fixture(t: TestContext) {
   }
   return { call, login, restart }
 }
+
+test('登录记录核对权限后文件被替换，不载入替代文件', (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trees-login-read-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const open = () => browserLogins(dir, () => {})
+  open().bind(12345)
+  replaceOnOpen(t, join(dir, 'browser.json'), () => {
+    assert.throws(open, { code: 'invalid_browser_logins' })
+  })
+})
 
 test('登录记录不再私有时拒绝读取及覆盖，恢复权限后可重新登录', (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trees-login 文件-')))

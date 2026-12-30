@@ -43,7 +43,7 @@ export function browserLogins(directory: string, verify: () => void) {
     verify()
     const content = JSON.stringify(next)
     requireThat(Buffer.byteLength(content) < 1024 * 1024, 'storage_full')
-    replacePrivateFile(file, content, check)
+    replacePrivateFile(file, content, verify, 'unsafe_browser_logins')
     state = next
   }
   function update(browser: string, entry?: Login) {

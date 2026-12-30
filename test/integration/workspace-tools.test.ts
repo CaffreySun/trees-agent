@@ -1,21 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { runBash } from '../../src/sdk/workspace-bash.ts'
 import { workspaceTools } from '../../src/sdk/workspace-tools.ts'
-
-const directoryLink = process.platform === 'win32' ? 'junction' : 'dir'
+import { linkDirectory, linkFile } from '../support/links.ts'
 
 function sandbox(t: TestContext) {
   const base = mkdtempSync(join(tmpdir(), 'trees-files-'))
@@ -347,7 +338,7 @@ test('读写和浏览均限制在实际工作区，不跟随越界目录链接',
   const { root, base, tools } = sandbox(t)
   const a = tools.forBranch('a')
   writeFileSync(join(base, 'outside.txt'), 'test')
-  symlinkSync(base, join(root, 'outside'), directoryLink)
+  linkDirectory(base, join(root, 'outside'))
   for (const path of ['../outside.txt', 'outside/outside.txt']) {
     await assert.rejects(a.read.execute('x', { path }), /outside_workspace/)
     await assert.rejects(a.write.execute('y', { path, content: 'bad' }), /outside_workspace/)
@@ -543,13 +534,7 @@ test('文件符号链接不能绕过敏感路径检查', async (t) => {
   const target = join(root, '.env.local')
   const path = 'file-alias'
   writeFileSync(target, 'PRIVATE')
-  try {
-    symlinkSync(target, join(root, path), 'file')
-  } catch (error) {
-    if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM')
-      return t.skip('Windows 未授予创建文件符号链接的权限')
-    throw error
-  }
+  if (!linkFile(t, 'symbolic', target, join(root, path))) return
   const client = tools.forBranch('scope')
   await assert.rejects(client.read.execute('r', { path }), /protected_path/)
   await assert.rejects(client.write.execute('w', { path, content: 'new' }), /protected_path/)
@@ -563,7 +548,7 @@ test('普通文件工具拒绝敏感文件、控制目录和它们的别名，�
   for (const folder of ['.git', '.trees', '.ssh', '.agents']) mkdirSync(join(root, folder))
   writeFileSync(join(root, '.env.local'), 'PRIVATE')
   writeFileSync(join(root, '.ssh', 'record.txt'), 'PRIVATE')
-  symlinkSync(join(root, '.ssh'), join(root, 'alias'), directoryLink)
+  linkDirectory(join(root, '.ssh'), join(root, 'alias'))
   linkSync(join(root, '.env.local'), join(root, 'link'))
   for (const path of [
     '.env.local',
@@ -653,7 +638,7 @@ test('同仓库的 git worktree 可读写，其他仓库、越界链接和受保
     a.write.execute('w2', { path: join(other, 'note.txt'), content: 'x' }),
     /outside_workspace/,
   )
-  symlinkSync(base, join(wt, 'out'), directoryLink)
+  linkDirectory(base, join(wt, 'out'))
   writeFileSync(join(base, 'outside.txt'), 'test')
   await assert.rejects(
     a.read.execute('r3', { path: join(wt, 'out', 'outside.txt') }),

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -23,10 +24,8 @@ import {
 } from '../../src/server/projects.ts'
 import { manage } from '../../src/server/workspaces.ts'
 import { capture, fixture, frames, pauseStream } from '../support/completions.ts'
+import { linkDirectory } from '../support/links.ts'
 import { allowOtherReaders, assertPrivateFile } from '../support/private-file.ts'
-
-// A junction redirects a directory without needing the Windows symlink privilege.
-const directoryLink = process.platform === 'win32' ? 'junction' : 'dir'
 
 async function setup(t: TestContext, provider?: ReturnType<typeof capture>) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-projects-')))
@@ -36,7 +35,7 @@ async function setup(t: TestContext, provider?: ReturnType<typeof capture>) {
     alias = join(home, 'link'),
     data = join(home, '.trees')
   for (const dir of [a, b, c, data]) mkdirSync(dir)
-  symlinkSync(b, alias, directoryLink)
+  linkDirectory(b, alias)
   const recent = recentProjects(data, () => {})
   const opener = () =>
     createWorkspaceOpener({
@@ -249,6 +248,64 @@ test('最近路径和终端权限不授予长期信任，降权或更换目录�
   assert.equal(next.inspect({ directory: b }).reuse, undefined)
 })
 
+test('仅含路径的旧列表可以读取但不授予信任，明确记住后写入私有文件', (t) => {
+  const data = realpathSync(mkdtempSync(join(tmpdir(), 'trees-legacy-')))
+  t.after(() => rmSync(data, { recursive: true, force: true }))
+  const file = join(data, 'recent.json')
+  const directory = join(data, '项目')
+  mkdirSync(directory)
+  writeFileSync(file, JSON.stringify([directory]))
+  allowOtherReaders(file)
+  const recent = recentProjects(data, () => {})
+  const target = projectPath(directory)
+  assert.deepEqual(recent.list(), [directory])
+  assert.equal(recent.reuse(target), undefined)
+  recent.update(directory, 'remember', target.identity)
+  assertPrivateFile(file)
+  assert.ok(recent.reuse(target))
+})
+
+test('保存中途放宽原件权限或替换临时文件都不能覆盖工作台', (t) => {
+  const data = realpathSync(mkdtempSync(join(tmpdir(), 'trees-save-')))
+  t.after(() => rmSync(data, { recursive: true, force: true }))
+  const file = join(data, 'workbench.json')
+  const state = workbenchState(data, () => {})
+  state.save({ projects: [] })
+  const before = readFileSync(file)
+  const save = (change: (temp: string) => void) => {
+    const writer = workbenchState(data, () => {
+      const temp = readdirSync(data).find((name) => name.startsWith('workbench.json.'))
+      if (temp) change(join(data, temp))
+    })
+    writer.save({ projects: [{ ...projectPath(data), access: 'read' }] })
+  }
+  let restore: (() => void) | undefined
+  assert.throws(
+    () =>
+      save(() => {
+        restore = allowOtherReaders(file)
+      }),
+    { code: 'file_changed' },
+  )
+  assert.deepEqual(readFileSync(file), before)
+  assert.deepEqual(readdirSync(data), ['workbench.json'])
+  assert.ok(restore)
+  restore()
+  const other = join(data, 'other')
+  writeFileSync(other, 'other')
+  assert.throws(
+    () =>
+      save((temp) => {
+        rmSync(temp)
+        linkSync(other, temp)
+      }),
+    { code: 'file_changed' },
+  )
+  assert.deepEqual(readFileSync(file), before)
+  assert.equal(readFileSync(other, 'utf8'), 'other')
+  assert.deepEqual(state.read(), { projects: [] })
+})
+
 test('最近记录损坏或不再私有时不沿用信任，旧预览不能代替确认', async (t) => {
   const { b, data, spaces } = await setup(t)
   const added = await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
@@ -321,7 +378,7 @@ test('从最近路径打开时若目录变成指向另一个已信任项目的�
     await spaces.remove(opened.id, opened.grant, { confirmed: true })
   }
   renameSync(b, b + '-old')
-  symlinkSync(other, b, directoryLink)
+  linkDirectory(other, b)
   const changed = spaces.inspect({ directory: b })
   assert.equal(changed.directory, other)
   assert.equal(changed.reuse, undefined)

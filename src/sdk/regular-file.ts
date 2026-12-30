@@ -24,6 +24,23 @@ import { id, requireThat } from '../core/ledger.ts'
 import { maxFileBytes } from '../policy/files.ts'
 
 const flags = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+export function checkUnchanged(path: string, before: Stats | undefined, code = 'file_changed') {
+  const after = lstatSync(path, { throwIfNoEntry: false })
+  if (!before) return requireThat(!after, code)
+  requireThat(
+    after?.isFile() &&
+      after.nlink === 1 &&
+      after.dev === before.dev &&
+      after.ino === before.ino &&
+      after.size === before.size &&
+      after.ctimeMs === before.ctimeMs &&
+      after.mtimeMs === before.mtimeMs &&
+      after.uid === before.uid &&
+      after.mode === before.mode,
+    code,
+  )
+}
+
 function createPrivateFile(path: string, text: string) {
   writeFileSync(path, text, { mode: 0o600, flag: 'wx', flush: true })
 }
@@ -35,11 +52,13 @@ export function replacePrivateFile(
 ) {
   const temp = path + '.' + id()
   create(temp, content + '\n')
+  const staged = lstatSync(temp)
   try {
     check()
+    checkUnchanged(temp, staged)
     renameSync(temp, path)
   } catch (error) {
-    unlinkSync(temp)
+    removeOwned(temp, staged)
     throw error
   }
 }
@@ -157,14 +176,7 @@ export function writeRegular(path: string, content: string, before: string | nul
         digest(bytes(fd, path, maxFileBytes)) === before && fstatSync(fd).ctimeMs === original.ctimeMs,
         'file_changed',
       )
-      const named = lstatSync(temp)
-      requireThat(
-        named.dev === staged.dev &&
-          named.ino === staged.ino &&
-          named.nlink === 1 &&
-          named.ctimeMs === staged.ctimeMs,
-        'file_changed',
-      )
+      checkUnchanged(temp, staged)
     } finally {
       closeSync(fd)
     }

@@ -434,7 +434,11 @@ test('上传部分失败时保留整条草稿并阻止发送，重试补齐后�
   ])
   const compose = page.locator('.compose')
   await compose.getByText(/上传失败/).waitFor()
-  // The other file in the same drop is still attached and not lost.
+  // Either upload can finish first. Only completed attachments lose data-status.
+  await compose
+    .locator('.attachment-item:not([data-status])')
+    .filter({ hasText: '保留排期.txt' })
+    .waitFor()
   assert.equal(await compose.locator('.attachment-item[data-status]').count(), 1)
   await composer.fill('哪天试营业，谁负责？')
   await click(page, '发送消息')

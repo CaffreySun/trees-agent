@@ -230,6 +230,8 @@ Choose **添加项目** (Add project) and check the resolved directory. On macOS
 
 Specify a project path when using `--read-only`, `--write`, `--allow-shell` or `--single-workspace`. Use `.` for the current directory. Without a path, these options produce an error and leave projects unchanged.
 
+Local commands require Bash. Trees uses Bash from Git for Windows on Windows and `/bin/bash` on macOS and Linux. If it cannot find Bash, the command fails to start. Commands time out after 120 seconds by default, with a maximum of 1,800 seconds. Stopping a command cannot undo earlier changes.
+
 ### Permission changes, file access, stored data and paired windows
 
 - Click the project's permission badge to change access, review commands or close the project. Pause work or wait for it to finish before raising access. Reducing access interrupts execution. Closing the project interrupts its tasks and keeps its sessions. Check history and queued messages before resuming. Previous edits remain on disk.
@@ -291,7 +293,7 @@ To start from source, run `npm start` after `npm ci`. When rebuilding, stop the 
 
 ## Development
 
-The [workbench](../../src/web/App.tsx) calls the [application SDK](../../src/sdk/index.ts) through a [local service](../../src/server/http.ts). [Trees Agent Core](../../src/core/index.ts) schedules branches, tracks history and restores sessions. The [Pi adapter](../../src/pi/index.ts) uses [Pi Agent Core](https://github.com/earendil-works/pi) for model responses and tool calls.
+The [workbench](../../src/web/App.tsx) calls the [application SDK](../../src/sdk/index.ts) through a [local service](../../src/server/http.ts). [Trees Agent Core](../../src/core/index.ts) schedules branches, [runs each turn and its tools](../../src/core/turn.ts), tracks history and restores sessions. The [model adapter](../../src/pi/index.ts) uses pi-ai for provider protocols and streaming. After upgrading, open your existing sessions with the same model connections and approved plugin versions. Temporary permissions still need fresh approval.
 
 Run `npm test` with Node alone to check the business rules. No installed dependencies, project, service or model are required. After `npm ci`, run `npm run check` for type checking, linting and those tests. `npm run build` writes to `dist/` and `npm run format` formats the code.
 
@@ -301,7 +303,7 @@ Use synthetic data. Keep keys, personal paths, pairing URLs and real sessions ou
 
 | Command | Coverage and requirements |
 | --- | --- |
-| `npm run test:integration` | Temporary storage, SQLite, subprocesses and the real Pi adapter with controlled replies |
+| `npm run test:integration` | Temporary storage, SQLite, subprocesses and the real pi-ai adapter with controlled replies |
 | `npm run test:service` | Authorization, commands and reconnection on temporary loopback ports |
 | `npm run test:web` | Builds the workbench, starts the local service and runs Chrome with controlled replies. Set `TREES_BROWSER` to override the executable. |
 | `npm run test:package` | Builds, packs and installs offline with an empty cache in a temporary prefix. Checks upgrade confirmation and restart, both CLI names, conflicts with an existing `trees` file, permissions, crash recovery, foreground mode, assets, pairing and uninstall. Requires the system `script` utility and loopback ports. No browser or live model. |

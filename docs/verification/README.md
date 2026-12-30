@@ -6,6 +6,8 @@
 
 这里保存可复用的实验和适用条件。先读[设计推进方案](../plans/设计推进方案.md)。以下命令从仓库根目录运行。实验使用合成材料，不需要服务商凭据。产品通过条件仍见[首版验收](../product/产品需求文档.md#六首版验收)。
 
+早期实验依赖各节所列的 Pi 版本。现行运行时由 Trees Core 执行一轮。验证当前实现时，使用[单轮业务用例](../../test/business/turn.test.ts)、[协议集成用例](../../test/integration/providers.test.ts)和[工作区工具用例](../../test/integration/workspace-tools.test.ts)。
+
 ## 不接外部依赖的业务检查
 
 在仓库根目录用 Node.js 24.14.0 直接运行。两条命令都不需要安装 Pi、配置模型、打开数据库、启动服务或浏览器。

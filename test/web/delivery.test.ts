@@ -178,7 +178,7 @@ test('正文按引用接收时，原件和引用在同一条来信中，模型�
   await checkDownload(details)
 })
 
-test('单条 Agent 消息在工作台确认接收原文引用，Pi 工具按同一来源分页读取', async (t) => {
+test('单条 Agent 消息在工作台确认接收原文引用，会话树工具按同一来源分页读取', async (t) => {
   let to = ''
   const raw = '测试说明📌\n禁止改动源文件。\n逐项核对分页与最后一条消息。'
   const pages: string[] = []

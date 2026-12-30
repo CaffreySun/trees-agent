@@ -249,6 +249,8 @@ Trees 可以作为 [MCP 客户端](https://modelcontextprotocol.io/)使用外部
 
 以上示例中的 `.` 表示当前目录，可替换为项目路径。使用 `--read-only`、`--write`、`--allow-shell` 或 `--single-workspace` 时必须写明目录。省略目录会提示「缺少项目目录」，不会打开项目。
 
+本机命令需要 Bash。Windows 使用 Git for Windows 自带的 Bash，macOS 和 Linux 使用 `/bin/bash`。找不到解释器时会提示无法执行。命令默认限时 120 秒，最长 1,800 秒。停止命令不会撤销已经产生的修改。
+
 要提高权限，先等待项目任务结束或暂停。降权会中断该项目的执行。关闭项目或停止后台会使本次访问凭据失效。通过终端在共享后台重新打开已关闭的项目时，按终端参数授予权限，默认只读，并取消原先保存的网页信任。独立的 `--single-workspace` 服务不使用这份最近记录。已配对的窗口可以管理这个服务中的全部项目，项目共用模型连接和外观设置。对于不应共用模型凭据或全局指令的项目，请分开使用独立的 `--data-dir`。需要隔离文件、系统账号或网络时，请使用独立运行环境。
 
 **安装到常用位置的新工具无需重启工作台。** 在允许执行命令的项目中，共享后台运行命令时先查找当前 Node 所在目录和常用系统目录，再查找 `~/.local/bin`、`~/.cargo/bin` 和 `~/go/bin`。若有同名工具，排在前面的优先。工具装在其他位置或项目需要特定版本时，可以让 Agent 帮忙核对。需要登录的工具仍需登录。
@@ -318,7 +320,7 @@ npm start
 
 ## 开发与验证
 
-[工作台](../../src/web/App.tsx)通过[本地服务](../../src/server/http.ts)使用[应用 SDK](../../src/sdk/index.ts)。[Trees Agent Core](../../src/core/index.ts)调度分支、维护历史和恢复现场。[Pi 适配层](../../src/pi/index.ts)通过 [Pi Agent Core](https://github.com/earendil-works/pi) 执行一轮模型响应和工具调用。
+[工作台](../../src/web/App.tsx)通过[本地服务](../../src/server/http.ts)使用[应用 SDK](../../src/sdk/index.ts)。[Trees Agent Core](../../src/core/index.ts)调度分支、执行[每轮响应和工具调用](../../src/core/turn.ts)，维护历史和恢复现场。[模型接入层](../../src/pi/index.ts)保留 pi-ai 处理服务商协议和响应流。升级后可直接打开原会话，已有模型连接和已确认的插件版本继续使用。临时权限仍需重新确认。
 
 `npm test` 直接用 Node 运行独立业务测试，无需安装依赖、启动服务、打开项目或配置模型。执行 `npm ci` 后，`npm run check` 会检查类型、代码和上述业务测试。`npm run build` 构建到 `dist/`，`npm run format` 整理代码。
 
@@ -328,7 +330,7 @@ npm start
 
 | 命令 | 核对内容与外部条件 |
 | --- | --- |
-| `npm run test:integration` | 临时目录、SQLite、子进程、真实 Pi 适配器和受控模型响应 |
+| `npm run test:integration` | 临时目录、SQLite、子进程、真实 pi-ai 模型接入层和受控模型响应 |
 | `npm run test:service` | 监听回环临时端口，检查授权、命令和重连 |
 | `npm run test:web` | 构建工作台并启动本地服务和 Chrome，模型输出受控。可用 `TREES_BROWSER` 指定浏览器可执行文件 |
 | `npm run test:package` | 构建并打包，空缓存离线安装到临时全局目录，验证升级确认和重启、两条命令共用后台、安装遇到同名 `trees` 文件时保留原文件、项目权限、异常退出、独立前台、静态资源、配对和卸载。需要系统 `script` 命令和本机回环端口，不使用真实模型或浏览器 |

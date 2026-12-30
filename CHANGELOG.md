@@ -2,6 +2,11 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Trees now runs each model turn and its tools in Core. Existing sessions, plugin snapshots, queued messages and model configurations remain usable. On Windows, local commands run in Bash from Git for Windows.
+- Trees Core 统一执行模型响应和工具调用，沿用原有会话、插件快照、排队消息和模型配置。Windows 的本机命令使用 Git for Windows 自带的 Bash。
+
 ## 0.4.13-preview.16 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.16`

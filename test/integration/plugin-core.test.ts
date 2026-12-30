@@ -30,15 +30,17 @@ for (const stop of [false, true])
         storage.close()
         rmSync(directory, { recursive: true, force: true })
       })
+      const query = { ...tool, name: 'plugin_docs_lookup', description: 'Find an item', label: 'Find' }
       const provider = capture((_, index) =>
         index === 0
-          ? frames(
-              '执行',
-              ['B', 'C'].map((item) => ({ id: item, name: tool.name, args: { item } })),
-            )
+          ? frames('执行', [
+              ...['B', 'C'].map((item) => ({ id: item, name: tool.name, args: { item } })),
+              { id: 'Q', name: query.name, args: { item: 'manual' } },
+            ])
           : frames('完成'),
       )
       const started = Promise.withResolvers<void>()
+      const queried = Promise.withResolvers<void>()
       const release = Promise.withResolvers<void>()
       const log: string[] = []
       let guard = ''
@@ -46,7 +48,7 @@ for (const stop of [false, true])
       const adapter = createPi({
         connection: () => fixture,
         fetch: provider.fetch,
-        toolSchemas: [tool],
+        toolSchemas: [tool, query],
         tools: (io) => [
           {
             ...tool,
@@ -70,6 +72,14 @@ for (const stop of [false, true])
               }
             },
           },
+          {
+            ...query,
+            pluginId: 'docs',
+            async execute(id) {
+              log.push('execute ' + id)
+              return { content: [{ type: 'text', text: 'found' }], details: {} }
+            },
+          },
         ],
       })
       const events: CoreEvent[] = []
@@ -78,6 +88,7 @@ for (const stop of [false, true])
           events.push(event)
           if (event.type !== 'toolResult') return
           log.push(event.state + ' ' + event.callId)
+          if (event.callId === 'Q') queried.resolve()
           if (stop && event.callId === 'B')
             stopping = tree.control({ kind: 'stop', branch: event.branch, guard })
         },
@@ -90,7 +101,8 @@ for (const stop of [false, true])
       const branch = tree.initialBranchId
       await tree.savePluginState({ branch, pluginId, version: null, value: ['A'] })
       await tree.send({ to: branch, text: '批量添加' })
-      await started.promise
+      // The independent query must finish before we allow the first write to commit.
+      await Promise.all([started.promise, queried.promise])
       const [, line] = await tree.history({ current: branch })
       const from = { source: line.source, record: line.id }
       const first = (await tree.fork({ from })).branchId
@@ -100,18 +112,26 @@ for (const stop of [false, true])
         assert.equal(response.id, line.id)
         assert.equal(response.calls?.[0].progress, '正在添加 B')
         assert.equal(response.calls?.[1].state, 'pending')
+        assert.equal(response.calls?.[2].state, 'done')
         assert.deepEqual((await tree.pluginState(current, pluginId)).value, ['A'])
       }
       await tree.control({ kind: 'stop', branch: first, guard: await tree.guard(first, 'stop') })
       release.resolve()
       await tree.idle()
       await stopping
-      assert.deepEqual(log, [
-        'check B',
-        'execute B',
-        'done B',
-        ...(stop ? ['skipped C'] : ['check C', 'execute C', 'done C']),
-      ])
+      assert.deepEqual(
+        log.filter((step) => step.endsWith(' Q')),
+        ['check Q', 'execute Q', 'done Q'],
+      )
+      assert.deepEqual(
+        log.filter((step) => !step.endsWith(' Q')),
+        [
+          'check B',
+          'execute B',
+          'done B',
+          ...(stop ? ['skipped C'] : ['check C', 'execute C', 'done C']),
+        ],
+      )
       assert.equal(provider.packets.length, stop ? 1 : 2)
       assert.ok(provider.packets[0].tools?.some(({ function: fn }) => fn.name === tool.name))
       assert.doesNotMatch(JSON.stringify(provider.packets), /private-board-932|正在添加/)
@@ -119,14 +139,21 @@ for (const stop of [false, true])
         assert.deepEqual(
           provider.packets[1].messages
             .filter((m) => m.role === 'tool')
-            .map((m) => JSON.parse(m.content).text),
-          ['item 2', 'item 3'],
+            .map((m) => [m.tool_call_id, JSON.parse(m.content).text]),
+          [
+            ['B', 'item 2'],
+            ['C', 'item 3'],
+            ['Q', 'found'],
+          ],
         )
       const results = events.filter((e) => e.type === 'toolResult')
-      assert.equal(results.length, 2)
+      assert.deepEqual(
+        results.map((r) => r.callId),
+        ['Q', 'B', 'C'],
+      )
       for (const result of results) {
         assert.equal(result.source, 'plugin')
-        assert.equal(result.pluginId, pluginId)
+        assert.equal(result.pluginId, result.callId === 'Q' ? 'docs' : pluginId)
         assert.equal(result.branch, branch)
         assert.equal(result.executionId, line.executionId)
       }
@@ -153,7 +180,8 @@ for (const stop of [false, true])
         )
         const [, response] = await tree.history({ current })
         assert.equal(response.id, line.id)
-        assert.equal(response.calls?.length, 2)
+        assert.equal(response.calls?.length, 3)
+        assert.equal(response.calls?.[2].text, 'found')
         assert.ok(response.calls?.every((c) => !c.progress))
         assert.deepEqual(response.calls?.[0].snapshot, { list: ['A', 'B'], marker: 'private-board-932' })
         assert.deepEqual(

@@ -149,8 +149,8 @@ npm run verify:fix -- 2626cff HEAD test/web/settings-scope.test.ts:401 "[setting
 | [设置与配置](../../test/integration/settings.test.ts) | 项目根目录 `AGENTS.md`、项目技能 `SKILL.md` 和 `.trees/settings.json` 分别以硬链接和同目录符号链接指向普通文件，打开后能读到指令、技能正文和项目默认模型。保存项目默认时，符号链接保留并更新目标，硬链接路径改为独立文件。三类链接指向项目外文件时同样可读取，保存项目默认会更新项目外的目标文件。全局设置、数据目录 `AGENTS.md` 与主目录 `.agents/skills` 中的链接仍返回 `unsafe_control_file`，数据目录仍不能作为项目。 |
 
 ```sh
-TMPDIR=/private/tmp npm run verify:fix -- cc25278 65368f5 test/integration/settings.test.ts:244 "已信任项目的控制文件可以链接到项目内的硬链接文件"
-TMPDIR=/private/tmp npm run verify:fix -- cc25278 65368f5 test/integration/settings.test.ts:244 "已信任项目的控制文件可以链接到项目内的符号链接文件"
+TMPDIR=/private/tmp npm run verify:fix -- cc25278 5732bdc test/integration/settings.test.ts:244 "已信任项目的控制文件可以链接到项目内的硬链接文件"
+TMPDIR=/private/tmp npm run verify:fix -- cc25278 5732bdc test/integration/settings.test.ts:244 "已信任项目的控制文件可以链接到项目内的符号链接文件"
 ```
 
 macOS 上 `TMPDIR` 默认指向 `/tmp`，栈中的实际路径为 `/private/tmp`；对照脚本要求两者一致，否则会误报「unexpected error」。符号链接用例在未授予文件符号链接权限的 Windows 账户下跳过，硬链接用例在 Windows 也可复查。

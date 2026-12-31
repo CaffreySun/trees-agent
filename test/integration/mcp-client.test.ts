@@ -20,7 +20,7 @@ function fails(code: string) {
   return (error: unknown) => {
     assert.ok(error instanceof TreesError)
     assert.equal(error.code, code)
-    assert.equal(error.message, code)
+    assert.ok(error.message === code || error.message.startsWith(code + ': '))
     assert.ok(!JSON.stringify(error).includes(token))
     return true
   }
@@ -43,7 +43,7 @@ function processFixture(t: TestContext, mode = 'modern') {
   return { target, requests }
 }
 
-test('stdio 旧版握手只发现工具，隔离环境和目录，传入原样参数，正常关闭回收进程', async (t) => {
+test('stdio 旧版握手只发现工具，继承用户环境和项目目录，传入原样参数，正常关闭回收进程', async (t) => {
   const { target, requests } = processFixture(t, 'legacy')
   const controller = new AbortController()
   const before = process.env.TREES_FIXTURE_TOKEN
@@ -64,17 +64,13 @@ test('stdio 旧版握手只发现工具，隔离环境和目录，传入原样�
   await assert.rejects(client.call('readDoc', {}, AbortSignal.abort(token)), fails('mcp_cancelled'))
   assert.equal(requests().length, 4)
   const info = JSON.parse((await client.call('readDoc', { doc: 'env' }, signal())).text)
-  assert.notEqual(info.cwd, process.cwd())
+  assert.equal(info.cwd, process.cwd())
   assert.ok(existsSync(info.cwd))
   assert.deepEqual(info.args, ['literal & (arg)'])
-  assert.equal(info.profileIsolated, true)
-  assert.ok(
-    !info.keys.some((key: string) =>
-      /TOKEN|NODE_OPTIONS|^HOME|USERDOMAIN|USERNAME|LOGONSERVER/i.test(key),
-    ),
-  )
+  assert.ok(info.keys.includes('TREES_FIXTURE_TOKEN'))
+  assert.ok(info.keys.some((key: string) => /^(?:HOME|USERPROFILE)$/i.test(key)))
   await client.close()
-  assert.equal(existsSync(info.cwd), false)
+  assert.equal(existsSync(info.cwd), true)
   await assert.rejects(client.call('readDoc', {}, signal()), fails('mcp_disconnected'))
   assert.equal(requests().length, 5)
 })

@@ -103,8 +103,14 @@ interface Permissions {
 }
 export function workspaceTools(directory: string, options: Permissions) {
   const root = realpathSync.native(directory)
-  const readOnly = !!options.readOnly
-  const allowShell = !readOnly && options.allowShell
+  let readOnly = !!options.readOnly
+  let allowShell = !readOnly && options.allowShell
+  let approveCommand = options.approveCommand
+  function setAccess(next: { readOnly: boolean; allowShell: boolean; approveCommand?: ApproveCommand }) {
+    readOnly = next.readOnly
+    allowShell = !readOnly && next.allowShell
+    approveCommand = next.approveCommand
+  }
   function authorize(effect: WorkspaceEffect) {
     requireThat(!options.allowEffect || options.allowEffect(effect) === true, 'effect_denied')
   }
@@ -236,7 +242,7 @@ export function workspaceTools(directory: string, options: Permissions) {
     {
       name: 'write',
       description:
-        'Create or overwrite a project file, making parent directories as needed. Read an existing file on this branch before overwriting it. For a file too long for one response, write only the first part and add the rest with append: true; each call has its own output budget. Use the requested language for the content.',
+        'Create or overwrite a project file, making parent directories as needed. Overwriting a file reads no prior version; if you read it earlier on this branch, the version must still match. For a file too long for one response, write only the first part and add the rest with append: true after reading an existing file on this branch; each call has its own output budget. Use the requested language for the content.',
       parameters: {
         type: 'object',
         required: ['path', 'content'],
@@ -246,7 +252,7 @@ export function workspaceTools(directory: string, options: Permissions) {
           append: {
             type: 'boolean',
             description:
-              'Add content to the end of an existing UTF-8 text file that was read on this branch instead of replacing it.',
+              'Add content to the end of an existing UTF-8 text file that was read on this branch instead of replacing it. The file version must still match that read.',
           },
         },
       },
@@ -255,7 +261,6 @@ export function workspaceTools(directory: string, options: Permissions) {
   const enabled = (tool: { name: string }) =>
     tool.name === 'read' ||
     (!readOnly && (tool.name === 'bash' ? allowShell : ['write', 'edit'].includes(tool.name)))
-  const toolSchemas = definitions.filter(enabled)
   function forBranch(branch: string, sessionId?: string, checkTool?: Turn['checkTool']) {
     const scope = JSON.stringify([sessionId, branch])
     const seen = versions.get(scope) ?? new Map<string, string>()
@@ -290,8 +295,9 @@ export function workspaceTools(directory: string, options: Permissions) {
               'invalid_timeout',
             )
             authorize({ kind: 'bash', branch, command })
-            if (options.approveCommand) {
-              const approved = await options.approveCommand({ sessionId, branch, command }, signal)
+            const approve = approveCommand
+            if (approve) {
+              const approved = await approve({ sessionId, branch, command }, signal)
               requireThat(approved === true, 'effect_denied')
             }
             await inspect()
@@ -336,18 +342,24 @@ export function workspaceTools(directory: string, options: Permissions) {
               return page
             }
 
-            function checkWrite() {
+            function checkWrite(needsRead: boolean) {
               checkPath()
               const current = version(path)
+              const source = seen.get(path)
+              if (needsRead) requireThat(source !== undefined, 'read_before_edit', requested)
               checkRevision({
-                source: seen.get(path),
+                // Overwriting a file that was not read on this branch is allowed;
+                // the content seen when the call starts is still protected. A file
+                // that was read on this branch must keep that exact version.
+                source: source ?? before ?? undefined,
                 before,
                 current,
                 links: current ? lstatSync(path).nlink : 0,
                 path: requested,
               })
             }
-            checkWrite()
+            const needsRead = name === 'edit' || (name === 'write' && append === true)
+            checkWrite(needsRead)
             function readExisting() {
               requireThat(before, 'read_before_edit')
               const contents = currentFile()
@@ -364,10 +376,10 @@ export function workspaceTools(directory: string, options: Permissions) {
             authorize({ kind: name, path: reportedPath(path), content, branch })
             await inspect()
             // Defer directory creation until the host approves the complete file.
-            checkWrite()
+            checkWrite(needsRead)
             if (before === null) {
               mkdirSync(dirname(path), { recursive: true })
-              checkWrite()
+              checkWrite(needsRead)
             }
             writeRegular(path, content, before)
             const after = version(path)
@@ -394,8 +406,11 @@ export function workspaceTools(directory: string, options: Permissions) {
     checkRoot,
     browse,
     allowedPath,
+    setAccess,
     forBranch,
     enabled,
-    toolSchemas,
+    get toolSchemas() {
+      return definitions.filter(enabled)
+    },
   }
 }

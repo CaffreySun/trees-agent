@@ -723,7 +723,7 @@ test('置顶是目录偏好，重开和归档后保留，不改变活动时间�
   await assert.rejects(app.sessions.pin({ ...restored, pinned: true }), /missing_session/)
 })
 
-test('同一会话最多置顶十个分支，重复置顶不占名额，取消后可改选', async (t) => {
+test('同一会话可置顶任意数量分支，重复置顶不占名额，取消后可改选', async (t) => {
   const app = await openTrees(env(t))
   t.after(() => app.close())
   const s = await app.sessions.create({ name: '候选项' })
@@ -731,17 +731,25 @@ test('同一会话最多置顶十个分支，重复置顶不占名额，取消�
   const { revision } = (await s.snapshot()).info
   const pin = (branch: string, pinned = true) => app.sessions.pin({ id: s.id, revision, branch, pinned })
   const ids = []
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 12; i++) {
     const { branchId } = await s.fork({ from, name: '候选 ' + i })
     ids.push(branchId)
     await pin(branchId)
   }
   await pin(ids[0])
-  await assert.rejects(pin(from.start), /branch_pin_limit/)
-  await pin(ids[0], false)
   await pin(from.start)
-  const selected = (await app.sessions.list()).items[0].pinnedBranches
-  assert.deepEqual(new Set(selected), new Set([from.start, ...ids.slice(1)]))
+  const selected = (await app.sessions.list()).items[0].pinnedBranches ?? []
+  assert.equal(selected.length, 13)
+  assert.deepEqual(new Set(selected), new Set([from.start, ...ids]))
+  await pin(ids[0], false)
+  const remaining = (await app.sessions.list()).items[0].pinnedBranches ?? []
+  assert.equal(remaining.length, 12)
+  assert.ok(!remaining.includes(ids[0]))
+  await pin(ids[0])
+  assert.deepEqual(
+    new Set((await app.sessions.list()).items[0].pinnedBranches),
+    new Set([from.start, ...ids]),
+  )
 })
 
 test('Agent 工具创建分支、投递消息和回复不改变会话排序与已有分支顺序', async (t) => {

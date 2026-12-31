@@ -871,11 +871,11 @@ export function Models() {
                       ...(m.maxBatchBytes ? [tr('models.list.batch', { bytes: m.maxBatchBytes })] : []),
                       tr('models.list.thinking', {
                         thinking:
-                          m.preset || m.protocol
-                            ? m.preset || m.reasoning
-                              ? levelList(m.levels)
-                              : tr('models.mode.auto', { mode: levelList(m.levels) })
-                            : tr('models.mode.serviceDefault'),
+                          m.reasoning === 'default' || (!m.preset && !m.protocol)
+                            ? tr('models.mode.serviceDefault')
+                            : m.protocol && !m.reasoning
+                              ? tr('models.mode.auto', { mode: levelList(m.levels) })
+                              : levelList(m.levels),
                       }),
                     ].join(' · ')}
                   </p>

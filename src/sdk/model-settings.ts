@@ -122,7 +122,7 @@ export async function loadModels(saved: unknown, options: Omit<Configuration, 'w
         available: !!m.apiKey || !!(m.keyless && options.trusted),
         origin: new URL(m.baseUrl).origin,
         temporary: temporary.has(key),
-        editable: !m.preset && !supplied.has(key),
+        editable: !supplied.has(key),
         levels,
         protocol,
         recommended,
@@ -150,7 +150,7 @@ export async function loadModels(saved: unknown, options: Omit<Configuration, 'w
     const { id, reasoning, maxTokens, contextWindow, maxBatchBytes } = input
     const current = connection(id)
     const group = groups.get(id)
-    requireThat(group && !current.preset && !supplied.has(id), 'invalid_connection')
+    requireThat(group && !supplied.has(id), 'invalid_connection')
     const before = describe({ id, ...current })
     const after = { ...before, reasoning, maxTokens, contextWindow, maxBatchBytes }
     validateProfile(after)

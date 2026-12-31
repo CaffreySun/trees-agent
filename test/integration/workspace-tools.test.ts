@@ -107,6 +107,14 @@ test('编辑以同一原文为准，拒绝重复或交叠的匹配，保留换�
       return true
     },
   }).forBranch('edit')
+  await assert.rejects(
+    branch.edit.execute('unread', { path, edits: [{ oldText: 'abc', newText: 'X' }] }),
+    /read_before_edit/,
+  )
+  await assert.rejects(
+    branch.write.execute('unread-append', { path, content: 'X', append: true }),
+    /read_before_edit/,
+  )
   await branch.read.execute('read', { path })
   for (const [fragments, error] of [
     [['abc'], /non_unique_match/],
@@ -134,9 +142,15 @@ test('同名分支不跨会话共用读版本，审批期间改动或取消时�
   const { root, tools } = sandbox(t)
   const path = 'note'
   const file = join(root, path)
-  await tools.forBranch('main', 'one').write.execute('new', { path, content: 'first' })
+  const one = tools.forBranch('main', 'one')
   const second = tools.forBranch('main', 'two')
-  await assert.rejects(second.write.execute('cross', { path, content: 'other' }), /file_changed/)
+  await one.write.execute('new', { path, content: 'first' })
+  await second.read.execute('read', { path })
+  await one.edit.execute('change', { path, edits: [{ oldText: 'first', newText: 'other' }] })
+  await assert.rejects(
+    second.write.execute('append', { path, content: '+', append: true }),
+    /file_changed/,
+  )
   await second.read.execute('read', { path })
   const stop = new AbortController()
   const checked = tools.forBranch('main', 'two', async (id, args) => {
@@ -293,17 +307,21 @@ test('局部编辑拒绝损坏非 UTF-8 字节，合法的替换字符与 BOM �
   }
 })
 
-test('两条分支先读后改只允许一条生效，文件版本变化要重新读取，新文件不能覆盖', async (t) => {
+test('两条分支先读后改只允许一条生效，未读文件可直接覆盖，读过的版本变化要重新读取', async (t) => {
   const { root, tools } = sandbox(t)
   const a = tools.forBranch('a'),
     b = tools.forBranch('b')
   const path = '子目录/记录.txt'
   await a.write.execute('1', { path, content: 'old' })
-  await assert.rejects(b.write.execute('2', { path, content: 'overwrite' }), /file_changed/)
+  await b.write.execute('2', { path, content: 'overwrite' })
+  assert.equal(readFileSync(join(root, path), 'utf8'), 'overwrite')
   for (const branch of [a, b]) await branch.read.execute('read', { path })
   const results = await Promise.allSettled(
     [a, b].map((branch, i) =>
-      branch.edit.execute('edit', { path, edits: [{ oldText: 'old', newText: 'changed-' + i }] }),
+      branch.edit.execute('edit', {
+        path,
+        edits: [{ oldText: 'overwrite', newText: 'changed-' + i }],
+      }),
     ),
   )
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
@@ -314,7 +332,7 @@ test('两条分支先读后改只允许一条生效，文件版本变化要重�
   await a.edit.execute('ok', { path, edits: [{ oldText: 'external', newText: 'checked' }] })
   assert.equal(readFileSync(join(root, path), 'utf8'), 'checked')
 })
-test('外部删除后先拒绝旧版本，原分支重新读取确认缺失后才能重建并保护重现的文件', async (t) => {
+test('外部删除后先拒绝旧版本，原分支重新读取确认缺失后才能重建，未读文件可直接覆盖', async (t) => {
   const { root, tools } = sandbox(t)
   const branch = tools.forBranch('a')
   const path = 'recreate.txt'
@@ -330,8 +348,8 @@ test('外部删除后先拒绝旧版本，原分支重新读取确认缺失后�
   rmSync(file)
   await assert.rejects(branch.read.execute('missing-again', { path }), /ENOENT/)
   writeFileSync(file, '外部恢复的文件')
-  await assert.rejects(write(), /file_changed/)
-  assert.equal(readFileSync(file, 'utf8'), '外部恢复的文件')
+  await write()
+  assert.equal(readFileSync(file, 'utf8'), '明确新内容')
 })
 
 test('读写和浏览均限制在实际工作区，不跟随越界目录链接', async (t) => {
@@ -728,7 +746,7 @@ test('write 可按 append 在已读文件末尾分批追加，沿用版本核对
   writeFileSync(join(root, '既有.txt'), '旧')
   await assert.rejects(
     branch.write.execute('w4', { path: '既有.txt', content: '新', append: true }),
-    /file_changed/,
+    /read_before_edit/,
   )
   await branch.read.execute('r1', { path: '既有.txt' })
   await branch.write.execute('w5', { path: '既有.txt', content: '新', append: true })

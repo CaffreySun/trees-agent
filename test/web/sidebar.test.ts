@@ -71,7 +71,7 @@ test('手动展开只读分支目录，跨工作区跳转、搜索和重排后�
   assert.equal(await rows.count(), 0)
 })
 
-test('未选中会话同时提示执行和异常，包含隐藏分支，完成、用户停止与排队分别刷新', async (t) => {
+test('未选中会话同时提示执行和异常，展开后列出全部分支，完成、用户停止与排队分别刷新', async (t) => {
   const hold = Promise.withResolvers<Response>()
   const { app, window } = await bench(t, (_, i) =>
     i === 0 ? new Response('bad', { status: 400 }) : hold.promise,
@@ -102,8 +102,8 @@ test('未选中会话同时提示执行和异常，包含隐藏分支，完成�
       'none',
     )
     await click(p, '展开会话「多线验证」的分支')
-    assert.equal(await p.locator('.nav .branch-row').count(), 10)
-    assert.equal(await p.locator('.nav .branch-row').filter({ hasText: '起始分支' }).count(), 0)
+    assert.equal(await p.locator('.nav .branch-row').count(), 11)
+    assert.equal(await p.locator('.nav .branch-row').filter({ hasText: '起始分支' }).count(), 1)
     await p.locator('.nav .branch-row').getByRole('img', { name: '执行中' }).waitFor()
     await app.sessions.create({ name: '新任务' })
     await p.locator('.nav .session-row').first().filter({ hasText: '新任务' }).waitFor()
@@ -331,31 +331,37 @@ test('归档和服务重启保留两级置顶，新窗口重置手动展开，�
   }
 })
 
-test('在分支菜单置顶第十一条分支，先分组再截断，不改变当前分支或默认入口', async (t) => {
+test('展开后列出全部分支，置顶分支排到最前且不截断，不改变当前分支或默认入口', async (t) => {
   const { app, window } = await bench(t)
   const s = await app.sessions.create({ name: '设计评审' })
   const names = Array.from({ length: 10 }, (_, i) => '备选' + i)
   for (const name of names) await s.fork({ from: { start: s.initialBranchId }, name })
   const p = await window()
-  const q = await window()
-  const rows = q.locator('.nav .branch-row')
+  const rows = p.locator('.nav .branch-row')
   await rows.first().waitFor()
-  assert.deepEqual(await rows.allTextContents(), [...names].reverse())
-  await click(q, '备选5')
-  const heading = branchHeading(q, '备选5')
+  const listed = ['起始分支', ...names].reverse()
+  assert.deepEqual(await rows.allTextContents(), listed)
+  assert.equal(await rows.count(), 11)
+  await click(p, '备选5')
+  const heading = branchHeading(p, '备选5')
   await heading.waitFor()
-  await click(p, '分支操作')
-  await click(p, '置顶分支「起始分支」')
+  await button(p, '置顶分支「起始分支」').press('Space')
   await rows.first().filter({ hasText: '起始分支' }).waitFor()
-  assert.deepEqual(await rows.allTextContents(), ['起始分支', ...names.slice(1).reverse()])
+  assert.deepEqual(await rows.allTextContents(), [
+    '起始分支',
+    ...listed.filter((name) => name !== '起始分支'),
+  ])
+  assert.equal(await rows.count(), 11)
   assert.ok(await heading.isVisible())
-  await button(q, '取消置顶分支「起始分支」').press('Space')
+  await button(p, '取消置顶分支「起始分支」').press('Enter')
   await rows.first().filter({ hasText: '备选9' }).waitFor()
-  assert.deepEqual(await rows.allTextContents(), [...names].reverse())
+  assert.deepEqual(await rows.allTextContents(), listed)
   assert.ok(await heading.isVisible())
-  await button(q, '置顶分支「备选6」').press('Enter')
+  await button(p, '置顶分支「备选6」').press('Enter')
   await rows.first().filter({ hasText: '备选6' }).waitFor()
-  await q.reload()
+  assert.equal(await rows.count(), 11)
+  await p.reload()
   await heading.waitFor()
   await rows.first().filter({ hasText: '备选6' }).waitFor()
+  assert.equal(await rows.count(), 11)
 })

@@ -2,7 +2,6 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BranchSummary } from '../core/branches.ts'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
-import { sidebarBranchLimit } from '../policy/sidebar.ts'
 import { checkDatabases, openDatabase } from '../sqlite/index.ts'
 export type Phase = 'creating' | 'live' | 'archiving' | 'archived' | 'deleting' | 'failed' | 'deleted'
 export interface Entry {
@@ -172,12 +171,6 @@ export function openCatalog(data: string, workspace: string) {
     const { item } = perform(operationId, ['pin', id, revision, key, pinned], () => {
       const current = check(input)
       requireThat(current.phase === 'live' || current.phase === 'archived', 'not_ready')
-      if (pinned && branch) {
-        const others = db
-          .prepare("SELECT count(*) AS n FROM sidebar_pins WHERE session=? AND branch<>'' AND branch<>?")
-          .get(id, branch)
-        requireThat(Number(others?.n) < sidebarBranchLimit, 'branch_pin_limit')
-      }
       const result = db
         .prepare(
           pinned

@@ -51,7 +51,7 @@ export function validateProfile(p: Profile) {
       'invalid_keyless',
     )
   requireThat(
-    p.reasoning === undefined || (!p.preset && reasoningProtocols.includes(p.reasoning)),
+    p.reasoning === undefined || reasoningProtocols.includes(p.reasoning),
     'invalid_connection',
   )
   requireThat(

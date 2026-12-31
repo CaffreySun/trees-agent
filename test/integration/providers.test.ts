@@ -169,6 +169,54 @@ test('原生三种协议用匹配的端点、密钥头和思考等级。流结�
   }
 })
 
+test('预设模型可覆盖自定义思考协议、代理地址和更大的容量', async () => {
+  const { providerCatalog, resolveModel } = await import('../../src/pi/providers.ts')
+  const known = providerCatalog()
+    .find((p) => p.id === 'openai')
+    ?.models.find((m) => m.model === 'gpt-5.4')
+  assert.ok(known)
+  const proxy = 'https://proxy.invalid/v1'
+  const connection: Connection = {
+    ...deepseek,
+    preset: 'openai',
+    provider: 'openai',
+    model: 'gpt-5.4',
+    baseUrl: proxy,
+    reasoning: 'effort-5',
+    contextWindow: 600000,
+    maxTokens: 200000,
+  }
+  const resolved = resolveModel(connection)
+  assert.deepEqual(resolved.levels, ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.equal(resolved.protocol, 'effort-5')
+  assert.equal(resolved.model.baseUrl, proxy)
+  assert.equal(resolved.model.contextWindow, 600000)
+  assert.equal(resolved.model.maxTokens, 200000)
+  let url = ''
+  let body: { reasoning?: { effort?: string }; max_output_tokens?: number } = {}
+  const { branch, lines } = await run(connection, 'max', async (u, init) => {
+    url = String(u)
+    body = JSON.parse(String(init?.body))
+    return responseAPI()
+  })
+  assert.equal(branch.stopped, undefined)
+  assert.equal(lines.at(-1)?.text, '完成')
+  assert.equal(url, proxy + '/responses')
+  assert.equal(body.reasoning?.effort, 'max')
+  assert.equal(body.max_output_tokens, 200000)
+  const off = resolveModel({ ...connection, reasoning: 'default' })
+  assert.deepEqual(off.levels, [])
+  assert.equal(off.protocol, undefined)
+  assert.equal(off.reasoning, undefined)
+  let defaultBody: Record<string, unknown> = {}
+  const plain = await run({ ...connection, reasoning: 'default' }, undefined, async (_u, init) => {
+    defaultBody = JSON.parse(String(init?.body))
+    return responseAPI()
+  })
+  assert.equal(plain.branch.stopped, undefined)
+  assert.equal('reasoning' in defaultBody, false)
+})
+
 test('预设目录逐模型逐等级经 pi-ai 生成不同参数，非推理模型没有虚假的开关', async () => {
   const { providerCatalog } = await import('../../src/pi/providers.ts')
   const providers = providerCatalog()

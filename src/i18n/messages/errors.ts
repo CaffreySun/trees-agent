@@ -115,7 +115,6 @@ const en = {
   'error.session_busy': 'Another service is using this session.',
   'error.missing_session': 'The session was deleted or isn’t in this workspace.',
   'error.missing_branches': 'This branch is no longer available. Refresh the session and try again.',
-  'error.branch_pin_limit': 'All 10 sidebar slots are pinned. Unpin a branch first.',
   'error.archived': 'Archived sessions are read-only.',
   'error.invalid_workspace': 'Enter an absolute path or a path starting with ~/.',
   'error.stale_project_preview':
@@ -124,10 +123,8 @@ const en = {
   'error.picker_unavailable': 'The system picker didn’t open. Enter the project path instead.',
   'error.workspace_changed':
     'The directory identity changed. Close the old project, check the path and open it again.',
-  'error.overlapping_workspace':
-    'This folder overlaps an open project. Close the overlapping project first.',
   'error.terminal_required':
-    'The terminal locked this folder or an overlapping project. Open the locked project there or change its read-only permission explicitly.',
+    'The terminal locked this folder as read-only. Open the locked project there or change its read-only permission explicitly.',
   'error.stale_grant':
     'Project permissions changed. Check the project and permissions before continuing.',
   'error.stale_approval': 'This request was handled, cancelled or expired. No confirmation is needed.',
@@ -277,7 +274,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.invalid_credential': '密钥格式有误，请去掉空格和换行。',
   'error.invalid_connection': '请检查连接名称、模型标识和思考协议。',
   'error.credential_scope': '同一密钥只能绑定到原服务的完整地址。',
-  'error.invalid_preset': '模型不在当前服务目录中，或服务地址与预设不一致。',
+  'error.invalid_preset': '预设或模型不在当前服务目录中，请选择该预设提供的模型。',
   'error.unsupported_thinking': '此模型不支持所选思考等级，请重新选择。',
   'error.no_credentials': '连接缺少密钥，请在设置中补充。',
   'error.connection_exists': '这个连接名已被使用，请换一个名称。',
@@ -312,7 +309,6 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.session_busy': '另一个服务正在使用这个会话。',
   'error.missing_session': '会话已删除或不在当前工作区。',
   'error.missing_branches': '该分支不可用，请刷新会话后重试。',
-  'error.branch_pin_limit': '已置顶 10 个分支，请先取消置顶一个分支。',
   'error.archived': '已归档，只能查看。',
   'error.invalid_workspace': '请输入本机项目的绝对路径，或以 ~/ 开头的路径。',
   'error.stale_project_preview':
@@ -320,9 +316,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.picker_busy': '已有文件夹选择窗口，请先完成或取消上一次选择。',
   'error.picker_unavailable': '没有打开系统选择窗口，请改为输入项目路径。',
   'error.workspace_changed': '目录身份已变更。请关闭旧项目，再核对实际路径后打开。',
-  'error.overlapping_workspace': '此目录与已打开的项目互相包含。请先关闭重叠的项目。',
-  'error.terminal_required':
-    '终端已锁定此目录或与它重叠的项目。请在终端打开锁定的项目，或明确调整其只读权限。',
+  'error.terminal_required': '终端已将此目录锁定为只读。请在终端打开锁定的项目，或明确调整其只读权限。',
   'error.stale_grant': '项目权限已经改变，请核对当前项目与权限后再操作。',
   'error.stale_approval': '此请求已处理、取消或过期，无需再确认。',
   'error.stale_mcp': '服务、配置或权限已变更。请刷新后重新核对。',
@@ -345,7 +339,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.mcp_invalid_response': 'MCP 服务返回了无效响应，请检查服务配置并核实外部操作结果。',
   'error.mcp_auth_failed': 'MCP 认证失败，请核对访问权限并为本次连接重新输入有效令牌。',
   'error.mcp_call_failed': 'MCP 工具调用失败，请先核实外部操作结果，再决定是否重试。',
-  'error.workspace_busy': '项目还有任务运行中。请等待任务结束或先暂停，再提高权限。',
+  'error.workspace_busy': '后台正在完成升级或其他变更，请稍后再试。',
   'error.invalid_recent': '最近项目记录无法读取，请核对数据目录中的 recent.json。',
   'error.trust_not_revoked':
     '项目已关闭，但未能清除保存的信任。请检查数据目录的 recent.json，移除最近记录后再重启。',

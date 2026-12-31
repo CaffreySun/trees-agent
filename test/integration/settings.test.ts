@@ -380,6 +380,41 @@ test('一次授权同服务多个模型，增补、换钥和清除仅影响这�
   assert.equal(reloaded.connection(first.id).preset, 'openai')
 })
 
+test('预设模型可原地覆盖思考方式和容量上限，保存后重启保留', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-preset-edit-')),
+    workspace = join(home, 'work')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(workspace)
+  const o = { workspace, home, trusted: true }
+  const c = await openConfiguration(o)
+  const added = c.addPreset({
+    preset: 'openai',
+    models: ['gpt-5.4'],
+    remember: true,
+    apiKey: 'sk-fake-in-memory',
+    version: c.view().version,
+  })
+  const id = added.connections[0].id
+  assert.equal(added.connections[0].editable, true)
+  const edited = c.editModel({
+    id,
+    version: added.version,
+    reasoning: 'deepseek',
+    maxTokens: 200000,
+    contextWindow: 600000,
+  })
+  const saved = edited.connections.find((x) => x.id === id)
+  assert.equal(saved?.reasoning, 'deepseek')
+  assert.equal(saved?.protocol, 'deepseek')
+  assert.equal(saved?.maxTokens, 200000)
+  assert.equal(saved?.contextWindow, 600000)
+  const reloaded = await openConfiguration(o)
+  const again = reloaded.view().connections.find((x) => x.id === id)
+  assert.equal(again?.reasoning, 'deepseek')
+  assert.equal(again?.protocol, 'deepseek')
+  assert.equal(again?.contextWindow, 600000)
+})
+
 test('在任何建目录和读取密钥动作之前检查数据目录的实际位置，并拒绝用敏感目录作为工作区', async (t) => {
   const { existsSync, renameSync } = await import('node:fs')
   const home = mkdtempSync(join(tmpdir(), 'trees-roots-')),

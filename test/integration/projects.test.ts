@@ -421,25 +421,54 @@ test('网页只在明确确认信任后添加项目，命令可直接执行，�
   assert.equal(restricted.allowShell, false)
   assert.notEqual(restricted.grant, added.grant)
 })
-test('运行中拒绝升级，降级立即撤销待批命令，重开不会自行继续队列', async (t) => {
+test('运行中可立即提升权限并在下一轮生效，降级立即撤销待批命令，重开不会自行继续队列', async (t) => {
   const response = Promise.withResolvers<void>()
   const started = Promise.withResolvers<void>()
   const command = 'echo no > should-never-exist'
-  const provider = capture((_, index) => {
-    if (!index) {
+  let phase: 'first' | 'writing' | 'done' | 'pending' = 'first'
+  const provider = capture(() => {
+    if (phase === 'first') {
+      phase = 'writing'
       started.resolve()
-      return pauseStream(frames('working'), response.promise)
+      return pauseStream(
+        frames('reading', [{ name: 'read', args: { path: 'README.md' } }]),
+        response.promise,
+      )
+    }
+    if (phase === 'writing') {
+      phase = 'done'
+      return frames('', [{ name: 'write', args: { path: 'proof.txt', content: 'done' } }])
+    }
+    if (phase === 'done') {
+      phase = 'pending'
+      return frames('worked')
     }
     return frames('', [{ name: 'bash', args: { command } }])
   })
-  const { a, b, spaces } = await setup(t, provider)
+  const { b, spaces } = await setup(t, provider)
   const primary = (await spaces.list())[0]
-  const old = await spaces.get(primary.id).app.sessions.create({ name: 'running' })
+  writeFileSync(join(b, 'README.md'), 'hello\n')
+  const low = await spaces.terminal(projectPath(b))
+  assert.equal(low.access, 'read')
+  assert.equal(low.readOnly, true)
+  const old = await spaces.get(low.id).app.sessions.create({ name: 'running' })
   await old.send({ to: old.initialBranchId, text: 'start' })
   await started.promise
-  await assert.rejects(spaces.terminal(projectPath(a), 'shell'), /workspace_busy/)
+  const raised = await spaces.terminal(projectPath(b), 'write')
+  assert.equal(raised.id, low.id)
+  assert.equal(raised.access, 'write')
+  assert.equal(raised.readOnly, false)
+  assert.equal(raised.allowShell, false)
+  assert.notEqual(raised.grant, low.grant)
+  await assert.rejects(
+    spaces.change(low.id, low.grant, { confirmed: true, access: 'read' }),
+    /stale_grant/,
+  )
   response.resolve()
   await old.idle()
+  assert.equal(readFileSync(join(b, 'proof.txt'), 'utf8'), 'done')
+  assert.ok(!provider.packets[0].tools?.some((tool) => tool.function.name === 'write'))
+  assert.ok(provider.packets[1].tools?.some((tool) => tool.function.name === 'write'))
   const second = await spaces.terminal(projectPath(b), 'shell')
   const current = await spaces.get(second.id).app.sessions.create({ name: 'pending' })
   const requested = Promise.withResolvers<void>()
@@ -449,6 +478,7 @@ test('运行中拒绝升级，降级立即撤销待批命令，重开不会自�
   await current.send({ to: current.initialBranchId, text: 'review' })
   await requested.promise
   off()
+  const sent = provider.packets.length
   await current.send({ to: current.initialBranchId, text: 'queued' })
   const catalog = await spaces.desktop()
   assert.ok(!JSON.stringify(catalog).includes(command))
@@ -475,7 +505,7 @@ test('运行中拒绝升级，降级立即撤销待批命令，重开不会自�
   const reopened = await spaces.get(next.id).app.sessions.open(current.id)
   await reopened.idle()
   assert.equal((await reopened.impact()).queued, 1)
-  assert.equal(provider.packets.length, 2)
+  assert.equal(provider.packets.length, sent)
   assert.ok(!existsSync(join(b, 'should-never-exist')))
 })
 test('不区分大小写的卷不能用大小写变体重复打开项目或把数据目录藏在项目里', async (t) => {
@@ -502,8 +532,18 @@ test('项目按真实路径去重，独立授权，变更只使自己的旧请�
   assert.equal(second.grant, again.grant)
   assert.equal(second.access, 'locked')
   assert.equal((await spaces.list()).length, 2)
-  await assert.rejects(spaces.terminal(projectPath(c), 'write'), /overlapping_workspace/)
-  await assert.rejects(spaces.terminal(projectPath(home)), /overlapping_workspace/)
+  const nested = await spaces.terminal(projectPath(c), 'write')
+  assert.equal(nested.root, c)
+  assert.equal(nested.access, 'write')
+  assert.equal((await spaces.list()).length, 3)
+  const outer = join(home, 'outer'),
+    child = join(outer, 'pkg')
+  mkdirSync(child, { recursive: true })
+  const inner = await spaces.terminal(projectPath(child))
+  const parent = await spaces.terminal(projectPath(outer), 'write')
+  assert.equal(inner.access, 'read')
+  assert.equal(parent.access, 'write')
+  assert.equal((await spaces.list()).length, 5)
   const write = { access: 'write', confirmed: true }
   await assert.rejects(spaces.change(second.id, second.grant, write), /terminal_required/)
   await assert.rejects(spaces.change(second.id, first.grant, write), /stale_grant/)
@@ -520,7 +560,7 @@ test('项目按真实路径去重，独立授权，变更只使自己的旧请�
   await spaces.change(second.id, changed.grant, { access: 'read', confirmed: true })
   assert.equal((await spaces.terminal(projectPath(b))).allowShell, false)
 })
-test('终端锁定的项目只记录路径，关闭后不能从网页重开或打开子目录绕过锁定', async (t) => {
+test('终端锁定的项目只记录路径，关闭后不能从网页重开同一目录，子目录可独立授权', async (t) => {
   const { b, c, spaces, recent, data } = await setup(t)
   const second = await spaces.terminal(projectPath(b), 'locked')
   assert.deepEqual(spaces.inspect({ directory: b }), projectPath(b))
@@ -528,23 +568,25 @@ test('终端锁定的项目只记录路径，关闭后不能从网页重开或�
   assert.throws(() => spaces.get(second.id), /missing_workspace/)
   assert.equal(recent.list()[0], b)
   assert.deepEqual(JSON.parse(readFileSync(join(data, 'recent.json'), 'utf8')), recent.list())
-  for (const path of [b, c]) {
-    assert.throws(() => spaces.inspect({ directory: path }), /terminal_required/)
-    await assert.rejects(
-      spaces.add({ ...projectPath(path), confirmed: true, trust: 'remember' }),
-      /terminal_required/,
-    )
-  }
+  assert.throws(() => spaces.inspect({ directory: b }), /terminal_required/)
+  await assert.rejects(
+    spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' }),
+    /terminal_required/,
+  )
+  assert.deepEqual(spaces.inspect({ directory: c }), projectPath(c))
+  const added = await spaces.add({ ...projectPath(c), confirmed: true, trust: 'remember' })
+  assert.equal(added.access, 'trusted')
+  assert.equal(added.readOnly, false)
+  await spaces.remove(added.id, added.grant, { confirmed: true })
   const reopened = await spaces.terminal(projectPath(b))
   assert.notEqual(reopened.grant, second.grant)
   assert.equal(reopened.access, 'locked')
   await spaces.remove(reopened.id, reopened.grant, { confirmed: true })
   const child = await spaces.terminal(projectPath(c))
-  assert.equal(child.access, 'locked')
-  await assert.rejects(
-    spaces.change(child.id, child.grant, { confirmed: true, access: 'write' }),
-    /terminal_required/,
-  )
+  assert.equal(child.access, 'read')
+  const changed = await spaces.change(child.id, child.grant, { confirmed: true, access: 'write' })
+  assert.equal(changed.access, 'write')
+  assert.equal(changed.readOnly, false)
   await assert.rejects(
     spaces.add({ ...projectPath(c), confirmed: true, allowShell: true }),
     /invalid_request/,

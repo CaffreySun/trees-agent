@@ -2,6 +2,17 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Parent and child project folders can now be opened at the same time, each with its own permissions. A terminal read-only lock applies only to that directory, and the sidebar lists and pins any number of branches in a session.
+- Raising a project's permissions takes effect immediately even while a task is running. The current model response keeps the tools it started with, and new permissions apply from the next round.
+- `write` can overwrite a file that has not been read on the branch; `edit` and `append` still require a prior read with an accurate error code and keep version checks for changes from other branches or windows.
+- Preset models can now use a custom reasoning protocol, a proxy address, and a context window or output reserve larger than the built-in catalog values.
+- 父子项目目录可以同时打开并各自独立授权。终端的只读锁只作用于被锁定的目录；侧栏展开后列出会话的全部分支，可以置顶任意数量。
+- 运行中也可以立即提高项目权限：当前已发出的模型响应沿用本轮工具集，新权限从下一轮请求起生效。
+- `write` 可以直接覆盖尚未读取的文件；`edit` 和追加仍要求先读取，错误码和提示更准确，并继续核对已读文件是否被其他分支或窗口修改。
+- 预设模型可以使用自定义思考协议、代理地址，以及超过内置目录值的上下文窗口和输出预留。
+
 ## 0.4.13-preview.18 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.18`

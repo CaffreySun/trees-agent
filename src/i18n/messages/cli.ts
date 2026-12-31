@@ -100,13 +100,11 @@ const en = {
     'Check run/browser.json; it must be a separate file readable and writable only by the current user.',
   'cli.hint.invalid_browser_logins':
     'Couldn’t read browser sign-in records. Move run/browser.json out of the data directory and start again; existing sign-ins will end.',
-  'cli.hint.overlapping_workspace':
-    'A parent or child of this directory is already open. Close the overlapping project in the workbench first.',
   'cli.hint.protected_path': 'A protected directory can’t be opened.',
   'cli.hint.terminal_required':
-    'A terminal locked this directory as read-only. Change permissions explicitly from that original directory.',
+    'A terminal locked this directory as read-only. Open that project from the terminal or change its permission explicitly.',
   'cli.hint.workspace_busy':
-    'Wait for the project’s running work to finish, or pause it, before raising permissions.',
+    'The background service is completing an upgrade or another change. Try again shortly.',
   'cli.hint.workspace_changed':
     'The project directory was replaced. Close the old project, check the path and open it again.',
   'cli.hint.service_version_changed':
@@ -216,10 +214,9 @@ const zhCN: Record<CliKey, Message> = {
   'cli.hint.unsafe_browser_logins': '请核对 run/browser.json，它应为仅当前用户可读写的独立文件。',
   'cli.hint.invalid_browser_logins':
     '无法读取浏览器登录记录。移走数据目录中的 run/browser.json 后重新启动，原登录将失效。',
-  'cli.hint.overlapping_workspace': '已打开该目录的上级或子项目。请先在工作台关闭重叠项目。',
   'cli.hint.protected_path': '不能打开受保护的目录。',
-  'cli.hint.terminal_required': '该目录存在终端只读锁定，请从锁定的原目录明确调整权限。',
-  'cli.hint.workspace_busy': '请先等待该项目执行完毕或暂停任务，再提高权限。',
+  'cli.hint.terminal_required': '该目录存在终端只读锁定，请在终端打开该项目或明确调整权限。',
+  'cli.hint.workspace_busy': '后台正在完成升级或其他变更，请稍后再试。',
   'cli.hint.workspace_changed': '项目目录已被替换。请先关闭旧项目，核对路径后重新打开。',
   'cli.hint.service_version_changed':
     '后台版本不同。等任务结束后运行 trees --stop，再重新启动。指定过 --data-dir 时请带上原参数。',

@@ -79,9 +79,14 @@ export function createWorkspaceOpener(options: Omit<AppOptions, 'workspace'>) {
   return open
 }
 async function openApplication(options: AppOptions, profiles: ReturnType<typeof connectionScope>) {
-  const config = await openConfiguration(options, profiles)
+  const access = {
+    readOnly: options.readOnly === true,
+    allowShell: options.trusted === true && options.allowShell === true,
+  }
+  const config = await openConfiguration(options, profiles, access)
   const { workspaceId, data } = config
   const trusted = options.trusted === true
+  let approveCommand = options.approveCommand
   const hostLocale = options.locale ?? (() => defaultLocale)
   // A request may name the language for a new session’s initial branch name;
   // text generated later keeps following the live interface language.
@@ -97,9 +102,9 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const stopChecks = new AbortController()
   const files = workspaceTools(options.workspace, {
     lifetime: stopChecks.signal,
-    allowShell: config.allowShell,
+    allowShell: access.allowShell,
     commandSearchPath: options.commandSearchPath,
-    readOnly: config.readOnly,
+    readOnly: access.readOnly,
     readSkill: config.readSkill,
     allowEffect: options.allowEffect,
     approveCommand: options.approveCommand,
@@ -176,8 +181,8 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       )
     },
     // An embedder's file/command allow-list does not grant access to new external effects.
-    readOnly: config.readOnly || !!options.allowEffect,
-    allowShell: config.allowShell,
+    readOnly: () => access.readOnly || !!options.allowEffect,
+    allowShell: () => access.allowShell,
     locale: hostLocale,
     verify,
     notify,
@@ -235,10 +240,10 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       !closed &&
       !!options.plugins &&
       trusted &&
-      !config.readOnly &&
+      !access.readOnly &&
       !options.allowEffect &&
-      !options.approveCommand &&
-      (options.plugins === true || config.allowShell),
+      !approveCommand &&
+      (options.plugins === true || access.allowShell),
     busy: async () =>
       (await Promise.all(sessions.values())).some(({ tree }) => tree.busy(true)) || runtime.busy(),
     activate: runtime.activate,
@@ -646,6 +651,26 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         notify()
         return item
       },
+    },
+    setAccess(next: { readOnly: boolean; allowShell: boolean; approveCommand?: ApproveCommand }) {
+      requireThat(!closed, 'closed')
+      requireThat(!next.readOnly || !next.allowShell, 'invalid_permissions')
+      access.readOnly = next.readOnly
+      access.allowShell = next.allowShell
+      approveCommand = next.approveCommand
+      files.setAccess(next)
+      notify()
+      // Granting direct commands makes trusted project plugins available without
+      // replacing the running session; existing sessions keep their state.
+      if (
+        options.plugins &&
+        trusted &&
+        !access.readOnly &&
+        !options.allowEffect &&
+        !approveCommand &&
+        (options.plugins === true || access.allowShell)
+      )
+        void plugins.restore()
     },
     async close() {
       if (closed) return

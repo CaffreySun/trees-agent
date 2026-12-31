@@ -23,7 +23,7 @@ export type Profile = Omit<Connection, 'apiKey'> & {
 }
 
 export function endpoint(value: string) {
-  const address = modelEndpoint(value, true)
+  const address = modelEndpoint(value)
   requireThat(address, 'invalid_endpoint')
   return address
 }

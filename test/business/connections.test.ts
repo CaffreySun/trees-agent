@@ -98,14 +98,12 @@ test('自定义模型查询与配置使用相同的接口前缀，HTTP 地址仅
     assert.equal(customBaseUrl(url), undefined)
 })
 
-test('自定义连接共用凭据引用须绑定同一服务和完整路径，预设连接可改用代理地址', () => {
-  assert.throws(
-    () => planConnections([base, { ...base, id: 'y', baseUrl: base.baseUrl + '/other' }], []),
-    /credential_scope/,
-  )
-  assert.throws(
-    () => planConnections([base], [{ ...base, id: 'y', baseUrl: 'https://other.invalid/v1' }]),
-    /credential_scope/,
+test('同一凭据引用可用于共用密钥的多个地址，覆盖自定义与预设连接', () => {
+  const moved = { ...base, id: 'y', baseUrl: base.baseUrl + '/other' }
+  assert.equal(planConnections([base, moved], []).length, 2)
+  assert.equal(
+    planConnections([base], [{ ...base, id: 'y', baseUrl: 'https://other.invalid/v1' }]).length,
+    2,
   )
   assert.throws(() => planConnections([base], [{ ...base, preset: 'openai' }]), /connection_exists/)
   assert.equal(planConnections([base, { ...base, id: 'y', model: 'other' }], []).length, 2)

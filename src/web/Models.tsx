@@ -576,7 +576,6 @@ function EditConnection({
   const [base, setBase] = useState(target.baseUrl)
   const catalog = usePresets()
   const data = profile(value, catalog.value)
-  const editableAddress = !!target.preset
   const address = modelEndpoint(base.trim(), true)
   const invalid = data.contextWindow !== undefined && data.contextWindow <= data.maxTokens
   const stale = space.version !== version
@@ -584,7 +583,7 @@ function EditConnection({
     <Modal
       title={tr('models.edit.title')}
       submit={tr('models.action.saveSettings')}
-      disabled={!online || (editableAddress && !address) || invalid || stale}
+      disabled={!online || !address || invalid || stale}
       onSubmit={async () => {
         await globalRequest(
           space,
@@ -593,7 +592,7 @@ function EditConnection({
             id: target.id,
             version,
             confirmed: true,
-            ...(editableAddress && { baseUrl: address }),
+            baseUrl: address,
             reasoning: data.reasoning,
             maxTokens: data.maxTokens,
             contextWindow: data.contextWindow,
@@ -608,25 +607,21 @@ function EditConnection({
       <strong className="path">
         {providerLabel(target.provider)} / {target.model}
       </strong>
-      {editableAddress && (
-        <>
-          <label className="field">
-            {tr('models.custom.address')}
-            <input
-              type="url"
-              required
-              autoComplete="off"
-              value={base}
-              placeholder="https://example.com/v1"
-              onChange={(e) => setBase(e.target.value)}
-            />
-          </label>
-          {!address && (
-            <small role="alert" className="negative">
-              {tr('models.custom.invalidUrl')}
-            </small>
-          )}
-        </>
+      <label className="field">
+        {tr('models.custom.address')}
+        <input
+          type="url"
+          required
+          autoComplete="off"
+          value={base}
+          placeholder="https://example.com/v1"
+          onChange={(e) => setBase(e.target.value)}
+        />
+      </label>
+      {!address && (
+        <small role="alert" className="negative">
+          {tr('models.custom.invalidUrl')}
+        </small>
       )}
       <ModelOptions
         value={value}

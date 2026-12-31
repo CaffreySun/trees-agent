@@ -439,6 +439,51 @@ test('预设模型可原地覆盖思考方式和容量上限，保存后重启�
   assert.equal(againLoaded.connection('openai/gpt-4o').baseUrl, 'https://api.openai.com/v1')
 })
 
+test('自定义模型可修改服务地址，保留密钥并重启可用', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-custom-edit-')),
+    workspace = join(home, 'work')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(workspace)
+  const o = { workspace, home, trusted: true }
+  const c = await openConfiguration(o)
+  const added = c.addConnection(
+    {
+      id: 'custom',
+      provider: 'DemoGW',
+      model: 'alias',
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      apiKey: 'sk-custom-test',
+      maxTokens: 4096,
+    },
+    true,
+  )
+  const saved = JSON.parse(readFileSync(join(home, '.trees', 'settings.json'), 'utf8')).connections[0]
+  assert.ok(saved.credentialRef)
+  assert.equal('apiKey' in saved, false)
+  const edited = c.editModel({
+    id: 'custom',
+    version: added.version,
+    baseUrl: 'http://relay.local:4321/v1/',
+    maxTokens: 4096,
+  })
+  assert.equal(edited.connections[0].baseUrl, 'http://relay.local:4321/v1')
+  assert.equal(edited.connections[0].available, true)
+  assert.equal(edited.connections[0].shared, 1)
+  assert.equal(c.connection('custom').apiKey, 'sk-custom-test')
+  const reloaded = await openConfiguration({
+    ...o,
+    credentials: async (ref: string) => (ref === saved.credentialRef ? 'sk-custom-test' : undefined),
+  })
+  const again = reloaded.view().connections.find((x) => x.id === 'custom')
+  assert.equal(again?.baseUrl, 'http://relay.local:4321/v1')
+  assert.equal(again?.available, true)
+  assert.equal(reloaded.connection('custom').apiKey, 'sk-custom-test')
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(home, '.trees', 'settings.json'), 'utf8')).connections[0].baseUrl,
+    'http://relay.local:4321/v1',
+  )
+})
+
 test('在任何建目录和读取密钥动作之前检查数据目录的实际位置，并拒绝用敏感目录作为工作区', async (t) => {
   const { existsSync, renameSync } = await import('node:fs')
   const home = mkdtempSync(join(tmpdir(), 'trees-roots-')),

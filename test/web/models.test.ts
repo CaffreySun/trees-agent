@@ -499,6 +499,9 @@ test('自定义服务按需获取模型，搜索后可跨筛选勾选多项再�
   const row = page.locator('.connection-row').filter({ hasText: 'org/gpt-6.3-astra' })
   await row.getByRole('button', { name: '编辑模型' }).click()
   assert.equal(await page.getByLabel('API 密钥', { exact: true }).count(), 0)
+  const address = page.getByLabel('服务地址')
+  assert.equal(await address.inputValue(), 'http://127.0.0.1:3425/v1')
+  await address.fill('http://relay.local:4321/v1/')
   await page.getByLabel('此模型的思考方式').selectOption('default')
   await click(page, '保存设置')
   await row.getByText(/思考 服务默认/).waitFor()
@@ -507,9 +510,11 @@ test('自定义服务按需获取模型，搜索后可跨筛选勾选多项再�
   await click(page, '保存设置')
   await row.getByText(/自动.*Max/).waitFor()
   const updated = (await app.workspace()).connections
+  assert.equal(updated[0].baseUrl, 'http://relay.local:4321/v1')
   assert.ok(updated[0].available && updated[0].shared === 2)
   assert.deepEqual(updated[1], connections[1])
   assert.equal(sent.length, 1)
+  assert.equal(await page.getByText('http://relay.local:4321/v1', { exact: true }).count(), 1)
 })
 
 test('先读取公开列表再输入密钥会保留选择，只在用户确认时保存', async (t) => {

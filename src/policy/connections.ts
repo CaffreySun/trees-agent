@@ -101,20 +101,6 @@ export function planConnections(saved: unknown, supplied: readonly Profile[]) {
       old.override = { ...p }
     } else plan.set(p.id, { profile: { ...p } })
   }
-  const scopes = new Map<string, string>()
-  for (const { profile, override } of plan.values()) {
-    for (const p of [profile, override]) {
-      if (!p?.credentialRef) continue
-      // A preset connection may point at a proxy while sharing its key with
-      // other models from the same preset; custom gateways stay bound to a URL.
-      const target = JSON.stringify(p.preset ? ['preset', p.preset] : ['url', endpoint(p.baseUrl)])
-      requireThat(
-        !scopes.has(p.credentialRef) || scopes.get(p.credentialRef) === target,
-        'credential_scope',
-      )
-      scopes.set(p.credentialRef, target)
-    }
-  }
   return [...plan.values()]
 }
 

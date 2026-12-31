@@ -151,7 +151,6 @@ export async function loadModels(saved: unknown, options: Omit<Configuration, 'w
     const current = connection(id)
     const group = groups.get(id)
     requireThat(group && !supplied.has(id), 'invalid_connection')
-    requireThat(baseUrl === undefined || current.preset, 'invalid_connection')
     const before = describe({ id, ...current })
     const after = {
       ...before,

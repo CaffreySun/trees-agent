@@ -70,7 +70,6 @@ const en = {
     'The key appears in public fields. Check the service address, name and model ID.',
   'error.invalid_credential': 'The key format is invalid. Remove spaces and line breaks.',
   'error.invalid_connection': 'Check the connection name, model ID and reasoning protocol.',
-  'error.credential_scope': 'A key can only be reused for the full address of its original service.',
   'error.invalid_preset':
     'The model isn’t in the current service catalog, or the address doesn’t match the preset.',
   'error.unsupported_thinking': 'This model doesn’t support the chosen reasoning level. Choose another.',
@@ -274,7 +273,6 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.credential_in_profile': '密钥出现在公开字段中，请核对服务地址、名称和模型标识。',
   'error.invalid_credential': '密钥格式有误，请去掉空格和换行。',
   'error.invalid_connection': '请检查连接名称、模型标识和思考协议。',
-  'error.credential_scope': '同一密钥只能绑定到原服务的完整地址。',
   'error.invalid_preset': '预设或模型不在当前服务目录中，请选择该预设提供的模型。',
   'error.unsupported_thinking': '此模型不支持所选思考等级，请重新选择。',
   'error.no_credentials': '连接缺少密钥，请在设置中补充。',

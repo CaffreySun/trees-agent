@@ -23,7 +23,7 @@ export type Profile = Omit<Connection, 'apiKey'> & {
 }
 
 export function endpoint(value: string) {
-  const address = modelEndpoint(value)
+  const address = modelEndpoint(value, true)
   requireThat(address, 'invalid_endpoint')
   return address
 }
@@ -105,7 +105,9 @@ export function planConnections(saved: unknown, supplied: readonly Profile[]) {
   for (const { profile, override } of plan.values()) {
     for (const p of [profile, override]) {
       if (!p?.credentialRef) continue
-      const target = JSON.stringify([endpoint(p.baseUrl), p.preset ?? null])
+      // A preset connection may point at a proxy while sharing its key with
+      // other models from the same preset; custom gateways stay bound to a URL.
+      const target = JSON.stringify(p.preset ? ['preset', p.preset] : ['url', endpoint(p.baseUrl)])
       requireThat(
         !scopes.has(p.credentialRef) || scopes.get(p.credentialRef) === target,
         'credential_scope',

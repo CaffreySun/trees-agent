@@ -7,11 +7,11 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 - Parent and child project folders can now be opened at the same time, each with its own permissions. A terminal read-only lock applies only to that directory, and the sidebar lists and pins any number of branches in a session.
 - Raising a project's permissions takes effect immediately even while a task is running. The current model response keeps the tools it started with, and new permissions apply from the next round.
 - `write` can overwrite a file that has not been read on the branch; `edit` and `append` still require a prior read with an accurate error code and keep version checks for changes from other branches or windows.
-- Preset models can now use a custom reasoning protocol, a proxy address, and a context window or output reserve larger than the built-in catalog values.
+- Preset models can now use a custom reasoning protocol, a proxy address, and a context window or output reserve larger than the built-in catalog values. Existing preset connections can change their service address in Edit model, and model addresses accept HTTP or HTTPS without requiring HTTPS or loopback.
 - 父子项目目录可以同时打开并各自独立授权。终端的只读锁只作用于被锁定的目录；侧栏展开后列出会话的全部分支，可以置顶任意数量。
 - 运行中也可以立即提高项目权限：当前已发出的模型响应沿用本轮工具集，新权限从下一轮请求起生效。
 - `write` 可以直接覆盖尚未读取的文件；`edit` 和追加仍要求先读取，错误码和提示更准确，并继续核对已读文件是否被其他分支或窗口修改。
-- 预设模型可以使用自定义思考协议、代理地址，以及超过内置目录值的上下文窗口和输出预留。
+- 预设模型可以使用自定义思考协议、代理地址，以及超过内置目录值的上下文窗口和输出预留。已有的预设连接可在「编辑模型」中修改服务地址；模型地址接受 HTTP 或 HTTPS，不强制 HTTPS 或本机回环。
 
 ## 0.4.13-preview.18 · Preview · 预览版
 

@@ -138,7 +138,7 @@ test('先核对所有连接和完整目标，再取真正需要的凭据。失�
   }
   const { connectionScope } = await import('../../src/sdk/configuration.ts')
   const retry = connectionScope()
-  update([{ ...first, id: 'bad', credentialRef: 'two', baseUrl: 'http://remote.invalid/v1' }])
+  update([{ ...first, id: 'bad', credentialRef: 'two', baseUrl: 'ftp://remote.invalid/v1' }])
   await assert.rejects(openConfiguration(options, retry), /invalid_endpoint/)
   assert.deepEqual(requests, [])
   update([])
@@ -389,30 +389,54 @@ test('预设模型可原地覆盖思考方式和容量上限，保存后重启�
   const c = await openConfiguration(o)
   const added = c.addPreset({
     preset: 'openai',
-    models: ['gpt-5.4'],
+    models: ['gpt-5.4', 'gpt-4.1'],
     remember: true,
     apiKey: 'sk-fake-in-memory',
     version: c.view().version,
   })
   const id = added.connections[0].id
+  const sibling = added.connections[1].id
   assert.equal(added.connections[0].editable, true)
+  assert.equal(added.connections[0].shared, 2)
   const edited = c.editModel({
     id,
     version: added.version,
     reasoning: 'deepseek',
     maxTokens: 200000,
     contextWindow: 600000,
+    baseUrl: 'http://relay.local:8080/v1/',
   })
   const saved = edited.connections.find((x) => x.id === id)
+  assert.equal(saved?.baseUrl, 'http://relay.local:8080/v1')
+  assert.equal(saved?.preset, 'openai')
   assert.equal(saved?.reasoning, 'deepseek')
   assert.equal(saved?.protocol, 'deepseek')
   assert.equal(saved?.maxTokens, 200000)
   assert.equal(saved?.contextWindow, 600000)
   const reloaded = await openConfiguration(o)
   const again = reloaded.view().connections.find((x) => x.id === id)
+  assert.equal(again?.baseUrl, 'http://relay.local:8080/v1')
+  assert.equal(again?.preset, 'openai')
+  assert.equal(again?.shared, 2)
   assert.equal(again?.reasoning, 'deepseek')
   assert.equal(again?.protocol, 'deepseek')
   assert.equal(again?.contextWindow, 600000)
+  assert.equal(reloaded.connection(id).baseUrl, 'http://relay.local:8080/v1')
+  assert.equal(
+    reloaded.view().connections.find((x) => x.id === sibling)?.baseUrl,
+    'https://api.openai.com/v1',
+  )
+  const extra = c.addPreset({
+    preset: 'openai',
+    models: ['gpt-4o'],
+    remember: true,
+    existing: id,
+    version: edited.version,
+  })
+  assert.equal(extra.connections.find((x) => x.id === 'openai/gpt-4o')?.shared, 3)
+  const againLoaded = await openConfiguration(o)
+  assert.equal(againLoaded.view().connections.length, 3)
+  assert.equal(againLoaded.connection('openai/gpt-4o').baseUrl, 'https://api.openai.com/v1')
 })
 
 test('在任何建目录和读取密钥动作之前检查数据目录的实际位置，并拒绝用敏感目录作为工作区', async (t) => {

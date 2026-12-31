@@ -61,18 +61,19 @@ test('地址和模型同时匹配时才能共用连接，合并时保留保存�
   assert.throws(() => planConnections([{ ...base, contextWindow: 1024 }], []), /invalid_limit/)
 })
 
-test('模型服务地址只接收 HTTPS 或本机回环，禁止把用户信息、查询参数和片段拼入请求', () => {
+test('模型服务地址接受 HTTP 和 HTTPS，禁止把用户信息、查询参数和片段拼入请求', () => {
   for (const base of [
     'http://127.0.0.1:9010',
     'http://localhost:7777',
     'http://[::1]:7000',
+    'http://remote.invalid/v1',
+    'http://192.168.1.5:8080/v1',
     'https://unit.invalid/v1',
   ])
     assert.equal(endpoint(base + '/'), base)
   for (const url of [
     'invalid',
     'file:///tmp/fake',
-    'http://remote.invalid',
     'https://ignored@unit.invalid',
     'https://unit.invalid/v1?foo=1',
     'https://unit.invalid/v1#part',
@@ -81,13 +82,13 @@ test('模型服务地址只接收 HTTPS 或本机回环，禁止把用户信息�
     assert.throws(() => endpoint(url), /invalid_endpoint/)
 })
 
-test('自定义模型查询与配置使用相同的接口前缀，仅根地址补 v1', () => {
+test('自定义模型查询与配置使用相同的接口前缀，HTTP 地址仅根地址补 v1', () => {
   assert.equal(customBaseUrl('http://127.0.0.1:3425'), 'http://127.0.0.1:3425/v1')
+  assert.equal(customBaseUrl('http://remote.example'), 'http://remote.example/v1')
   assert.equal(customBaseUrl('https://MODEL.example:443/'), 'https://model.example/v1')
   assert.equal(customBaseUrl('https://model.example/api/v2///'), 'https://model.example/api/v2')
   assert.equal(customBaseUrl('http://[::1]:9000/v1/'), 'http://[::1]:9000/v1')
   for (const url of [
-    'http://remote.example',
     'https://key@remote.example',
     'https://remote.example/?token=abc',
     'https://remote.example/#x',
@@ -97,7 +98,7 @@ test('自定义模型查询与配置使用相同的接口前缀，仅根地址�
     assert.equal(customBaseUrl(url), undefined)
 })
 
-test('同一凭据引用只能绑定同一个服务和完整路径，避免跨目标复用或混淆协议', () => {
+test('自定义连接共用凭据引用须绑定同一服务和完整路径，预设连接可改用代理地址', () => {
   assert.throws(
     () => planConnections([base, { ...base, id: 'y', baseUrl: base.baseUrl + '/other' }], []),
     /credential_scope/,
@@ -108,6 +109,16 @@ test('同一凭据引用只能绑定同一个服务和完整路径，避免跨�
   )
   assert.throws(() => planConnections([base], [{ ...base, preset: 'openai' }]), /connection_exists/)
   assert.equal(planConnections([base, { ...base, id: 'y', model: 'other' }], []).length, 2)
+  const preset = {
+    ...base,
+    id: 'openai/gpt-5.4',
+    model: 'gpt-5.4',
+    provider: 'OpenAI',
+    preset: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+  }
+  const proxied = { ...preset, id: 'openai/gpt-4.1', model: 'gpt-4.1', baseUrl: 'http://relay.local/v1' }
+  assert.equal(planConnections([preset, proxied], []).length, 2)
 })
 
 test('明确无密钥的服务必须是本机地址，不能带凭据或覆盖已有授权', () => {

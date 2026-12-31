@@ -1425,7 +1425,7 @@ test('自定义模型列表只用本次提供的凭据，不自动添加连接�
   assert.equal((await app.workspace()).version, initial.version)
 })
 
-test('读取目录遵守自定义地址和凭据限制，回环与 HTTPS 根地址使用 /v1', async (t) => {
+test('读取目录遵守自定义地址和凭据限制，HTTP(S) 根地址使用 /v1', async (t) => {
   const requests: string[] = []
   const app = await openTrees({
     ...env(t),
@@ -1437,7 +1437,7 @@ test('读取目录遵守自定义地址和凭据限制，回环与 HTTPS 根地�
   t.after(() => app.close())
   const read = app.settings.customModels
   for (const address of [
-    'http://relay.example',
+    'ftp://relay.example',
     'https://demo:password@relay.example',
     'https://relay.example?query',
     'https://relay.example#fragment',
@@ -1450,7 +1450,12 @@ test('读取目录遵守自定义地址和凭据限制，回环与 HTTPS 根地�
   assert.deepEqual(requests, [])
   await read(base)
   await read('http://127.0.0.1:2345/')
-  assert.deepEqual(requests, ['https://relay.example/v1/models', 'http://127.0.0.1:2345/v1/models'])
+  await read('http://relay.example/')
+  assert.deepEqual(requests, [
+    'https://relay.example/v1/models',
+    'http://127.0.0.1:2345/v1/models',
+    'http://relay.example/v1/models',
+  ])
 })
 
 test('自定义目录不回显密钥和上游诊断信息，并限制返回体与模型数', async (t) => {

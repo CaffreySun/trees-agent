@@ -175,7 +175,7 @@ test('预设模型可覆盖自定义思考协议、代理地址和更大的容�
     .find((p) => p.id === 'openai')
     ?.models.find((m) => m.model === 'gpt-5.4')
   assert.ok(known)
-  const proxy = 'https://proxy.invalid/v1'
+  const proxy = 'http://proxy.invalid:8080/v1'
   const connection: Connection = {
     ...deepseek,
     preset: 'openai',

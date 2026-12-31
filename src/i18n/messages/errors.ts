@@ -76,7 +76,8 @@ const en = {
   'error.unsupported_thinking': 'This model doesn’t support the chosen reasoning level. Choose another.',
   'error.no_credentials': 'The connection is missing a key. Add it in settings.',
   'error.connection_exists': 'That connection name is already in use. Choose another.',
-  'error.invalid_endpoint': 'The service address must use HTTPS or a loopback address.',
+  'error.invalid_endpoint':
+    'Enter a valid HTTP or HTTPS service address without credentials, query strings or fragments.',
   'error.invalid_limit':
     'Capacity must be a positive whole number, and the output reserve must be smaller than the context window.',
   'error.temporary_connection': 'A temporary connection can’t be saved as the default model.',
@@ -278,7 +279,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.unsupported_thinking': '此模型不支持所选思考等级，请重新选择。',
   'error.no_credentials': '连接缺少密钥，请在设置中补充。',
   'error.connection_exists': '这个连接名已被使用，请换一个名称。',
-  'error.invalid_endpoint': '服务地址须为 HTTPS 或本机回环地址。',
+  'error.invalid_endpoint': '请填写有效的 HTTP 或 HTTPS 服务地址，不要包含账号、查询参数或片段。',
   'error.invalid_limit': '容量应为正整数，输出预留须小于上下文窗口。',
   'error.temporary_connection': '临时连接不能保存为默认模型。',
   'error.model_changed': '模型或思考等级已在另一窗口改变。消息未发送，请核对后再发送。',

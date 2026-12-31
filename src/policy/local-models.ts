@@ -6,11 +6,13 @@ export function loopback(url: URL) {
   return ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
 }
 
-export function modelEndpoint(value: string) {
+export function modelEndpoint(value: string, allowRemoteHttp = false) {
   const url = typeof value === 'string' && URL.parse(value)
   if (
     !url ||
-    !(url.protocol === 'https:' || (url.protocol === 'http:' && loopback(url))) ||
+    !(allowRemoteHttp
+      ? url.protocol === 'https:' || url.protocol === 'http:'
+      : url.protocol === 'https:' || (url.protocol === 'http:' && loopback(url))) ||
     url.username ||
     url.password ||
     !/^https?:\/\//i.test(value) ||
@@ -22,7 +24,7 @@ export function modelEndpoint(value: string) {
 
 // Keep manually configured API prefixes intact. Existing SDK endpoints may use the root itself.
 export function customBaseUrl(value: string) {
-  const address = modelEndpoint(value)
+  const address = modelEndpoint(value, true)
   if (!address) return undefined
   return new URL(address).pathname === '/' ? address + '/v1' : address
 }

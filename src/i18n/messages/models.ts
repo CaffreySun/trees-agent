@@ -227,11 +227,11 @@ const en = {
   'models.custom.title': 'Custom compatible service',
   'models.custom.connect': 'Connect',
   'models.custom.apiHint':
-    'Uses the Chat Completions API. Enter an HTTPS or local loopback address; a bare origin gets /v1 appended automatically.',
+    'Uses the Chat Completions API. Enter an HTTP or HTTPS address; a bare origin gets /v1 appended automatically.',
   'models.custom.address': 'Service address',
   'models.custom.provider': 'Provider',
   'models.custom.invalidUrl':
-    'Use an HTTPS or local loopback address without credentials, query strings or fragments.',
+    'Use a valid HTTP or HTTPS address without credentials, query strings or fragments.',
   'models.custom.keyless': 'This local service doesn’t need a key',
   'models.custom.fetch': 'Fetch models',
   'models.custom.fetchWithKeyHint':
@@ -255,7 +255,7 @@ const en = {
   'models.edit.reserveInvalid': 'The output reserve must be less than the context window.',
   'models.edit.stale': 'Settings were updated in another window. Reopen to edit.',
   'models.edit.hint':
-    'Only this model changes; the original key and sessions are kept. After changing reasoning, old branches using this connection are asked to recheck the model service.',
+    'Only this model changes; the original key and sessions are kept. After changing the service address or reasoning, old branches using this connection are asked to recheck the model service.',
   'models.retry.title': 'Automatic model retry',
   'models.retry.button': 'Automatic retry',
   'models.retry.dialogHint':
@@ -607,11 +607,10 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.custom.defaultProvider': 'OpenAI 兼容',
   'models.custom.title': '自定义兼容服务',
   'models.custom.connect': '确认连接',
-  'models.custom.apiHint':
-    '使用 Chat Completions 接口。填写 HTTPS 或本机回环地址，根地址会自动补上 /v1。',
+  'models.custom.apiHint': '使用 Chat Completions 接口。填写 HTTP 或 HTTPS 地址，根地址会自动补上 /v1。',
   'models.custom.address': '服务地址',
   'models.custom.provider': '服务商',
-  'models.custom.invalidUrl': '请用 HTTPS 或本机回环地址，不要包含账号、查询参数或片段。',
+  'models.custom.invalidUrl': '请填写有效的 HTTP 或 HTTPS 地址，不要包含账号、查询参数或片段。',
   'models.custom.keyless': '本机服务不需要密钥',
   'models.custom.fetch': '获取模型',
   'models.custom.fetchWithKeyHint': '仅向上方地址发送当前密钥，读取模型列表。',
@@ -630,7 +629,7 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.edit.reserveInvalid': '输出预留须小于上下文窗口。',
   'models.edit.stale': '设置已在其他窗口更新，请重新打开编辑。',
   'models.edit.hint':
-    '仅修改这个模型，保留原密钥和会话。更改思考方式后，使用此连接的旧分支会提示核对模型服务。',
+    '仅修改这个模型，保留原密钥和会话。更改服务地址或思考方式后，使用此连接的旧分支会提示核对模型服务。',
   'models.retry.title': '模型自动重试',
   'models.retry.button': '自动重试',
   'models.retry.dialogHint':

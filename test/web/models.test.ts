@@ -1035,6 +1035,23 @@ test('已添加的模型可按名称或地址筛选，共用密钥的操作仍�
   assert.match(await list.innerText(), /two/)
   await filter.fill('does-not-exist')
   await page.getByText('没有匹配的连接。').waitFor()
+  await filter.clear()
+  const first = page
+    .locator('.connection-row')
+    .filter({ has: page.getByText('OpenAI / ' + models[0], { exact: true }) })
+  await first.getByRole('button', { name: '编辑模型' }).click()
+  const address = page.getByLabel('服务地址')
+  assert.equal(await address.inputValue(), preset.baseUrl)
+  await address.fill('http://relay.local:8080/v1/')
+  const saved = page.waitForResponse((r) => r.url().endsWith('/connections/model') && r.ok())
+  await click(page, '保存设置')
+  await saved
+  await page.getByText('http://relay.local:8080/v1', { exact: true }).waitFor()
+  const editedPreset = (await app.workspace()).connections.find(
+    (c) => c.id === preset.id + '/' + models[0],
+  )
+  assert.equal(editedPreset?.baseUrl, 'http://relay.local:8080/v1')
+  assert.equal(editedPreset?.preset, preset.id)
   const name = models.reduce((a, b) => (a.length > b.length ? a : b))
   await filter.fill(name)
   assert.equal(await list.count(), 1)

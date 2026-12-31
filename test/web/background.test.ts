@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -351,7 +360,10 @@ test('正式命令行复用配对网页，项目指令、工具与草稿相互�
     errors: string[] = []
   const token = 'isolated-test-credential'
   const checkEnvironment =
-    'printf "%s" "$PATH:$TMPDIR" > search.txt && (trees-local && trees-cargo && trees-go) | cat > approved.txt'
+    'printf "%s" "$PATH:$TMPDIR" > search.txt && ' +
+    'printf "%s" "$SSH_AUTH_SOCK|$AWS_PROFILE|$TREES_API_KEY|$TREES_KEY_PROBE" > env.txt && ' +
+    '(trees-local && trees-cargo && trees-go) | cat > approved.txt && ' +
+    'mkdir -p newdir && printf new > newdir/file.txt'
   const local = createServer(async (req, res) => {
     if (req.headers.authorization !== 'Bearer ' + token || req.url !== '/v1/chat/completions') {
       errors.push('unknown target or credentials')
@@ -382,8 +394,11 @@ test('正式命令行复用配对网页，项目指令、工具与草稿相互�
   assert.ok(address && typeof address === 'object')
   const model = {
     PATH: join(first, 'private-bin') + ':' + process.env.PATH,
-    TMPDIR: first,
+    TMPDIR: join(home, 'terminal-tmp'),
+    SSH_AUTH_SOCK: join(home, 'agent.sock'),
+    AWS_PROFILE: 'fixture-profile',
     TREES_API_KEY: token,
+    TREES_KEY_PROBE: token,
     TREES_MODEL: 'fixture',
     TREES_BASE_URL: 'http://127.0.0.1:' + address.port,
     TREES_CONTEXT_WINDOW: '64000',
@@ -422,7 +437,9 @@ test('正式命令行复用配对网页，项目指令、工具与草稿相互�
   const page = await context.newPage()
   page.setDefaultTimeout(7000)
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto(url(await command(first, ['.', '--write'], model)))
+  const previousUmask = process.umask(0o022)
+  const launch = command(first, ['.', '--write'], model).finally(() => process.umask(previousUmask))
+  await page.goto(url(await launch))
   const start = page.getByLabel('新会话任务')
   await start.fill('处理 A 的示例')
   await click(page, '开始任务')
@@ -468,10 +485,25 @@ test('正式命令行复用配对网页，项目指令、工具与草稿相互�
   await click(page, '仅允许这一次')
   await page.getByText('写入核对完成', { exact: true }).waitFor()
   assert.equal(readFileSync(join(second, 'approved.txt'), 'utf8'), 'local\ncargo\ngo\n')
+  assert.equal(
+    readFileSync(join(second, 'env.txt'), 'utf8'),
+    join(home, 'agent.sock') + '|fixture-profile|' + token + '|' + token,
+  )
   const search = readFileSync(join(second, 'search.txt'), 'utf8')
-  assert.ok(!search.includes(first), '命令环境不能继承首个项目的私有工具路径或临时文件目录')
+  assert.ok(!search.includes(first), '命令环境不能继承首个项目的私有工具路径')
   assert.ok(!search.includes(second), '不把命令所在的项目加入工具搜索路径')
   assert.ok(search.includes('/usr/bin'))
+  if (process.platform !== 'win32') assert.ok(search.includes(join(home, 'terminal-tmp')))
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(join(second, 'newdir')).mode & 0o777, 0o777 & ~0o022)
+    assert.equal(statSync(join(second, 'newdir', 'file.txt')).mode & 0o777, 0o666 & ~0o022)
+    assert.equal(statSync(join(first, 'proof.txt')).mode & 0o777, 0o666 & ~0o022)
+    assert.equal(statSync(join(home, '.trees')).mode & 0o077, 0)
+    for (const name of readdirSync(join(home, '.trees'), { recursive: true, encoding: 'utf8' })) {
+      const path = join(home, '.trees', name)
+      assert.equal(statSync(path).mode & 0o077, 0, name)
+    }
+  }
   assert.ok(!existsSync(join(first, 'approved.txt')))
   assert.match(await command(first, ['.']), /现有工作台/)
   await button(page, '项目可读写').waitFor()

@@ -154,3 +154,20 @@ TMPDIR=/private/tmp npm run verify:fix -- cc25278 5732bdc test/integration/setti
 ```
 
 macOS 上 `TMPDIR` 默认指向 `/tmp`，栈中的实际路径为 `/private/tmp`；对照脚本要求两者一致，否则会误报「unexpected error」。符号链接用例在未授予文件符号链接权限的 Windows 账户下跳过，硬链接用例在 Windows 也可复查。
+
+## 共享后台 umask 与命令环境
+
+[#20](https://github.com/CaffreySun/trees-agent/issues/20) 的旧版对照是 `6ff68cf`。旧版共享后台在 `host()` 设置 `process.umask(0o077)`，项目里新建的文件和目录变成 `0600`、`0700`，与独立前台按用户 `umask` 得到的 `0644`、`0755` 不一致；命令子进程的环境中只有 `PATH`、`LANG`、`HOME`、`TMPDIR`，`SSH_AUTH_SOCK`、代理和 `AWS_PROFILE` 等用户环境都丢失了，而且命令行入口读取 `TREES_API_KEY`、`TREES_KEY_*` 后会从环境里删除，用户无法在命令里使用自己的模型密钥。修复后已信任项目按启动用户的 `umask` 创建文件和目录，数据目录、数据库与私有记录仍显式限制为仅当前用户可访问；启用命令后子进程继承用户的完整环境（包括 `TREES_API_KEY`、`TREES_KEY_*`），`commandSearchPath` 存在时 `PATH` 仍使用该值。
+
+| 入口 | 复查动作和应有结果 |
+| --- | --- |
+| [工作区工具](../../test/integration/workspace-tools.test.ts) | 在进程环境设置 `TREES_TOOL_TEST_KEY`、`TREES_API_KEY` 和 `TREES_KEY_TEST` 后执行命令，三个变量都原样传给子进程。另设 `commandSearchPath` 运行命令，`PATH` 等于该值，其他用户环境变量照常继承。 |
+| [共享后台](../../test/web/background.test.ts) | 以 `umask 022` 从首个终端启动共享后台，再由另一个项目执行命令：`SSH_AUTH_SOCK`、`AWS_PROFILE`、`TREES_API_KEY` 和 `TREES_KEY_PROBE` 都来自启动终端，`TMPDIR` 也继承该终端的值；`PATH` 仍为共享搜索路径，不含首个终端的私有目录或项目目录。项目内新建目录为 `0755`、文件为 `0644`，数据目录 `.trees` 及其全部记录的组和其他用户权限位都为零。 |
+
+```sh
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf 13fa9be test/integration/workspace-tools.test.ts:375 "命令从工作区启动且继承完整用户环境，包括模型密钥变量，超长输出标记截断，取消会收到进程退出"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf 13fa9be test/integration/workspace-tools.test.ts:408 "命令沿用调用方设置的工具搜索路径，同时继承其他用户环境"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf 13fa9be test/web/background.test.ts:488 "正式命令行复用配对网页，项目指令、工具与草稿相互独立，能使用后台启动后安装的用户工具"
+```
+
+macOS 上 `TMPDIR` 默认指向 `/tmp`，栈中的实际路径为 `/private/tmp`；对照脚本要求两者一致，否则会误报「unexpected error」。后台用例在旧版先停在写入 `env.txt` 后的断言（第 488 行），项目文件和目录的权限由同一用例后面的 `statSync` 断言（第 498、499 行）核对，不在旧版对照中单独失败。若测试行号变化，先确认失败原因再更新位置。

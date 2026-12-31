@@ -269,10 +269,7 @@ async function main() {
   const connections = profiles(active)
   const keys: [string, string][] = []
   for (const [key, value] of Object.entries(process.env))
-    if (value && (key === 'TREES_API_KEY' || key.startsWith('TREES_KEY_'))) {
-      keys.push([key, value])
-      delete process.env[key]
-    }
+    if (value && (key === 'TREES_API_KEY' || key.startsWith('TREES_KEY_'))) keys.push([key, value])
   const credentials = { connections, keys }
   const { run, profileSignature, startService } = await import('./background.ts')
   const { projectPath } = await import('./projects.ts')

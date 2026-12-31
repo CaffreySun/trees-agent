@@ -15,6 +15,7 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 ### Changes for users · 用户可见的变化
 
 - Trusted project control files (`AGENTS.md`, project skills and `.trees/settings.json`) can now be symbolic or hard links; Trees follows them to their target, including targets outside the project folder, as other coding agents do for project instructions. Saving a project default updates the link target. 已信任项目的控制文件（`AGENTS.md`、项目技能和 `.trees/settings.json`）可以是符号链接或硬链接；Trees 按解析后的目标读写，链接可以指向项目目录外的文件，与其他编程 Agent 对项目指令的处理一致；保存项目默认模型时更新链接指向的目标。
+- Trusted projects create new files and directories with the user's `umask`, matching the standalone foreground service, and commands inherit the user's complete environment, including model key variables such as `TREES_API_KEY` and `TREES_KEY_*`; data directories and private records remain explicitly owner-only. 已信任项目新建的文件和目录按用户原有 `umask` 创建（与独立前台一致）；已启用命令的子进程继承用户的完整环境，包括 `TREES_API_KEY`、`TREES_KEY_*` 等模型密钥变量；数据目录与私有记录仍显式限制为仅当前用户可访问。
 
 ## 0.4.13-preview.17 · Preview · 预览版
 

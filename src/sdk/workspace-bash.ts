@@ -37,6 +37,19 @@ interface BashOptions {
   maxOutputBytes?: number
 }
 
+// Commands and the shared service inherit the user's full environment so SSH
+// agents, proxies, language toolchains and the user's own model keys work as
+// they do in a shell. Names are compared like Windows environment variables.
+export function commandEnvironment(omit: readonly string[] = []): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  const skipped = new Set(omit.map((name) => name.toUpperCase()))
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined || skipped.has(key.toUpperCase())) continue
+    env[key] = value
+  }
+  return env
+}
+
 export async function runBash(root: string, command: string, options: BashOptions): Promise<ToolOutput> {
   const { signal, progress } = options
   signal?.throwIfAborted()
@@ -46,12 +59,12 @@ export async function runBash(root: string, command: string, options: BashOption
   const script = windows
     ? 'printf "%s:%s\\n" "$$" "$(< /proc/$$/pgid)" && IFS= read -r -d "" trees_command && eval -- "$trees_command"'
     : command
-  const env = {
-    PATH: options.commandSearchPath ?? process.env.PATH,
-    LANG: process.env.LANG ?? 'en_US.UTF-8',
-    HOME: process.env.HOME,
-    TMPDIR: process.env.TMPDIR,
+  const env = commandEnvironment()
+  if (options.commandSearchPath !== undefined) {
+    for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key]
+    env.PATH = options.commandSearchPath
   }
+  if (!Object.keys(env).some((key) => key.toUpperCase() === 'LANG')) env.LANG = 'en_US.UTF-8'
   const child = spawn(bash, ['--noprofile', '--norc', '-c', script], {
     cwd: root,
     windowsHide: true,

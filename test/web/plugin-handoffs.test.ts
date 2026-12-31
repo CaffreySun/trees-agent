@@ -252,7 +252,7 @@ test('从另一项目整页定位改名后的条目，重开时核对项目，�
   await click(page, 'Stock')
   await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
   await page.getByLabel('会话名称').fill('库存')
-  await inDialog(page, '创建会话')
+  await click(page, '创建会话')
   await draft(page, '库存草稿')
   async function enterOrder() {
     const response = page.waitForResponse(

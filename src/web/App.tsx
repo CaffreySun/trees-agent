@@ -1,4 +1,4 @@
-import { Folder, MessageSquarePlus, PanelLeft, Settings2, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { type LanguagePreference, resolveLocale, translate } from '../i18n/index.ts'
 import type { Accepted, CommandBody } from '../protocol/index.ts'
@@ -12,7 +12,7 @@ import { LocaleProvider, useT } from './i18n.tsx'
 import { type Directory, useDirectory, useSnapshot } from './live.ts'
 import { browserLanguages, setActiveLocale } from './locale.ts'
 import { Navigation, Topbar, useSessionExpansion } from './Navigation.tsx'
-import { Access, CreateSession, QuickStart } from './Opening.tsx'
+import { OpeningPage } from './Opening.tsx'
 import { ProjectSettings } from './ProjectSettings.tsx'
 import { ApprovalNotice, useApprovals } from './Projects.tsx'
 import { usePlugins } from './plugins/context.ts'
@@ -36,8 +36,6 @@ import {
   type SettingsRoute,
   TreeContext,
   type TreeContextValue,
-  useDialogs,
-  useSettingsLauncher,
   useSite,
   useStack,
 } from './ui.tsx'
@@ -122,7 +120,7 @@ function openingPosition(dir: Directory | undefined, preferred?: Position): Posi
     const folder = dir?.folders.find((f) => f.space.id === target.workspace)
     if (!folder) continue
     if (!target.session || [...folder.active, ...folder.archive].some((s) => s.id === target.session))
-      return target
+      return { workspace: target.workspace, session: target.session, branch: target.branch }
     return { workspace: folder.space.id, branch: '' }
   }
   return { workspace: dir?.folders[0]?.space.id ?? '', branch: '' }
@@ -182,6 +180,7 @@ export function App() {
   const [savedLanguage, setSavedLanguage] = useState<{ auth: number; language: Language }>()
   const [preferred] = useState(restore)
   const [selected, move] = useState<Position>(),
+    [openingOrigin, setOpeningOrigin] = useState<Position>(),
     [lastBranch, remember] = useState<Record<string, string>>({})
   const [deleted, afterDelete] = useState<string>()
   const [left, setLeft] = useState(() => window.innerWidth >= 900)
@@ -252,6 +251,8 @@ export function App() {
   }
   const pos = selected ?? openingPosition(dir, preferred)
   if (dir && !selected) move(pos)
+  const here = useRef(pos)
+  here.current = pos
   const folder = dir?.folders.find((x) => x.space.id === pos.workspace) ?? dir?.folders[0]
   const serviceVersion = useRef<string | undefined>(undefined)
   useEffect(() => {
@@ -275,16 +276,22 @@ export function App() {
       location.reload()
   }, [dir?.serviceVersion, local])
   const space = folder?.space
+  // The new-session page is a transient position: it is never written to the
+  // saved location, so a reload returns to the last session or project home.
+  const compose = !!pos.compose && !!pos.workspace && space?.id === pos.workspace
   const session =
     !pos.workspace || space?.id === pos.workspace ? (pos.session ?? folder?.active[0]?.id ?? '') : ''
   const current = useSnapshot(space?.id ?? '', session, auth, space?.grant)
   const revision = folder?.active.concat(folder.archive).find((x) => x.id === session)?.revision
   // From the project-free workbench the session list arrives only after trust is confirmed.
   const go = useCallback(
-    (workspace: string, next = space ? '' : undefined, b = '') => {
-      const position = { workspace, session: next, branch: b }
+    (workspace: string, next = space ? '' : undefined, b = '', opening = false) => {
+      if (opening) setOpeningOrigin((old) => (here.current.compose ? old : here.current))
+      const position: Position = opening
+        ? { workspace, session: '', branch: '', compose: true }
+        : { workspace, session: next, branch: b }
       move(position)
-      sessionStorage.setItem('trees.location', JSON.stringify(position))
+      if (!opening) sessionStorage.setItem('trees.location', JSON.stringify(position))
       if (window.innerWidth < 900) setLeft(false)
     },
     [space],
@@ -306,7 +313,10 @@ export function App() {
   const branch =
     snap?.branches.find((x) => x.id === (pos.branch || lastBranch[session])) ?? snap?.branches[0]
   useWorkbenchLocation(
-    !!dir?.workbench && feed.status === 'ready' && (!pos.workspace || pos.workspace === space?.id),
+    !!dir?.workbench &&
+      feed.status === 'ready' &&
+      (!pos.workspace || pos.workspace === space?.id) &&
+      !compose,
     space?.id,
     space?.grant,
     session,
@@ -328,6 +338,14 @@ export function App() {
   const tr = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(locale, key, params)
   useEffect(() => {
+    if (compose && space) {
+      document.title =
+        translate(locale, 'shell.session.new') +
+        ' · ' +
+        (space.label ?? lastName(space.directory)) +
+        ' · Trees'
+      return
+    }
     if (!space || !snap || !branch) {
       document.title = 'Trees'
       return
@@ -339,7 +357,7 @@ export function App() {
     remember((prev) =>
       prev[snap.sessionId] === branch.id ? prev : { ...prev, [snap.sessionId]: branch.id },
     )
-  }, [space, snap, branch])
+  }, [space, snap, branch, compose, locale])
   const [settings, configure] = useState<{ grant?: string; route: SettingsRoute }>()
   if (settings && settings.grant !== dir?.global?.grant) configure(undefined)
   const [panel, showPanel] = useState<{
@@ -396,6 +414,7 @@ export function App() {
     session,
     branch,
     go,
+    openingOrigin,
     afterDelete,
     left,
     setLeft,
@@ -464,7 +483,7 @@ export function App() {
                       <Load />
                     </main>
                   ) : (
-                    <Welcome error={current.error} />
+                    <OpeningPage error={current.error} compose={compose} />
                   )}
                 </ProjectPage>
                 <PluginPanel />
@@ -503,95 +522,6 @@ export function App() {
     </LocaleProvider>
   )
 }
-function Welcome({ error }: { error?: string }) {
-  const { space, online, left, setLeft, projectSettings } = useSite()
-  const { available: settings, show } = useSettingsLauncher()
-  const { open } = useDialogs()
-  const tr = useT()
-  const configured = space.connections.some((m) => m.available)
-  return (
-    <main className="welcome">
-      <Icon label={tr('app.welcome.nav')} className="welcome-nav" onClick={() => setLeft(!left)}>
-        <PanelLeft />
-      </Icon>
-      <section>
-        <img src="/icon.svg" width="44" height="44" alt="" />
-        <h1>
-          {!space.trusted
-            ? tr('error.untrusted_workspace')
-            : configured
-              ? tr('app.welcome.start')
-              : tr('app.welcome.connectModel')}
-        </h1>
-        <div className="welcome-project row">
-          <span className="row muted cut" title={space.root}>
-            <Folder />
-            <span className="cut">{space.label ?? lastName(space.directory)}</span>
-          </span>
-          {space.trusted && <Access />}
-        </div>
-        <ApprovalNotice />
-        {error && (
-          <p className="negative" role="alert">
-            {error}
-          </p>
-        )}
-        {!space.trusted ? (
-          <p>{tr('models.settings.restricted')}</p>
-        ) : configured ? (
-          <QuickStart key={space.id} />
-        ) : (
-          <>
-            <p>
-              {!settings
-                ? tr('models.settings.restricted')
-                : space.missingDefault
-                  ? tr('app.welcome.missingDefault')
-                  : space.connections.length
-                    ? tr('app.welcome.needKey')
-                    : tr('app.welcome.firstModel')}
-            </p>
-            <div className="row wrap welcome-actions">
-              {settings && (
-                <button
-                  className="primary"
-                  type="button"
-                  disabled={!online}
-                  onClick={() => show('models')}
-                >
-                  <Settings2 />
-                  {tr('app.welcome.configure')}
-                </button>
-              )}
-              {space.missingDefault && space.source === 'project' && (
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={!online}
-                  onClick={() => projectSettings(space, 'models')}
-                >
-                  {tr('shell.model.adjustDefault')}
-                </button>
-              )}
-              {!space.missingDefault && (
-                <button
-                  className="secondary"
-                  type="button"
-                  disabled={!online}
-                  onClick={() => open(<CreateSession space={space} />)}
-                >
-                  <MessageSquarePlus />
-                  {tr('app.welcome.blankSession')}
-                </button>
-              )}
-            </div>
-          </>
-        )}
-      </section>
-    </main>
-  )
-}
-
 function Tree({ ready, error, refresh }: { ready: boolean; error?: string; refresh: () => void }) {
   const { space, online, snapshot: s, branch: b, go, notify } = useSite()
   const tr = useT()

@@ -90,15 +90,15 @@ export function PluginWorkbench({ site, children }: { site: Site; children: Reac
         if (!instances.has(item.instance)) memory.current.delete(key)
     }
   })
-  const go: Site['go'] = (workspace, next, branch) => {
+  const go: Site['go'] = (workspace, next, branch, compose) => {
     set((old) => ({
       ...conversation,
       right:
-        old.right === 'relations' && next === session && window.innerWidth >= 1120
+        !compose && old.right === 'relations' && next === session && window.innerWidth >= 1120
           ? 'relations'
           : undefined,
     }))
-    site.go(workspace, next, branch)
+    site.go(workspace, next, branch, compose)
   }
   function navigate(dest: PluginBranch, located?: Awaited<ReturnType<typeof locateItem>>) {
     const { command: _, back, ...display } = navigation

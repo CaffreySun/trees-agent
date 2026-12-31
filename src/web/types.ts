@@ -36,6 +36,6 @@ export type Page = {
   version: number
 }
 export type LocalFolder = { space: Space; active: SessionInfo[]; archive: SessionInfo[] }
-export type Position = { workspace: string; session?: string; branch: string }
+export type Position = { workspace: string; session?: string; branch: string; compose?: boolean }
 export type EditTarget = 'fork' | 'blank' | 'replace' | 'direct' | 'sendSummary'
 export type PickRange = { source: string; first?: string; last?: string }

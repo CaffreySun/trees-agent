@@ -36,7 +36,7 @@ import { browserLogin, describe, request, sessionPath } from './client.ts'
 import { SearchRecords } from './Dialogs.tsx'
 import { type Translator, useT } from './i18n.tsx'
 import { useLoad } from './live.ts'
-import { Access, CreateSession } from './Opening.tsx'
+import { Access } from './Opening.tsx'
 import { PinButton, pinnedFirst } from './Pins.tsx'
 import { OpenProject as ManagedOpen, ProjectBadge } from './Projects.tsx'
 import { usePlugins } from './plugins/context.ts'
@@ -513,7 +513,7 @@ export function Navigation({ expansion }: { expansion: Expansion }) {
                   <Icon
                     label={tr('shell.session.new')}
                     disabled={!online || !f.space.trusted}
-                    onClick={() => open(<CreateSession space={f.space} />)}
+                    onClick={() => go(f.space.id, '', '', true)}
                   >
                     <Plus />
                   </Icon>

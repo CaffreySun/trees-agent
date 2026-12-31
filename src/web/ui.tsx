@@ -28,6 +28,7 @@ import type {
   GlobalSettings,
   Language,
   PickRange,
+  Position,
   Segment,
   Space,
 } from './types.ts'
@@ -45,7 +46,8 @@ export interface Site {
   session: string
   left: boolean
   setLeft: (show: boolean) => void
-  go: (workspace: string, session?: string, branch?: string) => void
+  go: (workspace: string, session?: string, branch?: string, compose?: boolean) => void
+  openingOrigin?: Position
   afterDelete: (session: string) => void
   projectSettings: (target: Space, initial?: 'project' | 'models') => void
   refresh: () => void

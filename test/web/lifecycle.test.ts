@@ -203,7 +203,6 @@ test('从空设置添加连接，已授权工作区共享本次密钥，重启�
   await page.keyboard.press('Escape')
   await click(page, 'Atlas Web')
   await page.getByText('从一个会话开始', { exact: true }).waitFor()
-  await click(page, '新建会话')
   await page.getByLabel('会话名称').fill('空配置启动')
   await click(page, '创建会话')
   await editor(page).fill('开始试用')

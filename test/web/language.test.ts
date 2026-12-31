@@ -82,8 +82,8 @@ test('英文界面：跟随系统即英文，设置里切到简体中文立即�
   assert.ok(await trigger.evaluate((el) => document.activeElement === el))
 
   // A session started from the English workbench gets the English default name.
-  await page.getByRole('textbox', { name: 'New session task' }).fill('Draft the release notes')
-  await click(page, 'Start task')
+  await page.getByRole('textbox', { name: 'First task (optional)' }).fill('Draft the release notes')
+  await click(page, 'Create and send')
   await page.getByText('Done.', { exact: true }).waitFor()
   await page.getByRole('heading', { name: 'Start', exact: true }).waitFor()
   await page.getByText('Idle', { exact: true }).waitFor()

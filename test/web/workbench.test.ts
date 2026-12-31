@@ -142,6 +142,17 @@ test('从侧栏新建会话在主阅读区打开页面，侧栏可用，取消�
   assert.equal(await page.locator('.session-row.here').count(), 0)
   await button(page, '取消').waitFor()
   assert.ok(await button(page, '创建会话').isDisabled())
+  const stored = JSON.parse(
+    (await page.evaluate(() => sessionStorage.getItem('trees.location'))) ?? 'null',
+  )
+  assert.equal(stored?.session, session.id)
+  assert.equal(stored?.compose, undefined)
+  // 新建会话页不是持久位置：刷新后回到进入前的会话。
+  await page.reload()
+  await branchHeading(page, '保留分支').waitFor()
+  assert.equal(await page.getByRole('heading', { name: '新建会话', exact: true }).count(), 0)
+  await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
+  await page.getByLabel('会话名称').waitFor()
   await name.fill('页面草稿')
   const task = page.getByLabel('首条任务（可选）')
   await task.fill('页面里的首条任务')

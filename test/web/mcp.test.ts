@@ -276,7 +276,7 @@ test('MCP 仅在当前项目添加，测试与启用分别确认，临时令牌�
   await target.getByText(root, { exact: true }).waitFor()
   await click(p, '添加服务')
   const form = p.getByRole('dialog', { name: '添加 MCP 服务' })
-  assert.ok(await form.locator('option[value="stdio"]').isDisabled())
+  assert.ok(await form.locator('option[value="stdio"]').isEnabled())
   const add = form.getByRole('button', { name: '添加服务' })
   await form.getByLabel('服务名称').fill(config.name)
   const input = form.getByLabel('服务地址')
@@ -435,17 +435,94 @@ test('MCP 英文窄窗可重试失败的服务，重名不提交，服务错误�
   assert.doesNotMatch(await p.getByRole('dialog').innerText(), /private-example/)
 })
 
-test('只读项目不读取或管理 MCP 配置', async (t) => {
+test('只读项目可查看、编辑和移除 MCP 定义，测试与启用仍被禁用', async (t) => {
   const { window } = await bench(t, undefined, { projectAccess: 'read' })
   const p = await window()
   let reads = 0
-  await panel(p, () => {
+  const server: McpServer = {
+    id: 'docs',
+    name: '文档',
+    transport: 'http',
+    url: 'https://example.org/mcp',
+    status: 'disabled',
+    tools: [],
+    revision: 'v1',
+  }
+  const calls: McpAction[] = []
+  await panel(p, (action) => {
     reads++
-    return []
+    if (!action) return [server]
+    calls.push(action)
+    if (action.kind === 'remove') return []
+    if ('config' in action) return [{ ...server, ...action.config }]
+    return [server]
   })
-  await p.getByText('仅能在已信任且可写的项目中管理 MCP 服务。').waitFor()
-  assert.equal(await button(p, '添加服务').count(), 0)
-  assert.equal(reads, 0)
+  await p.getByText('项目为只读，可编辑、停用或移除定义；测试、启用、凭据和登录需要可写权限。').waitFor()
+  const row = p.getByRole('region', { name: '文档' })
+  await row.getByText('已停用').waitFor()
+  assert.ok(reads >= 1)
+  await button(p, '添加服务').and(p.locator(':enabled')).waitFor()
+  assert.ok(await row.getByRole('button', { name: '测试连接' }).isDisabled())
+  assert.ok(await row.getByRole('button', { name: '启用' }).isDisabled())
+  await row.getByRole('button', { name: '编辑服务' }).click()
+  const edit = p.getByRole('dialog', { name: '编辑 MCP 服务' })
+  await edit
+    .getByText('项目为只读，可编辑、停用或移除定义；测试、启用、凭据和登录需要可写权限。')
+    .waitFor()
+  await edit.getByLabel('服务地址').fill('https://example.org/mcp2')
+  await edit.getByRole('button', { name: '保存更改' }).click()
+  await edit.waitFor({ state: 'detached' })
+  assert.deepEqual(calls[0], {
+    kind: 'edit',
+    id: 'docs',
+    confirmed: true,
+    config: {
+      name: '文档',
+      transport: 'http',
+      url: 'https://example.org/mcp2',
+    },
+  })
+  await row.getByRole('button', { name: '移除' }).click()
+  await click(p, '确认移除')
+  await row.waitFor({ state: 'detached' })
+  assert.equal(calls.at(-1)?.kind, 'remove')
+})
+
+test('未开启命令的项目可保存本地 MCP 定义，测试与启用被禁用', async (t) => {
+  const { window } = await bench(t, undefined, { projectAccess: 'write' })
+  const p = await window(1024)
+  const config = {
+    name: '本机手册',
+    transport: 'stdio',
+    command: 'C:\\Example App\\docs.exe',
+    args: ['--folder', 'Some path'],
+  } as const
+  const calls: McpAction[] = []
+  await panel(p, (action) => {
+    if (!action) return []
+    calls.push(action)
+    return [
+      { ...config, args: [...config.args], id: 'local', status: 'disabled', tools: [], revision: 'v1' },
+    ]
+  })
+  await click(p, '添加服务')
+  const form = p.getByRole('dialog', { name: '添加 MCP 服务' })
+  await form.getByLabel('服务名称').fill(config.name)
+  await form.getByRole('combobox').selectOption('stdio')
+  await form
+    .getByText('启动本地服务需要本项目的命令执行权限。可以先保存定义，在项目权限中开启命令后再启用。')
+    .waitFor()
+  await form.getByLabel('程序名或路径').fill(config.command)
+  await form.getByLabel('启动参数，每行一个').fill(config.args.join('\n'))
+  await form.getByRole('button', { name: '添加服务' }).click()
+  assert.deepEqual(calls, [{ kind: 'add', config, confirmed: true }])
+  const row = p.getByRole('region', { name: config.name })
+  await row.getByText('已停用').waitFor()
+  await row
+    .getByText('启动本地服务需要本项目的命令执行权限。可以先保存定义，在项目权限中开启命令后再启用。')
+    .waitFor()
+  assert.ok(await row.getByRole('button', { name: '测试连接' }).isDisabled())
+  assert.ok(await row.getByRole('button', { name: '启用' }).isDisabled())
 })
 
 test('审批成功后目录刷新前两个入口都排除已办请求，失败可重试，旧窗口不能批准下一笔', async (t) => {

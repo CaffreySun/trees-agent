@@ -16,7 +16,14 @@ const message = (id: number) => ({
   method: 'tools/call',
   params: { name: 'write' },
 })
-async function legacy(t: TestContext, endpoint = path) {
+async function legacy(
+  t: TestContext,
+  endpoint: string | ((origin: string) => string) = path,
+  options: {
+    redirect?: { status: number; location: string }
+    postRedirect?: { status: number; from: string; to: string }
+  } = {},
+) {
   const log: { url: string; method: string; headers: IncomingHttpHeaders; rpc?: Request }[] = []
   let stream: ServerResponse
   let status = 202
@@ -27,16 +34,26 @@ async function legacy(t: TestContext, endpoint = path) {
     const { url = '', headers, method = '' } = req
     if (method === 'GET') {
       log.push({ url, headers, method })
+      if (options.redirect && url === '/api/sse') {
+        res.writeHead(options.redirect.status, { Location: options.redirect.location }).end()
+        return
+      }
       stream = res
       res.on('close', () => closed.resolve())
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' })
-      res.write('event: endpoint\ndata: ' + endpoint + '\n\n')
+      const origin = 'http://' + (req.headers.host ?? '')
+      const resolved = typeof endpoint === 'function' ? endpoint(origin) : endpoint
+      res.write('event: endpoint\ndata: ' + resolved + '\n\n')
       return
     }
     let body = ''
     for await (const chunk of req) body += chunk
     const rpc: Request = JSON.parse(body)
     log.push({ url, method, headers, rpc })
+    if (options.postRedirect && url === options.postRedirect.from) {
+      res.writeHead(options.postRedirect.status, { Location: options.postRedirect.to }).end()
+      return
+    }
     if (rpc.method === 'initialize')
       send(
         reply(
@@ -67,6 +84,7 @@ async function legacy(t: TestContext, endpoint = path) {
   t.after(() => transport.close())
   return {
     url,
+    origin: new URL(url).origin,
     log,
     transport,
     send,
@@ -122,18 +140,39 @@ test('旧式 SSE 在同一挂载路径完成双端点握手，携带授权，断
   assert.equal(api.log.length, 6)
 })
 
-test('旧式 SSE 拒绝跨源、其他服务路径、替换端点及凭据查询串', async (t) => {
+test('旧式 SSE 接受同源任意路径和查询串，仍拒绝跨源、非 HTTP 与控制符端点', async (t) => {
   for (const endpoint of [
     'https://example.invalid/api/messages',
     '//example.invalid/api/messages',
-    '/api/other',
-    '/other/messages',
-    '/api/messages?token=secret',
-    '/api/messages#secret',
-    '/api/messages?sessionId=1&sessionId=2',
+    'ftp://127.0.0.1/api/messages',
+    'javascript:alert(0)',
+    '',
+    '   ',
+    '/api/messages\u200e',
+    (origin: string) => origin.replace('http://', 'http://user:pass@') + '/api/messages',
   ]) {
     const api = await legacy(t, endpoint)
-    await assert.rejects(api.transport.start(), { code: 'mcp_invalid_response' })
+    await assert.rejects(api.transport.start(), (error) => {
+      assert.ok(error instanceof TreesError)
+      assert.equal(error.code, 'mcp_invalid_response')
+      return true
+    })
+    assert.deepEqual(
+      api.log.map((x) => x.method),
+      ['GET'],
+    )
+  }
+  for (const endpoint of [
+    '/api/other',
+    '/other/messages',
+    '/api/session/messages?token=' + token,
+    '/api/messages?sessionId=1&sessionId=2',
+    '/api/messages#section',
+    (origin: string) => `${origin}/api/v2/messages?token=${token}&mode=1`,
+  ]) {
+    const api = await legacy(t, endpoint)
+    await api.transport.start()
+    await api.transport.close()
     assert.deepEqual(
       api.log.map((x) => x.method),
       ['GET'],
@@ -145,6 +184,87 @@ test('旧式 SSE 拒绝跨源、其他服务路径、替换端点及凭据查询
   await api.closed
   assert.equal(api.transport.failure?.code, 'mcp_invalid_response')
   assert.equal(api.log.length, 1)
+})
+
+test('旧式 SSE 使用服务提供的任意同源 POST 路径和查询串', async (t) => {
+  const endpoint = '/api/session/messages?token=' + token + '&mode=1'
+  const api = await legacy(t, endpoint)
+  let disconnected = 0
+  const client = await connectMcp(api.transport, {
+    signal: AbortSignal.timeout(5000),
+    onDisconnect() {
+      disconnected++
+    },
+  })
+  t.after(() => client.close())
+  assert.deepEqual(
+    client.tools.map((x) => x.name),
+    ['readDoc'],
+  )
+  api.respond('完成')
+  assert.equal((await client.call('readDoc', { doc: 'x' }, AbortSignal.timeout(5000))).text, '完成')
+  for (const item of api.log) if (item.method !== 'GET') assert.equal(item.url, endpoint)
+  await client.close()
+  assert.equal(disconnected, 0)
+})
+
+test('旧式 SSE 跟随同源 GET 重定向，授权随同源请求转发', async (t) => {
+  const endpoint = '/api/v2/messages?token=' + token
+  const api = await legacy(t, endpoint, {
+    redirect: { status: 308, location: '/api/v2/sse' },
+  })
+  const client = await connectMcp(api.transport, {
+    signal: AbortSignal.timeout(5000),
+    onDisconnect: () => assert.fail('unexpected disconnect'),
+  })
+  t.after(() => client.close())
+  assert.deepEqual(
+    client.tools.map((x) => x.name),
+    ['readDoc'],
+  )
+  api.respond('重定向后')
+  assert.equal((await client.call('readDoc', { doc: 'x' }, AbortSignal.timeout(5000))).text, '重定向后')
+  const gets = api.log.filter((item) => item.method === 'GET')
+  assert.deepEqual(
+    gets.map((item) => item.url),
+    ['/api/sse', '/api/v2/sse'],
+  )
+  for (const item of gets) assert.equal(item.headers.authorization, 'Bearer ' + token)
+  for (const item of api.log) if (item.method !== 'GET') assert.equal(item.url, endpoint)
+  await client.close()
+})
+
+test('旧式 SSE POST 跟随同源重定向并保留请求正文', async (t) => {
+  const target = '/api/v2/messages?sessionId=' + session
+  const api = await legacy(t, path, {
+    postRedirect: { status: 307, from: path, to: target },
+  })
+  const client = await connectMcp(api.transport, {
+    signal: AbortSignal.timeout(5000),
+    onDisconnect: () => assert.fail('unexpected disconnect'),
+  })
+  t.after(() => client.close())
+  assert.deepEqual(
+    client.tools.map((x) => x.name),
+    ['readDoc'],
+  )
+  api.respond('重定向后调用')
+  assert.equal(
+    (await client.call('readDoc', { doc: 'x' }, AbortSignal.timeout(5000))).text,
+    '重定向后调用',
+  )
+  const posts = api.log.filter((item) => item.rpc)
+  for (const method of ['initialize', 'notifications/initialized', 'tools/list', 'tools/call']) {
+    const calls = posts.filter((item) => item.rpc?.method === method)
+    assert.deepEqual(
+      calls.map((item) => item.url),
+      [path, target],
+      method,
+    )
+  }
+  const init = posts.filter((item) => item.rpc?.method === 'initialize')
+  assert.deepEqual(init[0].rpc, init[1].rpc)
+  await client.close()
 })
 
 test('旧式 SSE 丢弃取消后的迟到回执，独立请求继续完成', async (t) => {
@@ -196,8 +316,8 @@ test('旧式 SSE 地址里的账号密码改为 Basic 授权头', async (t) => {
   for (const entry of requests) assert.equal(entry.headers.authorization, expected)
 })
 
-test('旧式 SSE 即使先收到流式回执也要核对 POST，401、跳转、421 都只送达一次', async (t) => {
-  for (const status of [401, 307, 421]) {
+test('旧式 SSE 即使先收到流式回执也要核对 POST，401、421 都只送达一次', async (t) => {
+  for (const status of [401, 421]) {
     const api = await legacy(t)
     let delivered = 0
     api.transport.onmessage = () => {
@@ -206,8 +326,11 @@ test('旧式 SSE 即使先收到流式回执也要核对 POST，401、跳转、4
     await api.transport.start()
     api.respond('done')
     api.status(status)
-    await assert.rejects(api.transport.send(message(1)), {
-      code: status === 401 ? 'mcp_auth_failed' : 'mcp_call_failed',
+    await assert.rejects(api.transport.send(message(1)), (error) => {
+      assert.ok(error instanceof TreesError)
+      assert.equal(error.code, status === 401 ? 'mcp_auth_failed' : 'mcp_call_failed')
+      assert.match(error.message, new RegExp(`HTTP ${status}`))
+      return true
     })
     await api.transport.close()
     await api.closed

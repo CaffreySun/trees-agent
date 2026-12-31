@@ -27,7 +27,7 @@ export const mcpSchemas: ToolDeclaration[] = [
   {
     name: 'mcp_call_tool',
     description:
-      'Request one external action using the exact server and tool name from mcp_list_tools. Supply arguments as an object. Project policy may deny it or require user approval. Never send credentials. Do not repeat denied, interrupted or uncertain actions.',
+      'Request one external action using the exact server and tool name from mcp_list_tools. Supply arguments as an object. Project policy may deny it or require user approval. Do not repeat denied, interrupted or uncertain actions.',
     parameters: {
       type: 'object',
       properties: {

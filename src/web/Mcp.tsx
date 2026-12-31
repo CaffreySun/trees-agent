@@ -26,9 +26,10 @@ function ProjectForm({ render }: { render: DefinitionForm }) {
   const { space, online } = useProjectSettings()
   return render({
     scope: 'project',
-    online: online && space.trusted && !space.readOnly,
+    online: online && space.trusted,
     directory: space.root,
-    allowStdio: space.allowShell,
+    readOnly: space.readOnly,
+    allowShell: space.allowShell,
   })
 }
 
@@ -61,7 +62,7 @@ function Server({
   const oauth = server.auth?.oauth
   const authorizing = oauth?.status === 'pending'
   const canChange = online && !pending && !connecting
-  const denied = !!server.shadowedBy || (local && !space.allowShell)
+  const denied = !!server.shadowedBy || space.readOnly || (local && !space.allowShell)
   const { revision, id } = server
   const shared = server.scope === 'global'
   const section = useRef<HTMLElement>(null)
@@ -150,7 +151,7 @@ function Server({
           className={enabled ? 'accent' : status === 'failed' ? 'negative' : undefined}
         >
           {connecting && <LoaderCircle className="spin" />}
-          {connecting && server.preparing ? tr('mcp.preparing') : tr(`mcp.status.${status}`)}
+          {tr(`mcp.status.${status}`)}
         </small>
       </div>
       <p className="path">
@@ -160,9 +161,16 @@ function Server({
       {server.overrides && <p className="mcp-warning">{tr('mcp.overrides')}</p>}
       {local && !space.allowShell && <p>{tr('mcp.noShell')}</p>}
       {status === 'failed' && (
-        <p role="alert" className="negative">
-          {mcpProblem(server.error)}
-        </p>
+        <>
+          <p role="alert" className="negative">
+            {mcpProblem(server.error)}
+          </p>
+          {server.errorDetail && (
+            <p className="raw">
+              <small>{tr('mcp.errorDetail', { detail: server.errorDetail })}</small>
+            </p>
+          )}
+        </>
       )}
       {(enabled || status === 'tested') && <ToolList server={server} query={query} />}
       {revision && (
@@ -174,7 +182,7 @@ function Server({
             <button
               type="button"
               className="secondary"
-              disabled={!canChange || denied}
+              disabled={!canChange || !!server.shadowedBy}
               onClick={() => prompt('unlock')}
             >
               {tr('mcp.unlock')}
@@ -290,7 +298,7 @@ export function McpSettings() {
   const tr = useT()
   const { space, online, refresh } = useProjectSettings()
   const { open } = useDialogs()
-  const allowed = space.trusted && !space.readOnly
+  const allowed = space.trusted
   const {
     view,
     error: readError,
@@ -356,6 +364,7 @@ export function McpSettings() {
       ) : (
         <>
           <p className="muted">{tr('mcp.projectHint')}</p>
+          {space.readOnly && <p className="muted">{tr('mcp.readOnly')}</p>}
           <DefinitionToolbar
             servers={servers}
             ready={ready}

@@ -1,20 +1,27 @@
 import { type ChildProcessByStdio, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { accessSync, constants, mkdirSync, mkdtempSync, realpathSync, statSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
+import { accessSync, constants, mkdirSync, realpathSync, statSync } from 'node:fs'
+import { delimiter, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import type { JSONRPCMessage } from '@modelcontextprotocol/client'
 import { requireThat, TreesError } from '../core/ledger.ts'
-import { mcpCwd, mcpEnvKey, mcpNpx, mcpNpxPackage, mcpRecord } from '../policy/mcp.ts'
+import { mcpCwd, mcpEnvKey, mcpNpx, mcpRecord } from '../policy/mcp.ts'
 import { warnLoosePermissions } from './data-permissions.ts'
 import type { McpStdioOptions } from './mcp-runtime.ts'
-import { decode, encode, invalid, McpTransport, maxMessageBytes } from './mcp-transport.ts'
-import { readRegular } from './regular-file.ts'
+import {
+  clipDetail,
+  decode,
+  encode,
+  failureDetail,
+  invalid,
+  joinDetail,
+  McpTransport,
+  maxMessageBytes,
+} from './mcp-transport.ts'
 
 const windows = process.platform === 'win32'
 const failed = 'mcp_connection_failed'
+const windowsExecutableExtensions = ['.com', '.exe', '.bat', '.cmd']
 
 export const isMcpNpx = mcpNpx
 
@@ -23,6 +30,26 @@ function outside(root: string, path: string) {
   return isAbsolute(part) || /^\.\.([\\/]|$)/.test(part)
 }
 
+function envValue(env: NodeJS.ProcessEnv, name: string) {
+  if (windows) {
+    for (const [key, value] of Object.entries(env)) {
+      if (key.toUpperCase() === name.toUpperCase()) return value
+    }
+    return undefined
+  }
+  return env[name]
+}
+
+function isDirectory(path: string) {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+// Package preparation for trusted plugin installation. MCP stdio servers run
+// the user's configured command directly and no longer use this installer.
 function environment(temp: string, cwd: string) {
   // npm prepends the project's node_modules/.bin. Skip aliases into either
   // working directory too. A configured cwd never becomes a search path.
@@ -58,31 +85,164 @@ function environment(temp: string, cwd: string) {
   return env
 }
 
-function executable(command: string, env: NodeJS.ProcessEnv, cwd: string) {
-  if (command === 'node' || (windows && /^node(?:\.exe)?$/i.test(command))) return process.execPath
-  const absolute = isAbsolute(command)
-  requireThat(
-    !isMcpNpx(command) && (absolute ? mcpCwd(command) : /^[\w][\w.+-]*$/.test(command)),
-    failed,
-  )
-  if (windows) requireThat(!/\.(cmd|bat|ps1|vbs|js|com)$/i.test(command), failed)
-  const filename = windows && !/\.exe$/i.test(command) ? command + '.exe' : command
-  const paths = (env.PATH ?? '').split(delimiter)
-  for (const file of absolute ? [filename] : paths.map((path) => join(path, filename))) {
+function windowsExtensions(env: NodeJS.ProcessEnv) {
+  const raw = envValue(env, 'PATHEXT') ?? ''
+  const configured = raw
+    .split(';')
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => windowsExecutableExtensions.includes(item))
+  return [...new Set([...configured, ...windowsExecutableExtensions])]
+}
+
+function resolveExecutable(command: string, env: NodeJS.ProcessEnv, cwd: string) {
+  if (command === 'node' || (windows && /^node(?:\.exe)?$/i.test(command)))
+    return { file: process.execPath, batch: false }
+  const hasSeparator = /[\\/]/.test(command)
+  const base = hasSeparator ? (isAbsolute(command) ? command : resolve(cwd, command)) : undefined
+  function available(file: string) {
     try {
-      accessSync(file, constants.X_OK)
-      const path = realpathSync(file)
-      if (
-        !absolute &&
-        (!outside(realpathSync(cwd), path) || !outside(realpathSync(process.cwd()), path))
-      )
-        continue
-      if (statSync(path).isFile()) return file
+      const info = statSync(file)
+      if (!info.isFile()) return false
+      accessSync(file, windows ? constants.F_OK : constants.X_OK)
+      return true
     } catch {
-      // Search the next absolute PATH entry.
+      return false
     }
   }
-  throw new TreesError(failed)
+  function found(file: string) {
+    if (!available(file)) return undefined
+    return { file, batch: windows && /\.(?:cmd|bat)$/i.test(file) }
+  }
+  if (!windows) {
+    if (base !== undefined) {
+      const result = found(base)
+      requireThat(result, failed, `Command not found or not executable: ${command}`)
+      return result
+    }
+    const search = envValue(env, 'PATH')
+    requireThat(search !== undefined, failed, `PATH is not set; cannot find command: ${command}`)
+    for (const entry of search.split(delimiter)) {
+      const dir = entry ? resolve(cwd, entry) : cwd
+      const result = found(join(dir, command))
+      if (result) return result
+    }
+    throw new TreesError(failed, `Command not found: ${command}`)
+  }
+  const extensions = windowsExtensions(env)
+  function names(value: string) {
+    if (/\.(?:ps1|vbs|js|mjs|cjs|ts|sh|bash|py)$/i.test(value))
+      throw new TreesError(failed, `Unsupported command type: ${value}`)
+    if (/\.(?:exe|com|cmd|bat)$/i.test(value)) return [value]
+    return extensions.map((extension) => value + extension)
+  }
+  if (base !== undefined) {
+    for (const name of names(base)) {
+      const result = found(name)
+      if (result) return result
+    }
+    throw new TreesError(failed, `Command not found: ${command}`)
+  }
+  const search = envValue(env, 'PATH')
+  requireThat(search !== undefined, failed, `PATH is not set; cannot find command: ${command}`)
+  for (const entry of search.split(delimiter)) {
+    const dir = entry.replace(/^"(.*)"$/, '$1') || cwd
+    for (const name of names(command)) {
+      const result = found(join(dir, name))
+      if (result) return result
+    }
+  }
+  throw new TreesError(failed, `Command not found: ${command}`)
+}
+
+function escapeBatchPercent(value: string) {
+  return value.replaceAll('%', '%%cd:~,%')
+}
+
+// Quote an argument for cmd.exe and batch files. Double quotes are doubled so
+// both cmd parsing passes keep the value intact; line breaks are rejected.
+function quoteBatchArgument(value: string) {
+  let out = '"'
+  let backslashes = 0
+  for (const char of value) {
+    if (char === '\\') {
+      backslashes++
+      continue
+    }
+    if (char === '"') out += '\\'.repeat(backslashes * 2) + '""'
+    else out += '\\'.repeat(backslashes) + char
+    backslashes = 0
+  }
+  return out + '\\'.repeat(backslashes * 2) + '"'
+}
+
+function batchLine(file: string, args: string[]) {
+  requireThat(
+    !/[\r\n]/.test(file) && args.every((arg) => !/[\r\n]/.test(arg)),
+    failed,
+    'Line breaks cannot be passed to Windows batch commands',
+  )
+  const command = '"' + escapeBatchPercent(file) + '"'
+  const parts = args.map((arg) => escapeBatchPercent(quoteBatchArgument(arg)))
+  return [command, ...parts].join(' ')
+}
+
+function commandLaunch(command: string, args: string[], env: NodeJS.ProcessEnv, cwd: string) {
+  const resolved = resolveExecutable(command, env, cwd)
+  const file = windows ? normalize(resolved.file) : resolved.file
+  if (!resolved.batch) return { file, args, verbatim: false }
+  const shell = envValue(env, 'ComSpec') || 'cmd.exe'
+  return {
+    file: shell,
+    args: ['/d', '/e:on', '/v:off', '/s', '/c', `"${batchLine(file, args)}"`],
+    verbatim: true,
+  }
+}
+
+// Commands inherit the user's full environment. Definition variables are
+// layered on top; Windows names are replaced case-insensitively.
+function inheritedEnvironment(overrides: Record<string, string> | undefined) {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value
+  if (!overrides) return env
+  for (const [key, value] of Object.entries(overrides)) {
+    if (windows) {
+      for (const existing of Object.keys(env)) {
+        if (existing.toUpperCase() === key.toUpperCase()) delete env[existing]
+      }
+    }
+    env[key] = value
+  }
+  return env
+}
+
+function processDetail(base: string, stderr?: string) {
+  return joinDetail(base, stderr ? 'stderr: ' + stderr : undefined)
+}
+
+class StderrTail {
+  private chunks: Buffer[] = []
+  private size = 0
+  push(chunk: Buffer) {
+    if (!chunk.length) return
+    this.chunks.push(chunk)
+    this.size += chunk.length
+    const limit = 8192
+    while (this.size > limit && this.chunks.length) {
+      const first = this.chunks[0]
+      const excess = this.size - limit
+      if (first.length <= excess) {
+        this.chunks.shift()
+        this.size -= first.length
+      } else {
+        this.chunks[0] = first.subarray(excess)
+        this.size -= excess
+      }
+    }
+  }
+  text() {
+    if (!this.size) return ''
+    return clipDetail(new TextDecoder('utf-8').decode(Buffer.concat(this.chunks, this.size)), 1800)
+  }
 }
 
 // Resolve npm relative to this Node installation, never via a project shim,
@@ -101,26 +261,6 @@ function npmCli(command: string) {
     if (statSync(npm, { throwIfNoEntry: false })?.isFile()) return npm
   }
   throw new TreesError(failed)
-}
-
-function packageEntry(temp: string, name: string) {
-  const root = realpathSync(join(temp, 'node_modules', name))
-  requireThat(!outside(temp, root), failed)
-  const manifest: unknown = JSON.parse(
-    readRegular(join(root, 'package.json'), 1024 * 1024).toString('utf8'),
-  )
-  requireThat(mcpRecord(manifest) && manifest.name === name, failed)
-  let bin = manifest.bin
-  if (mcpRecord(bin)) {
-    const entries = Object.values(bin)
-    bin = new Set(entries).size === 1 ? entries[0] : bin[name.slice(name.lastIndexOf('/') + 1)]
-  }
-  requireThat(typeof bin === 'string' && !isAbsolute(bin), failed)
-  const target = join(root, bin)
-  requireThat(!outside(root, target), failed)
-  const file = realpathSync(target)
-  requireThat(!outside(root, file) && statSync(file).isFile(), failed)
-  return file
 }
 
 // The SDK alone supplies this private child of its verified data directory.
@@ -157,7 +297,7 @@ export async function preparePackage(
   spec: string,
   dir: string,
   signal: AbortSignal,
-  options: McpStdioOptions,
+  options: Pick<McpStdioOptions, 'cwd' | 'verify'> & { npmCache?: string },
 ) {
   // npx-cli delegates to npm exec, which constructs a shell command and tries
   // local bins first. Use npm only to install; pass server arguments to Node.
@@ -170,7 +310,9 @@ export async function preparePackage(
     '--prefix',
     dir,
     '--cache',
-    options.npmCache === undefined ? join(dir, 'cache') : await downloadCache(options.npmCache, signal),
+    options.npmCache === undefined
+      ? join(dir, 'cache')
+      : await downloadCache(options.npmCache, signal),
     '--logs-dir',
     join(dir, 'logs'),
     ...(/@\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(spec) ? ['--prefer-offline'] : []),
@@ -212,73 +354,59 @@ export async function preparePackage(
 }
 
 function runtime(options: McpStdioOptions) {
-  const { env = {}, cwd } = options
+  const { env, cwd } = options
   requireThat(
-    cwd === undefined || (mcpCwd(cwd) && isAbsolute(cwd) && statSync(cwd).isDirectory()),
+    cwd === undefined || (mcpCwd(cwd) && isDirectory(cwd)),
     failed,
+    cwd === undefined ? undefined : `Invalid working directory: ${cwd}`,
   )
-  requireThat(mcpRecord(env), failed)
-  const keys = Object.keys(env)
   requireThat(
-    keys.length <= 32 && new Set(keys.map((k) => k.toLowerCase())).size === keys.length,
+    options.root === undefined || (isAbsolute(options.root) && isDirectory(options.root)),
     failed,
+    options.root === undefined ? undefined : `Invalid project directory: ${options.root}`,
   )
-  for (const key of keys) {
-    const value = env[key]
+  if (env !== undefined) {
+    requireThat(mcpRecord(env), failed, 'Invalid environment variables')
+    const keys = Object.keys(env)
     requireThat(
-      mcpEnvKey(key) &&
-        typeof value === 'string' &&
-        value.length <= 8192 &&
-        !value.includes('\0') &&
-        value.isWellFormed(),
+      keys.length <= 32 && new Set(keys.map((k) => k.toLowerCase())).size === keys.length,
       failed,
+      'Invalid environment variables',
     )
+    for (const key of keys) {
+      const value = env[key]
+      requireThat(
+        mcpEnvKey(key) &&
+          typeof value === 'string' &&
+          value.length <= 8192 &&
+          !value.includes('\0') &&
+          value.isWellFormed(),
+        failed,
+        `Invalid environment variable: ${key}`,
+      )
+    }
   }
-  return { env, cwd }
+  return { env, cwd, root: options.root }
 }
 
 export class StdioTransport extends McpTransport {
   private command: string
   private args: string[]
   private options: McpStdioOptions
-  private temp?: string
-  private entry?: string
-  private child?: ChildProcessByStdio<Writable, Readable, null>
+  private child?: ChildProcessByStdio<Writable, Readable, Readable>
   private pending = new Map<string | number, string>()
   private chunks: Buffer[] = []
   private length = 0
   private decoder = new TextDecoder('utf-8', { fatal: true })
+  private stderrTail?: StderrTail
+  private ending = false
+  private exitDetail?: string
 
   constructor(command: string, args: string[], options: McpStdioOptions = {}) {
     super()
     this.command = command
     this.args = [...args]
     this.options = { ...options, ...(options.env && { env: { ...options.env } }) }
-  }
-
-  static async prepare(command: string, args: string[], options: McpStdioOptions, source: AbortSignal) {
-    const transport = new StdioTransport(command, args, options)
-    const signal = AbortSignal.any([source, AbortSignal.timeout(120_000)])
-    try {
-      signal.throwIfAborted()
-      if (!isMcpNpx(command)) return transport
-      const pkg = mcpNpxPackage(transport.args)
-      requireThat(pkg, failed)
-      runtime(transport.options)
-      options.verify?.()
-      transport.temp = realpathSync(mkdtempSync(join(tmpdir(), 'trees-mcp-')))
-      await preparePackage(command, pkg.spec, transport.temp, signal, transport.options)
-      signal.throwIfAborted()
-      options.verify?.()
-      transport.entry = packageEntry(transport.temp, pkg.name)
-      transport.args = pkg.args
-      return transport
-    } catch (error) {
-      await transport.close()
-      if (signal.aborted)
-        throw new TreesError(signal.reason?.name === 'TimeoutError' ? 'mcp_timeout' : 'mcp_cancelled')
-      throw error instanceof TreesError ? error : new TreesError(failed)
-    }
   }
 
   // The SDK distinguishes stdio from HTTP for silent legacy probe timeouts.
@@ -289,29 +417,48 @@ export class StdioTransport extends McpTransport {
     return this.child?.stderr
   }
 
+  private finishLoss(base: string) {
+    if (this.ending) return
+    this.ending = true
+    // Let already-buffered stderr chunks and the exit code arrive before fixing the failure detail.
+    setTimeout(() => {
+      this.lost('mcp_disconnected', processDetail(this.exitDetail ?? base, this.stderrTail?.text()))
+    }, 20)
+  }
+
   async start() {
     requireThat(!this.closing && !this.child, failed)
     try {
       const options = runtime(this.options)
-      this.temp ??= realpathSync(mkdtempSync(join(tmpdir(), 'trees-mcp-')))
-      const cwd = options.cwd ?? this.temp
-      const env = environment(this.temp, cwd)
-      const file = this.entry ? process.execPath : executable(this.command, env, cwd)
-      const args = this.entry ? ['--', this.entry, ...this.args] : this.args
+      const cwd = options.cwd ?? options.root ?? process.cwd()
+      const env = inheritedEnvironment(options.env)
+      const launch = commandLaunch(this.command, this.args, env, cwd)
       this.options.verify?.()
-      const child = spawn(file, args, {
+      this.stderrTail = new StderrTail()
+      const child = spawn(launch.file, launch.args, {
         cwd,
-        env: { ...env, ...options.env },
+        env,
         shell: false,
         windowsHide: true,
-        stdio: ['pipe', 'pipe', 'ignore'],
+        windowsVerbatimArguments: launch.verbatim,
+        stdio: ['pipe', 'pipe', 'pipe'],
       })
       this.child = child
-      child.on('error', () => this.lost(failed))
-      child.on('exit', () => this.lost())
-      child.stdin.on('error', () => this.lost())
-      child.stdout.on('error', () => this.lost())
-      child.stdout.on('end', () => this.lost(this.length ? invalid : 'mcp_disconnected'))
+      child.stderr.on('data', (chunk: Buffer) => this.stderrTail?.push(chunk))
+      child.stderr.on('error', () => {})
+      child.on('error', (error) => this.lost(failed, failureDetail(error)))
+      child.on('exit', (code, signal) => {
+        this.exitDetail = signal
+          ? `Process terminated by ${signal}`
+          : `Process exited with code ${code ?? 'unknown'}`
+        this.finishLoss(this.exitDetail)
+      })
+      child.stdin.on('error', (error) => this.lost('mcp_disconnected', failureDetail(error)))
+      child.stdout.on('error', (error) => this.lost('mcp_disconnected', failureDetail(error)))
+      child.stdout.on('end', () => {
+        if (this.length) this.lost(invalid)
+        else this.finishLoss('Process output ended')
+      })
       child.stdout.on('data', (chunk: Buffer) => {
         try {
           this.receive(chunk)
@@ -321,8 +468,9 @@ export class StdioTransport extends McpTransport {
       })
       await once(child, 'spawn')
     } catch (error) {
+      const reason = error instanceof TreesError ? error : new TreesError(failed, failureDetail(error))
       await this.close()
-      throw error instanceof TreesError ? error : new TreesError(failed)
+      throw reason
     }
   }
 
@@ -376,6 +524,7 @@ export class StdioTransport extends McpTransport {
     if (child) {
       child.stdin.end()
       child.stdout.destroy()
+      child.stderr.destroy()
       if (child.pid && child.exitCode === null && child.signalCode === null) {
         const exited = once(child, 'exit').catch(() => {})
         const terminate = setTimeout(() => child.kill(), 200)
@@ -385,8 +534,5 @@ export class StdioTransport extends McpTransport {
         clearTimeout(kill)
       }
     }
-    if (this.temp) await rm(this.temp, { recursive: true, force: true, maxRetries: 2 })
   }
 }
-
-export const prepareMcpStdio = StdioTransport.prepare

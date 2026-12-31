@@ -54,10 +54,10 @@ export type McpServer = McpConfig & {
   auth?: McpAuthView
   policy?: McpPolicy
   status: 'disabled' | 'connecting' | 'tested' | 'enabled' | 'failed'
-  preparing?: boolean
   tools: McpToolSummary[]
   catalog?: McpCatalog
   error?: string
+  errorDetail?: string
 }
 
 export type McpView = { servers: McpServer[] }

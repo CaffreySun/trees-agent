@@ -16,6 +16,9 @@ test('旧配置兼容，字段结构仍严格区分本地和远程，凭据字�
   for (const value of [
     local,
     { ...local, env: { NODE_ENV: literal } },
+    { ...local, command: './script', args: ['--flag'] },
+    { ...local, command: 'bin/server', args: [] },
+    { ...local, command: 'C:\\Program Files\\docs\\server.exe' },
     http,
     { ...http, url: 'http://example.org' },
     { ...http, url: 'http://192.168.1.20:3000/mcp?tenant=demo' },
@@ -58,8 +61,10 @@ test('旧配置兼容，字段结构仍严格区分本地和远程，凭据字�
     { ...local, args: Array(65).fill('x') },
     { ...local, args: ['x'.repeat(2049)] },
     { ...local, args: [1] },
-    { ...local, command: './script' },
     { ...local, command: 'node program.js' },
+    { ...local, command: '-x' },
+    { ...local, command: 'C:relative' },
+    { ...local, command: '\\server\\share\\tool' },
     { ...local, cwd: ' ' },
     { ...local, cwd: '/dir\n2' },
   ])
@@ -180,20 +185,18 @@ test('环境可取任意合法变量名，头只允许受控字段，拦截大�
     assert.equal(isMcpConfig(value), false)
 })
 
-test('npx 限公共包名和可选版本，包名以后的内容只作服务参数', () => {
+test('npx 接受用户自己的参数和本地命令，不再限制为单个公共包名', () => {
   for (const command of ['npx', 'npx.cmd', 'NPX.CMD', 'C:\\Node App\\npx.cmd']) {
     for (const args of [
       ['@playwright/mcp@latest'],
       ['-y', '@playwright/mcp@0.0.88', '--headless'],
       ['--yes', '--', 'docs-mcp@next', '%TEMP% & ^ (one)'],
-    ])
-      assert.equal(isMcpConfig({ ...local, command, args }), true)
-    for (const args of [
       [],
       ['-y'],
       ['--call', 'node'],
       ['--script-shell', 'bash'],
-      ['--registry=https://example.org', 'some-package'],
+      ['--registry=https://my.mirror', '-y', '@acme/mcp-server'],
+      ['-p', '@acme/mcp-server', 'mcp-server'],
       ['file:../demo'],
       ['untrusted.tgz'],
       ['.'],
@@ -205,6 +208,6 @@ test('npx 限公共包名和可选版本，包名以后的内容只作服务参�
       ['pkg;echo'],
       ['package @latest'],
     ])
-      assert.equal(isMcpConfig({ ...local, command, args }), false)
+      assert.equal(isMcpConfig({ ...local, command, args }), true)
   }
 })

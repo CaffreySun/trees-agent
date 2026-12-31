@@ -25,7 +25,7 @@ function fails(code: string) {
   return (error: unknown) => {
     assert.ok(error instanceof TreesError)
     assert.equal(error.code, code)
-    assert.equal(error.message, code)
+    assert.ok(error.message === code || error.message.startsWith(code + ': '))
     assert.ok(!JSON.stringify(error).includes(secret))
     return true
   }

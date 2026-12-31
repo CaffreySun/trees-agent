@@ -129,7 +129,7 @@ The `--calls` option applies to new sessions and sessions without a limit. Reope
 Trees can use external tools, resources and prompts as an [MCP client](https://modelcontextprotocol.io/). Existing project entries still work. Opening a repository does not load server definitions from its files.
 
 - Open **Settings → MCP** to add, import, edit, delete or export reusable definitions, even without an open project. Saving a definition never starts the server or grants access.
-- In a trusted, writable project, open **Project settings → MCP** and check the name and path. Add or import a private server here or use a global definition. Testing, enabling, credentials, sign-in and tool permissions apply only to this project.
+- In a trusted project, open **Project settings → MCP** and check the name and path. Add or import a private server here or use a global definition. Read-only projects can still view, edit, disable or remove definitions; testing, enabling, credentials, sign-in and authorization need write access, and local servers also need command permission.
 
 ### Add or import a server
 
@@ -155,9 +155,9 @@ If a saved entry contains an unsupported target or invalid fields, Trees disable
 
 | Transport | What to check |
 | --- | --- |
-| Local process (`stdio`) | Allow commands in the project. Enter a program name or absolute path, such as `node`, and one argument per line, such as the absolute path to a reviewed script. The default working directory is temporary. You may select another one as an absolute path or a path relative to the project root. On Windows, preparing an `npx` package may require network access. You can cancel preparation. |
-| Streamable HTTP | Use the service's HTTP or HTTPS URL; any port and query strings are allowed. Credentials in the address are sent as a Basic Authorization header. Responses can be JSON or SSE streams. Redirects are rejected; fragments are not sent. |
-| Legacy HTTP+SSE | Choose this only for services requiring the older two-endpoint transport. A connection failure never switches to this mode automatically. |
+| Local process (`stdio`) | Trusted projects can save definitions first; testing and enabling need command permission. Enter a program name, absolute path or working-directory-relative path such as `node` or `./server`, and one argument per line. The working directory defaults to the project root and can be changed. The child inherits your complete environment (`HOME`, proxies, `SSH_AUTH_SOCK`, language toolchains and so on), with configured variables layered on top. `npx` runs directly with all entered arguments and your npm configuration and cache, so first use may download or build packages. On Windows, `.cmd` and `.bat` files can be configured explicitly. Startup failures show the exit status and a stderr summary. |
+| Streamable HTTP | Use the service's HTTP or HTTPS URL; any port and query strings are allowed. Credentials in the address are sent as a Basic Authorization header. Responses can be JSON or SSE streams. Trees follows up to 10 same-host redirects and forwards Authorization only to the same origin; fragments are not sent. |
+| Legacy HTTP+SSE | Choose this only for services requiring the older two-endpoint transport. The POST endpoint advertised by the server must use HTTP or HTTPS on the same origin; any path and query string are allowed. A connection failure never switches to this mode automatically. |
 
 **Testing and enabling a local server both start it with your OS permissions.** It can reach files and the network before any tool approval. Review programs, packages and endpoints first. Trees stores definitions in plain text outside the project; plain values in names, URLs, programs, arguments, environment variables and headers are written to the definition file and carried into exports. For sensitive values you can choose Secret (entered when connecting and encrypted when remembered) or an environment variable reference, but plaintext is not blocked. `env` accepts any valid variable name, including `PATH`, `NODE_OPTIONS` and `LD_PRELOAD`, so you choose the child environment. Request headers are forwarded as written, so `Authorization`, `Cookie`, `Origin`, `X-Forwarded-*` and other custom or proxy headers can be entered directly; Trees only fills in `Authorization` from the Bearer token or URL credentials when no `Authorization` header is set. Bearer tokens accept any characters except control characters such as CR or LF.
 
@@ -176,7 +176,7 @@ With Microsoft Edge, Node.js and npm installed, run `trees . --allow-shell --sin
 }
 ```
 
-Check the package name and pinned version before saving. In the project, choose **Test connection** and look for `browser_tabs` before enabling the server. Preparation can take up to two minutes and can be cancelled. Trees uses a fresh installation directory each time and can reuse cached downloads. The example opens an isolated headless browser. Ask a branch to “List tabs with playwright-edge”. Check the tool name `browser_tabs` and the arguments `{"action":"list"}` before approving. A fresh instance typically shows only `about:blank`. Disable the server when done.
+Check the package name and pinned version before saving. In the project, choose **Test connection** and look for `browser_tabs` before enabling the server. First use of `npx` uses your npm configuration and cache to download or build packages and may take a while; warm the cache in a terminal or use an already installed command instead. The example opens an isolated headless browser. Ask a branch to “List tabs with playwright-edge”. Check the tool name `browser_tabs` and the arguments `{"action":"list"}` before approving. A fresh instance typically shows only `about:blank`. Disable the server when done.
 
 ### Sign in and enable
 

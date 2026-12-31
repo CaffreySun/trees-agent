@@ -3,7 +3,7 @@ import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
 import type { McpCatalog, McpContent, McpSelection, McpTarget, McpToolSummary } from '../protocol/mcp.ts'
 import { discoverCatalog, mcpSummary, readContent } from './mcp-content.ts'
 import type { McpConnectOptions } from './mcp-runtime.ts'
-import { invalid, McpTransport, maxConcurrent } from './mcp-transport.ts'
+import { httpDetail, invalid, McpTransport, maxConcurrent } from './mcp-transport.ts'
 import { HttpTransport } from './mcp-transport-http.ts'
 import { StdioTransport } from './mcp-transport-stdio.ts'
 
@@ -38,14 +38,29 @@ function deadline(source: AbortSignal, timeout: number) {
   }
 }
 
+function sdkHttpDetail(error: SdkHttpError) {
+  const rawLocation = error.data.location
+  const statusText = error.data.statusText
+  const fromStatus =
+    typeof statusText === 'string' && statusText.startsWith('Location: ')
+      ? statusText.slice('Location: '.length)
+      : undefined
+  const location =
+    typeof rawLocation === 'string' || Array.isArray(rawLocation) ? rawLocation : fromStatus
+  return httpDetail(error.status, location)
+}
+
 function failure(error: unknown, signal: AbortSignal, source: AbortSignal, fallback: string) {
   if (signal.aborted) {
     const reason = source.aborted ? source.reason : signal.reason
     return new TreesError(reason?.name === 'TimeoutError' ? 'mcp_timeout' : 'mcp_cancelled')
   }
   if (error instanceof TreesError) return error
-  if (error instanceof SdkHttpError && (error.status === 401 || error.status === 403))
-    return new TreesError('mcp_auth_failed')
+  if (error instanceof SdkHttpError) {
+    if (error.status === 401 || error.status === 403)
+      return new TreesError('mcp_auth_failed', sdkHttpDetail(error))
+    return new TreesError(fallback, sdkHttpDetail(error))
+  }
   if (error instanceof SdkError) {
     if (error.cause instanceof TreesError) return error.cause
     switch (error.code) {
@@ -162,7 +177,7 @@ export async function connectMcp(
   sdk.onclose = () => {
     const unexpected = connected && transport.failure
     connected = false
-    if (unexpected) onDisconnect()
+    if (unexpected) onDisconnect(transport.failure)
   }
   const discovery = deadline(source, connectTimeout)
   const { signal } = discovery

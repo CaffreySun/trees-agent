@@ -405,6 +405,151 @@ test('stdio 的相对工作目录按项目根目录解析，服务在对应目�
   const [call] = (await s.history({ current: branch })).flatMap((row) => row.calls ?? [])
   assert.equal(call.state, 'done')
   assert.equal(JSON.parse(call.text ?? '').cwd, realpathSync.native(folder))
+
+test('未开命令和只读项目可保存、编辑、停用、删除定义，只拦截启动和外部操作', async (t) => {
+  const { home, workspace, dataDir, provider, open } = setup(t, () => frames('从未调用'))
+  const config = {
+    name: '本地服务',
+    transport: 'stdio' as const,
+    command: process.execPath,
+    args: ['-e', 'process.exit(0)'],
+  }
+  const write = await open(workspace, false)
+  const added = await write.mcp.change({ kind: 'add', confirmed: true, config })
+  const first = added.servers.find((row) => row.name === config.name)
+  assert.ok(first)
+  assert.equal(first.status, 'disabled')
+  const edited = await write.mcp.change({
+    kind: 'edit',
+    id: first.id,
+    confirmed: true,
+    config: { ...config, args: ['-e', 'process.exit(1)'] },
+  })
+  const second = edited.servers.find((row) => row.name === config.name)
+  assert.ok(second)
+  assert.notEqual(second.id, first.id)
+  assert.equal(second.status, 'disabled')
+  for (const kind of ['test', 'enable'] as const)
+    await assert.rejects(write.mcp.change({ kind, id: second.id, confirmed: true }), {
+      code: 'shell_disabled',
+    })
+  const imported = await write.mcp.change({
+    kind: 'import',
+    scope: 'project',
+    confirmed: true,
+    items: [{ config: { ...config, name: '导入本地' } }],
+  })
+  assert.ok(imported.servers.some((row) => row.name === '导入本地' && row.status === 'disabled'))
+  await write.close()
+
+  const readOnly = await openTrees({
+    home,
+    workspace,
+    dataDir,
+    trusted: true,
+    readOnly: true,
+    connections: [{ id: 'local', ...fixture }],
+    fetch: provider.fetch,
+  })
+  t.after(() => readOnly.close())
+  const view = readOnly.mcp.view()
+  assert.equal(view.servers.length, 2)
+  const persisted = view.servers.find((row) => row.name === config.name)
+  const importedRow = view.servers.find((row) => row.name === '导入本地')
+  assert.ok(persisted && importedRow)
+  const editInReadOnly = await readOnly.mcp.change({
+    kind: 'edit',
+    id: persisted.id,
+    confirmed: true,
+    config: { ...config, args: ['-e', 'process.exit(2)'] },
+  })
+  assert.equal(editInReadOnly.servers.find((row) => row.name === config.name)?.status, 'disabled')
+  const disabled = await readOnly.mcp.change({ kind: 'disable', id: importedRow.id, confirmed: true })
+  assert.ok(disabled.servers.some((row) => row.id === importedRow.id))
+  const removed = await readOnly.mcp.change({ kind: 'remove', id: importedRow.id, confirmed: true })
+  assert.equal(
+    removed.servers.some((row) => row.id === importedRow.id),
+    false,
+  )
+  const addedReadOnly = await readOnly.mcp.change({
+    kind: 'add',
+    confirmed: true,
+    config: { name: '只读保存', transport: 'http', url: 'https://example.org/mcp' },
+  })
+  const remote = addedReadOnly.servers.find((row) => row.name === '只读保存')
+  assert.ok(remote && remote.status === 'disabled')
+  const current = addedReadOnly.servers.find((row) => row.name === config.name)
+  assert.ok(current)
+  for (const [kind, id] of [
+    ['test', remote.id],
+    ['enable', remote.id],
+    ['test', current.id],
+    ['enable', current.id],
+  ] as const)
+    await assert.rejects(readOnly.mcp.change({ kind, id, confirmed: true }), { code: 'read_only' })
+  await assert.rejects(
+    readOnly.mcp.change({ kind: 'refresh', id: remote.id, revision: remote.revision, confirmed: true }),
+    { code: 'read_only' },
+  )
+  await assert.rejects(
+    readOnly.mcp.change({
+      kind: 'add',
+      scope: 'global',
+      confirmed: true,
+      config: { name: '全局只读', transport: 'http', url: 'https://example.org/mcp' },
+    }),
+    { code: 'read_only' },
+  )
+  assert.equal(
+    readOnly.mcp.view().servers.some((row) => row.name === '全局只读'),
+    false,
+  )
+})
+
+test('本地服务启动失败时记录退出原因和标准错误摘要', async (t) => {
+  const { open, workspace } = setup(t, () => frames('从未调用'))
+  const app = await open(workspace, true)
+  t.after(() => app.close())
+  const failing = join(workspace, 'fail.mjs')
+  writeFileSync(
+    failing,
+    "process.stderr.write('synthetic startup failure\\nsecond line\\n'); process.exit(3)\n",
+  )
+  const {
+    servers: [{ id }],
+  } = await app.mcp.change({
+    kind: 'add',
+    confirmed: true,
+    config: { name: '失败服务', transport: 'stdio', command: process.execPath, args: [failing] },
+  })
+  const failed = await app.mcp.change({ kind: 'enable', id, confirmed: true })
+  const row = failed.servers.find((server) => server.id === id)
+  assert.equal(row?.status, 'failed')
+  assert.ok(['mcp_connection_failed', 'mcp_disconnected'].includes(row?.error ?? ''))
+  assert.match(row?.errorDetail ?? '', /Process exited with code 3/)
+  assert.match(row?.errorDetail ?? '', /synthetic startup failure[\s\S]*second line/)
+
+  const missing = await app.mcp.change({
+    kind: 'add',
+    confirmed: true,
+    config: {
+      name: '缺少命令',
+      transport: 'stdio',
+      command: 'missing-trees-mcp-command',
+      args: [],
+    },
+  })
+  const missingRow = missing.servers.find((server) => server.name === '缺少命令')
+  assert.ok(missingRow)
+  const missingFailed = await app.mcp.change({
+    kind: 'enable',
+    id: missingRow.id,
+    confirmed: true,
+  })
+  const report = missingFailed.servers.find((server) => server.id === missingRow.id)
+  assert.equal(report?.status, 'failed')
+  assert.equal(report?.error, 'mcp_connection_failed')
+  assert.match(report?.errorDetail ?? '', /Command not found: missing-trees-mcp-command/)
 })
 
 test('发现时重复启用被拒绝，取消或关闭会断开探测并撤销连接', async (t) => {
@@ -1336,7 +1481,7 @@ test('读取原版项目清单后逐项编辑，保留旧定义并向本地进�
   assert.equal(call.state, 'done')
   assert.ok(call.text)
   const result = JSON.parse(call.text)
-  assert.equal(result.cwd, workspace)
+  assert.equal(result.cwd, realpathSync(workspace))
   for (const key of Object.keys(env)) assert.ok(result.keys.includes(key))
   assert.ok(!readFileSync(path, 'utf8').includes(secret))
   assert.ok(!JSON.stringify([started, history, provider.packets]).includes(secret))

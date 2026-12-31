@@ -58,6 +58,7 @@ function oauthFetch(origin: string, source: AbortSignal) {
       Object.fromEntries(new Headers(init?.headers)),
       signal,
       init?.body?.toString(),
+      { redirect: false },
     )
     try {
       const status = response.statusCode ?? 0
@@ -83,6 +84,8 @@ async function discover(target: URL, signal: AbortSignal, expected?: string) {
     'GET',
     { Accept: 'application/json, text/event-stream' },
     AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    undefined,
+    { redirect: false },
   )
   const status = probe.statusCode ?? 0
   const header = probe.headers['www-authenticate']

@@ -196,6 +196,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     },
     // An embedder's file/command allow-list does not grant access to new external effects.
     readOnly: () => access.readOnly || !!options.allowEffect,
+    restricted: !!options.allowEffect,
     allowShell: () => access.allowShell,
     locale: hostLocale,
     verify,

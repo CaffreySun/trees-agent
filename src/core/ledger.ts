@@ -28,9 +28,11 @@ export function fingerprint(value: unknown) {
 }
 export class TreesError extends Error {
   readonly code: string
+  readonly detail?: string
   constructor(code: string, detail?: string) {
     super(detail ? code + ': ' + detail : code)
     this.code = code
+    this.detail = detail
   }
 }
 export function requireThat(condition: unknown, code: string, detail?: string): asserts condition {

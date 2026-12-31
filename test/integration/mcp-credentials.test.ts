@@ -37,7 +37,7 @@ const github: McpBinding = {
 const input = { token, secrets: { 'X-Service-Key': key } }
 const save = { ...input, remember: true as const, passphrase }
 const fails = (code: string) => (e: unknown) =>
-  e instanceof TreesError && e.code === code && e.message === code
+  e instanceof TreesError && e.code === code && (e.message === code || e.message.startsWith(code + ': '))
 function setup(t: TestContext) {
   const data = realpathSync(mkdtempSync(join(tmpdir(), 'trees-credential-')))
   t.after(() => rmSync(data, { recursive: true, force: true }))

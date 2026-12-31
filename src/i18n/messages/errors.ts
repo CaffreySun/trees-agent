@@ -40,6 +40,8 @@ const en = {
   'error.tool_check_failed': 'A plugin could not finish checking the tool. The call did not run.',
   'error.tool_rejected': 'A plugin declined this tool call.',
   'error.read_only': 'The project is read-only. Files and project settings can’t be changed.',
+  'error.shell_disabled':
+    'Local MCP servers need command permission for this project. Enable commands in project permissions, then enable the server.',
   'error.unsafe_data_directory': 'The data directory changed. Check the real path and restart.',
   'error.unsafe_database_file':
     'A data file path is invalid or not a file. Check the local data directory.',
@@ -237,6 +239,8 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.tool_check_failed': '插件检查失败，工具未执行。',
   'error.tool_rejected': '插件拒绝了本次工具调用。',
   'error.read_only': '项目为只读模式，无法修改文件或项目设置。',
+  'error.shell_disabled':
+    '启动本地 MCP 服务需要本项目的命令执行权限。请先在项目权限中开启命令，再启用服务。',
   'error.unsafe_data_directory': '数据目录已变更，请核对实际路径并重启。',
   'error.unsafe_database_file': '数据文件路径异常或不是文件，请检查本机数据目录。',
   'error.access_denied': '当前浏览器还没有登录，或登录已过期。',

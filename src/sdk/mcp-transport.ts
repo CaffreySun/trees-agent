@@ -12,6 +12,34 @@ export const maxConcurrent = 32
 export const invalid = 'mcp_invalid_response'
 const lists = new Set(['tools/list', 'resources/list', 'resources/templates/list', 'prompts/list'])
 
+export function clipDetail(text: string, limit = 2048) {
+  const clean = [...text.replace(/\r\n?/g, '\n')]
+    .filter((char) => {
+      const code = char.charCodeAt(0)
+      return code === 9 || code === 10 || (code >= 32 && code !== 127)
+    })
+    .join('')
+    .trim()
+  if (clean.length <= limit) return clean
+  return clean.slice(0, limit - 1) + '…'
+}
+
+export function joinDetail(...parts: (string | undefined)[]) {
+  const text = clipDetail(parts.filter((part): part is string => !!part).join('\n'))
+  return text || undefined
+}
+
+export function failureDetail(error: unknown) {
+  const text = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  return text ? clipDetail(text) : undefined
+}
+
+export function httpDetail(status: number, location?: string | string[]) {
+  const raw = Array.isArray(location) ? location[0] : location
+  const value = raw ? clipDetail(raw, 300) : ''
+  return `HTTP ${status}${value ? ' → ' + value : ''}`
+}
+
 export function encode(message: JSONRPCMessage) {
   const body = JSON.stringify(message)
   requireThat(Buffer.byteLength(body) <= maxMessageBytes, 'mcp_call_failed')
@@ -81,9 +109,9 @@ export abstract class McpTransport implements Transport {
     this.onmessage?.(message)
   }
 
-  protected lost(code = 'mcp_disconnected') {
+  protected lost(code = 'mcp_disconnected', detail?: string) {
     if (this.closing) return
-    this.failure = new TreesError(code)
+    this.failure = new TreesError(code, detail)
     void this.close()
   }
 

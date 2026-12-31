@@ -788,7 +788,8 @@ test('同仓库的 git worktree 与其他路径均可读写，保留版本核对
   await a.write.execute('w4b', { path: join(root, '.git', 'x'), content: 'x' })
   assert.equal(readFileSync(join(root, '.git', 'x'), 'utf8'), 'x')
   writeFileSync(join(base, 'plain.txt'), 'plain')
-  await assert.rejects(a.read.execute('r4', { path: join(base, 'plain.txt', 'x') }), /ENOTDIR/)
+  // Windows reports ENOENT instead of ENOTDIR below a regular file.
+  await assert.rejects(a.read.execute('r4', { path: join(base, 'plain.txt', 'x') }), /ENOTDIR|ENOENT/)
   assert.ok(tools.browse(wt).some((x) => x.name === 'readme.md'))
   assert.ok(tools.browse('../wt').some((x) => x.name === 'readme.md'))
   const effects: { kind: string; path?: string; content?: string }[] = []

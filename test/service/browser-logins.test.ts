@@ -85,8 +85,11 @@ test('登录记录权限放宽时提示但仍可读取和覆盖，保存后恢�
   const warn = t.mock.method(console, 'warn', () => {})
   try {
     const opened = open()
-    assert.equal(warn.mock.callCount(), 1)
-    assert.match(String(warn.mock.calls[0].arguments[0]), /chmod 600/)
+    // Loose POSIX permissions get a warning; Windows ACLs are not inspected.
+    if (process.platform !== 'win32') {
+      assert.equal(warn.mock.callCount(), 1)
+      assert.match(String(warn.mock.calls[0].arguments[0]), /chmod 600/)
+    }
     const { cookie } = opened.issue(headers)
     assertPrivateFile(file)
     assert.ok(open().authenticate({ ...headers, cookie: cookie.split(';')[0] }))

@@ -190,8 +190,11 @@ test('工作台记录不能代替信任，权限放宽仍可读取，损坏后�
       before.spaces.map((x) => x.root),
     )
     assert.equal(loose.workbench?.unavailable, false)
-    assert.equal(warn.mock.callCount(), 1)
-    assert.match(String(warn.mock.calls[0].arguments[0]), /chmod 600/)
+    // Loose POSIX permissions get a warning; Windows ACLs are not inspected.
+    if (process.platform !== 'win32') {
+      assert.equal(warn.mock.callCount(), 1)
+      assert.match(String(warn.mock.calls[0].arguments[0]), /chmod 600/)
+    }
   } finally {
     t.mock.restoreAll()
     restore()
@@ -339,8 +342,11 @@ test('最近记录权限放宽仍沿用信任，损坏后不沿用信任，旧�
   try {
     assert.ok(spaces.inspect({ directory: b }).reuse)
     assert.equal((await spaces.desktop()).recentUnavailable, false)
-    assert.equal(warn.mock.callCount(), 1)
-    assert.match(String(warn.mock.calls[0].arguments[0]), /chmod 600/)
+    // Loose POSIX permissions get a warning; Windows ACLs are not inspected.
+    if (process.platform !== 'win32') {
+      assert.equal(warn.mock.callCount(), 1)
+      assert.match(String(warn.mock.calls[0].arguments[0]), /chmod 600/)
+    }
   } finally {
     t.mock.restoreAll()
     restore()

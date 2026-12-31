@@ -119,12 +119,7 @@ const en = {
   'shell.opening.modelUnavailable':
     'The current model isn’t available. Choose another model or adjust settings. Your draft is kept.',
   'shell.opening.dropRelease': 'Release to add attachments',
-  'shell.opening.taskLabel': 'New session task',
-  'shell.opening.taskPlaceholder': 'Describe the task you want to get done in this project…',
-  'shell.opening.checkSession': 'Check session',
-  'shell.opening.startTask': 'Start task',
-  'shell.opening.checkResult': 'Check creation result',
-  'shell.opening.nameOrEmpty': 'Name or create an empty session',
+  'shell.opening.nameOrTaskHint': 'Enter a session name or a first task to create the session.',
 
   'shell.home.connecting': 'Connecting to the local service…',
   'shell.home.projectUnavailable': 'Project unavailable',
@@ -343,12 +338,7 @@ const zhCN: Record<ShellKey, Message> = {
   'shell.opening.resumeNotice': '将按同一请求核对创建结果，保留首条任务等待你确认。',
   'shell.opening.modelUnavailable': '当前模型不可用，请选择其他模型或调整设置。草稿会保留。',
   'shell.opening.dropRelease': '松开以添加附件',
-  'shell.opening.taskLabel': '新会话任务',
-  'shell.opening.taskPlaceholder': '描述你想在这个项目里完成的任务…',
-  'shell.opening.checkSession': '核对会话',
-  'shell.opening.startTask': '开始任务',
-  'shell.opening.checkResult': '核对创建结果',
-  'shell.opening.nameOrEmpty': '命名或新建空会话',
+  'shell.opening.nameOrTaskHint': '填写会话名称或首条任务后即可创建会话。',
 
   'shell.home.connecting': '正在连接本机服务…',
   'shell.home.projectUnavailable': '项目暂时不可用',

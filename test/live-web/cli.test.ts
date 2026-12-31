@@ -86,7 +86,6 @@ test('命令行启动正式构建，工作台选择技能，真实模型按项�
       await page.keyboard.press('Escape')
       t.diagnostic('项目只读，显式关闭思考，固定短提示已收到文字回复。')
     }
-    await click(page, '新建会话')
     assert.equal(new URL(page.url()).hash, '')
     await page.getByLabel('会话名称').fill('项目核对')
     await click(page, '创建会话')

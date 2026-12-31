@@ -128,7 +128,7 @@ test('模型菜单只展示服务商和模型，支持搜索、键盘操作，�
     ],
   })
   const page = await window(1180)
-  const task = page.getByLabel('新会话任务')
+  const task = page.getByLabel('首条任务（可选）')
   await task.fill('保留在输入框，不要发送')
   const trigger = button(page, '切换模型')
   const search = page.getByRole('searchbox', { name: '搜索模型或提供商' })
@@ -387,7 +387,7 @@ test('另一窗口切换模型与发送交错，旧窗口保留草稿且服务�
   assert.equal(provider.packets[0].model, 'small')
 })
 
-test('首页可直接发起任务并指定首轮模型与思考，不改全局默认。窄屏新建窗口可复用同一份草稿', async (t) => {
+test('新建会话页可直接发起任务并指定首轮模型与思考，不改全局默认，窄屏模型菜单不越界', async (t) => {
   const { window, app, provider } = await bench(t, undefined, {
     readOnly: true,
     connections: [
@@ -415,24 +415,19 @@ test('首页可直接发起任务并指定首轮模型与思考，不改全局�
   const home = page.locator('main.welcome')
   await chooseModel(page, 'deepseek-flash')
   await chooseLevel(page, '轻度')
-  const task = home.getByRole('textbox', { name: '新会话任务' })
+  const task = home.getByRole('textbox', { name: '首条任务（可选）' })
   await task.fill('帮我梳理项目结构，列出关键入口。')
   await shot(page, 'quick')
   await page.setViewportSize({ width: 375, height: 780 })
   await shot(page, 'quick-mobile')
-  await click(page, '新建会话')
-  const dialog = page.getByRole('dialog')
-  assert.equal(
-    await dialog.getByLabel('首条任务（可选）').inputValue(),
-    '帮我梳理项目结构，列出关键入口。',
-  )
-  const selection = dialog.getByRole('button', { name: '切换模型' })
+  const selection = button(page, '切换模型')
+  assert.equal(await task.inputValue(), '帮我梳理项目结构，列出关键入口。')
   assert.match(await selection.innerText(), /轻度/)
   await shot(page, 'create-mobile')
   await selection.click()
   await click(page, '模型')
-  const search = dialog.getByRole('searchbox')
-  const menu = dialog.getByRole('group', { name: '模型与推理等级' })
+  const search = page.getByRole('searchbox')
+  const menu = page.getByRole('group', { name: '模型与推理等级' })
   const rect = await menu.boundingBox()
   assert.ok(rect && rect.x >= 8 && rect.x + rect.width <= 367)
   const top = (await search.boundingBox())?.y
@@ -444,9 +439,8 @@ test('首页可直接发起任务并指定首轮模型与思考，不改全局�
   await search.press('Escape')
   await button(page, '推理等级').waitFor()
   await page.keyboard.press('Escape')
-  assert.ok(await dialog.isVisible())
+  await page.getByRole('heading', { name: '从一个会话开始' }).waitFor()
   assert.equal(provider.packets.length, 0)
-  await page.keyboard.press('Escape')
   await task.press('Enter')
   await page.getByText('收到，已完成复核。').waitFor()
   await shot(page, 'think-mobile')
@@ -800,10 +794,10 @@ test('默认模型不可用时首页保留任务，明确选用备用模型。�
     ],
   })
   const page = await window()
-  const draft = page.getByLabel('新会话任务')
+  const draft = page.getByLabel('首条任务（可选）')
   await draft.fill('先核对发送目标')
   await draft.press('Enter')
-  assert.ok(await button(page, '开始任务').isDisabled())
+  assert.ok(await button(page, '创建并发送').isDisabled())
   assert.equal(provider.packets.length, 0)
   await click(page, '切换模型')
   await click(page, '模型')
@@ -868,8 +862,8 @@ test('自定义思考方式只适用于当前模型，同一网关的五档和�
   await click(page, '中')
   await chooseModel(page, 'demogw')
   await chooseLevel(page, 'Max')
-  await page.getByLabel('新会话任务').fill('验证本轮档位')
-  await click(page, '开始任务')
+  await page.getByLabel('首条任务（可选）').fill('验证本轮档位')
+  await click(page, '创建并发送')
   await page.getByText('收到，已完成复核。').waitFor()
   assert.equal(provider.packets[0].model, 'demogw')
   assert.match(JSON.stringify(provider.packets[0]), /"reasoning_effort":"max"/)
@@ -981,8 +975,8 @@ test('预设和自定义模型同名时，首页、对话和分叉可辨认实�
   const page = await window()
   await chooseModel(page, '自定义 · ' + model)
   assert.match(await button(page, '切换模型').innerText(), /自定义/)
-  await page.getByLabel('新会话任务').fill('选用自定义连接')
-  await click(page, '开始任务')
+  await page.getByLabel('首条任务（可选）').fill('选用自定义连接')
+  await click(page, '创建并发送')
   await page.getByText('收到，已完成复核。').waitFor()
   assert.match(await button(page, '切换模型').innerText(), /自定义/)
   await click(page, '分叉')

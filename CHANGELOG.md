@@ -2,6 +2,11 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- New sessions now open in a page in the main reading area instead of a modal dialog. The sidebar stays available, Cancel returns to the previous session and branch, and the page shares drafts with the project home. (#17)
+- 新建会话改在主阅读区页面中打开，不再弹出模态窗口。侧栏保持可用，取消回到进入前的会话和分支，项目首页与新建会话页共用同一份草稿。（#17）
+
 ## 0.4.13-preview.18 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.18`

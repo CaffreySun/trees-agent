@@ -147,7 +147,7 @@ test('按编号搜索纯附件消息，预览按发送顺序显示文件名', as
   assert.equal(await page.locator('.hit-text').innerText(), names.join('、'))
 })
 
-test('在另一项目的页面新建会话，上传、创建和首条消息都使用弹窗指定的项目', async (t) => {
+test('在另一项目的页面新建会话，上传、创建和首条消息都使用目标项目', async (t) => {
   let folder = ''
   const { home, window, server, provider } = await bench(t, undefined, {
     projectAccess: 'read',
@@ -162,8 +162,9 @@ test('在另一项目的页面新建会话，上传、创建和首条消息都�
   await page.locator('.welcome-project').getByText('项目乙').waitFor()
   const project = page.locator('.nav .project').filter({ hasText: 'Atlas Web' })
   await project.getByRole('button', { name: '新建会话' }).click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByText(/Atlas Web/).waitFor()
+  const form = page.locator('.opening-form')
+  await form.getByText(/Atlas Web/).waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 0)
   const target = (await server.desktop()).spaces.find((x) => x.root.endsWith('Atlas Web'))
   assert.ok(target)
   const uploads: string[] = []
@@ -174,9 +175,9 @@ test('在另一项目的页面新建会话，上传、创建和首条消息都�
     )
       uploads.push(req.headers()['x-trees-workspace'])
   })
-  await drop(dialog.locator('textarea'), [file('synthetic.txt', 'text/plain', '项目甲的附件')])
-  await dialog.getByRole('button', { name: '移除 synthetic.txt' }).waitFor()
-  await dialog.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
+  await drop(form.locator('textarea'), [file('synthetic.txt', 'text/plain', '项目甲的附件')])
+  await form.getByRole('button', { name: '移除 synthetic.txt' }).waitFor()
+  await form.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
   const first = page.waitForResponse((r) => r.url().endsWith('/commands'))
   await click(page, '创建并发送')
   const response = await first
@@ -193,7 +194,7 @@ for (const stage of ['首页', '已上传', '上传中', '上传失败']) {
     if (stage !== '首页') await app.sessions.create({ name: '草稿测试' })
     const page = await window()
     const input = page.getByRole('textbox', {
-      name: stage === '首页' ? '新会话任务' : '消息',
+      name: stage === '首页' ? '首条任务（可选）' : '消息',
       exact: true,
     })
     await input.waitFor()
@@ -286,7 +287,7 @@ for (const stage of ['先完成第二个', '重试第一个', '先完成第一�
 test('新会话分次添加文件并在上传中移除前项，剩余位置和默认标题仍按拖入顺序', async (t) => {
   const { window, provider } = await bench(t)
   const page = await window()
-  const task = page.getByLabel('新会话任务')
+  const task = page.getByLabel('首条任务（可选）')
   const release = Promise.withResolvers<void>()
   await page.route('**/v1/attachments**', async (route) => {
     if (route.request().url().includes('slow.txt')) await release.promise
@@ -680,18 +681,19 @@ test('发送回执丢失时保留待核对状态，核对原投递后不重复�
   assert.equal(rows.filter((r) => r.text === '为什么提交失败？').length, 1)
 })
 
-test('新会话首页和新建会话窗口都能粘贴或拖入附件，首条消息一起发送', async (t) => {
+test('新会话页和已有会话的新建会话页都能粘贴或拖入附件，首条消息一起发送', async (t) => {
   const { app, window, provider } = await bench(t)
   const page = await window()
-  const task = page.getByLabel('新会话任务')
+  const form = page.locator('.opening-form')
+  const task = form.getByLabel('首条任务（可选）')
   await task.waitFor()
   await paste(task, [{ name: '新会话截图.png', mime: 'image/png', base64: pngBase64 }])
   await drop(task, [file('新排期.txt', 'text/plain', '新会话排期内容')])
-  await page.locator('.starter').getByText('新会话截图.png', { exact: true }).waitFor()
-  await page.locator('.starter').getByText('新排期.txt', { exact: true }).waitFor()
-  await page.locator('.starter .attachment-item[data-status]').waitFor({ state: 'detached' })
+  await form.getByText('新会话截图.png', { exact: true }).waitFor()
+  await form.getByText('新排期.txt', { exact: true }).waitFor()
+  await form.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
   await task.fill('请读附件')
-  await click(page, '开始任务')
+  await click(page, '创建并发送')
   await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
   assert.equal(provider.packets.length, 1)
   const first = contentParts(provider.packets[0])
@@ -703,22 +705,22 @@ test('新会话首页和新建会话窗口都能粘贴或拖入附件，首条�
   const rows = await created.history({ current: created.initialBranchId })
   assert.equal(rows[0].attachments?.length, 2)
 
-  // Create-session dialog shares the same workspace opening draft.
+  // The new-session page shares the same workspace opening draft.
   await click(page, '新建会话')
-  const dialog = page.getByRole('dialog')
-  const name = dialog.getByLabel('会话名称')
-  const firstTask = dialog.getByLabel('首条任务（可选）')
+  const next = page.locator('.opening-form')
+  const name = next.getByLabel('会话名称')
+  const firstTask = next.getByLabel('首条任务（可选）')
   await name.fill('第二个附件会话')
-  await drop(firstTask, [file('对话排期.txt', 'text/plain', '对话框排期内容')])
-  await dialog.getByText('对话排期.txt', { exact: true }).waitFor()
-  await dialog.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
-  await firstTask.fill('核对对话框附件')
-  await dialog.getByRole('button', { name: '创建并发送' }).click()
-  await page.locator('.entry').getByText('核对对话框附件', { exact: true }).waitFor()
+  await drop(firstTask, [file('页面排期.txt', 'text/plain', '页面排期内容')])
+  await next.getByText('页面排期.txt', { exact: true }).waitFor()
+  await next.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
+  await firstTask.fill('核对页面附件')
+  await next.getByRole('button', { name: '创建并发送' }).click()
+  await page.locator('.entry').getByText('核对页面附件', { exact: true }).waitFor()
   await page.locator('.entry').getByText('收到，已完成复核。', { exact: true }).waitFor()
   assert.equal(provider.packets.length, 2)
   const second = contentParts(provider.packets[1])
-  assert.match(second.text, /对话框排期内容/)
+  assert.match(second.text, /页面排期内容/)
 })
 
 test('只发附件可以发送，新会话仅附件时用文件名命名且不带上旧附件', async (t) => {
@@ -740,13 +742,13 @@ test('只发附件可以发送，新会话仅附件时用文件名命名且不�
   assert.equal(await page.locator('.compose .attachment-item').count(), 0)
 
   await click(page, '新建会话')
-  const dialog = page.getByRole('dialog')
-  const firstTask = dialog.getByLabel('首条任务（可选）')
+  const form = page.locator('.opening-form')
+  const firstTask = form.getByLabel('首条任务（可选）')
   await drop(firstTask, [file('新排期.txt', 'text/plain', '新会话排期内容')])
-  await dialog.getByText('新排期.txt', { exact: true }).waitFor()
-  await dialog.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
-  await dialog.getByRole('button', { name: '创建并发送' }).click()
-  await dialog.waitFor({ state: 'detached' })
+  await form.getByText('新排期.txt', { exact: true }).waitFor()
+  await form.locator('.attachment-item[data-status]').waitFor({ state: 'detached' })
+  await form.getByRole('button', { name: '创建并发送' }).click()
+  await form.waitFor({ state: 'hidden' })
   await page.locator('.entry').getByText('新排期.txt', { exact: true }).waitFor()
   await page.locator('.entry').getByText('收到，已完成复核。', { exact: true }).waitFor()
   assert.equal(provider.packets.length, 2)

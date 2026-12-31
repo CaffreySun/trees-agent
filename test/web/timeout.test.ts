@@ -85,7 +85,6 @@ test('超时排查 · 人工从工作台分工，共享执行中止隔离，忙�
     sample.workspace,
   )
   const page = await window()
-  await click(page, '新建会话')
   await page.getByLabel('会话名称').fill(title)
   await page.getByLabel('首条任务（可选）').fill(goal)
   await click(page, '创建并发送')

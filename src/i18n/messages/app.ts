@@ -24,7 +24,6 @@ const en = {
   'app.welcome.firstModel':
     'Pick a provider and add a key to get started. You can also connect a model running on this machine.',
   'app.welcome.configure': 'Configure model',
-  'app.welcome.blankSession': 'New empty session',
   'app.tree.storagePending': 'Save result needs checking. New actions are paused.',
   'app.tree.reconcile': 'Check save result',
   'app.tree.allowance': 'This session has used {limit} model calls.',
@@ -52,7 +51,6 @@ const zhCN: Record<AppKey, Message> = {
   'app.welcome.needKey': '为已保存的模型补充密钥，或选择其他可用模型。',
   'app.welcome.firstModel': '选一个服务商，填入密钥就可以开始。也可以连接在本机运行的模型。',
   'app.welcome.configure': '配置模型',
-  'app.welcome.blankSession': '新建空会话',
   'app.tree.storagePending': '保存结果待核对，已暂停新操作。',
   'app.tree.reconcile': '核对保存结果',
   'app.tree.allowance': '已使用本会话的 {limit} 次模型调用。',

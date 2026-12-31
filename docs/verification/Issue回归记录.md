@@ -171,3 +171,24 @@ TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf 13fa9be test/web/background.te
 ```
 
 macOS 上 `TMPDIR` 默认指向 `/tmp`，栈中的实际路径为 `/private/tmp`；对照脚本要求两者一致，否则会误报「unexpected error」。后台用例在旧版先停在写入 `env.txt` 后的断言（第 488 行），项目文件和目录的权限由同一用例后面的 `statSync` 断言（第 498、499 行）核对，不在旧版对照中单独失败。若测试行号变化，先确认失败原因再更新位置。
+
+## 新建会话页面
+
+[#17](https://github.com/CaffreySun/trees-agent/issues/17) 的旧版对照基线是 `cc25278`，候选是 `da244dc`（含实现提交 `aa025c3`）。2026 年 12 月 31 日在 macOS、Node.js 24.14.0、无头 Chrome（playwright-core）和临时工作区复查。用例使用合成模型响应，没有连接真实模型，也未在 Windows 上运行。
+
+`TMPDIR` 为空时 macOS 的 `/tmp` 指向 `/private/tmp`，`verify:fix` 的断言路径比较会找不到失败位置。运行对照和完整工作台检查前把 `TMPDIR` 设为实际目录（如 `TMPDIR=/private/tmp`）。这一现象在未改动的 `main`（`cc25278`）上同样出现，与本次改动无关。
+
+```sh
+npm run verify:fix -- cc25278 da244dc test/web/workbench.test.ts:135 "从侧栏新建会话在主阅读区打开页面，侧栏可用，取消回到原分支并保留草稿"
+```
+
+- 旧版点击侧栏「+」后调用 `Modal` 创建原生 `<dialog>` 模态层。同一用例在基线 `cc25278` 的第 135 行断言失败（找到 1 个 dialog），在候选 `da244dc` 通过。
+- 该用例同时核对：主阅读区显示新建会话页且无任何 dialog、页面标题与项目高亮、侧栏保持可见、名称和首条任务都为空时禁用创建、刷新不保留临时的新建会话页而回到进入前的会话、切换回原会话再进入仍保留名称与首条任务草稿、Esc 不离开页面、取消回到进入前的会话和分支、390 px 窄屏从导航进入不横向溢出并保留工作区草稿。
+- 其余工作台回归在[附件](../../test/web/attachments.test.ts)、[模型](../../test/web/models.test.ts)、[生命周期](../../test/web/lifecycle.test.ts)、[后台与页面](../../test/web/background.test.ts)、[插件交接](../../test/web/plugin-handoffs.test.ts)、[独立插件](../../test/web/plugin-standalone.test.ts)、[项目](../../test/web/projects.test.ts)、[超时](../../test/web/timeout.test.ts)与[英文界面](../../test/web/language.test.ts)测试中改为页面入口；产品需求、设计文档、中英文指南、原型说明与验收对照摘要已同步。
+
+验证范围与结果：
+
+- `TMPDIR=/private/tmp npm run test:web:required`（实现提交 `aa025c3`）：254 项，252 项通过，2 项按环境条件跳过，0 项失败；日志另报告七个设置回归用例各通过一次。`da244dc` 补入刷新断言后，工作台测试文件 9 项单独重跑全部通过；类型检查和 Biome 在测试改动后重新运行并通过。
+- `TMPDIR=/private/tmp npm run check`（`aa025c3`）：类型检查、Biome、业务测试（含 i18n 目录检查）、设置作用范围检查和工作流测试均通过。
+- `npm run test:design`（`aa025c3`）：原型与验收对照检查通过，验收原文摘要已随 PRD 验收场景的措辞更新而重算；20 + 46 + 7 + 36 项与 43 个子项仍各自映射一次。
+- 未运行需要真实模型的 `test:model:web`；没有验证 Windows、真实系统字体渲染或真实屏幕阅读器中的表现。

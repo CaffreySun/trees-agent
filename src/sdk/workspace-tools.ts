@@ -5,7 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
+  readlinkSync,
   realpathSync,
   statSync,
 } from 'node:fs'
@@ -13,11 +13,11 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Turn } from '../core/index.ts'
 import { fingerprint, requireThat } from '../core/ledger.ts'
 import type { RuntimeTool, ToolDeclaration } from '../core/runtime-tool.ts'
-import { checkRevision, maxFileBytes, permitsPath } from '../policy/files.ts'
+import { checkRevision, maxFileBytes } from '../policy/files.ts'
 import type { ApproveCommand } from '../policy/project-access.ts'
-import { digest, readRegular, writeRegular } from './regular-file.ts'
+import { digest, digestRegular, readRegular, readRegularStream, writeRegular } from './regular-file.ts'
 import { runBash } from './workspace-bash.ts'
-import { applyEdits, readPage } from './workspace-text.ts'
+import { applyEdits, pageReader, readPage } from './workspace-text.ts'
 
 export function projectIdentity(root: string, file: BigIntStats) {
   return fingerprint([root, String(file.dev), String(file.ino), String(file.birthtimeNs)])
@@ -42,51 +42,28 @@ export function inside(root: string, target: string) {
   const diff = relative(root, target)
   return diff !== '..' && !diff.startsWith('..' + sep) && !isAbsolute(diff)
 }
-export function canonicalPath(target: string) {
+export function canonicalPath(target: string, depth = 0) {
   // Match the workspace root even when Windows returns an 8.3 name for a parent.
   if (existsSync(target)) return realpathSync.native(target)
+  if (depth < 40) {
+    const file = lstatSync(target, { throwIfNoEntry: false })
+    if (file?.isSymbolicLink()) {
+      try {
+        return canonicalPath(resolve(dirname(target), readlinkSync(target)), depth + 1)
+      } catch {
+        // Fall through to the nearest existing ancestor for an unreadable link.
+      }
+    }
+  }
   let parent = dirname(target)
   while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent)
   return resolve(realpathSync.native(parent), relative(parent, target))
 }
-// A git worktree of the same repository is part of the authorized repository:
-// agents create worktrees for separate branches, and the shell already reaches
-// them. `.git` there is a file pointing at the shared common git directory.
-function gitCommonDirectory(entry: string) {
-  try {
-    const stat = lstatSync(entry, { throwIfNoEntry: false })
-    if (!stat) return undefined
-    let dir: string
-    if (stat.isDirectory()) dir = entry
-    else if (stat.isFile()) {
-      const match = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(entry, 'utf8'))
-      if (!match) return undefined
-      dir = resolve(dirname(entry), match[1])
-    } else return undefined
-    const common = join(dir, 'commondir')
-    if (lstatSync(common, { throwIfNoEntry: false })?.isFile()) {
-      const target = readFileSync(common, 'utf8').trim()
-      if (target) dir = resolve(dir, target)
-    }
-    return realpathSync.native(dir)
-  } catch {
-    return undefined
-  }
-}
-export function checkedPath(root: string, path: string) {
-  requireThat(typeof path === 'string' && !path.includes('\0'), 'invalid_path')
-  const target = resolve(root, path)
-  requireThat(inside(root, target), 'outside_workspace')
-  const canonical = canonicalPath(target)
-  requireThat(inside(root, canonical), 'outside_workspace')
-  return canonical
-}
-function version(path: string) {
+function version(path: string, limit = maxFileBytes) {
   const file = lstatSync(path, { throwIfNoEntry: false })
   if (!file) return null
-  requireThat(file.nlink === 1, 'linked_file')
-  requireThat(file.isFile() && file.size <= maxFileBytes, 'unsupported_file')
-  return digest(readRegular(path))
+  requireThat(file.isFile() && file.size <= limit, 'unsupported_file')
+  return digestRegular(path, limit, undefined, true)
 }
 export type WorkspaceEffect =
   | { branch: string; kind: 'bash'; command: string }
@@ -122,58 +99,36 @@ export function workspaceTools(directory: string, options: Permissions) {
       'workspace_changed',
     )
   }
-  function worktreeRoot(path: string) {
-    const repository = gitCommonDirectory(join(root, '.git'))
-    if (!repository) return undefined
-    let entry: ReturnType<typeof lstatSync> | undefined
-    try {
-      entry = lstatSync(path, { throwIfNoEntry: false })
-    } catch {
-      // The path crosses a file component; it cannot name a directory itself.
-    }
-    let current = entry?.isDirectory() ? path : dirname(path)
-    while (true) {
-      if (gitCommonDirectory(join(current, '.git')) === repository) return realpathSync.native(current)
-      const parent = dirname(current)
-      if (parent === current) return undefined
-      current = parent
-    }
-  }
   function reportedPath(path: string) {
     return inside(root, path) ? relative(root, path) : path
   }
-  function allowedPath(requested: string, write = false, worktrees = true) {
+  function allowedPath(requested: string) {
     checkRoot()
     requireThat(typeof requested === 'string' && !requested.includes('\0'), 'invalid_path')
-    const target = resolve(root, requested)
-    const path = canonicalPath(target)
-    if (!inside(root, path)) {
-      // File tools accept sibling git worktrees of the same repository. The
-      // workspace stays the project root; the shell already reaches them.
-      const worktree = worktrees ? worktreeRoot(path) : undefined
-      requireThat(worktree && inside(worktree, path), 'outside_workspace')
-    }
-    for (const checked of [target, path]) requireThat(permitsPath(checked, write), 'protected_path')
-    const file = lstatSync(path, { throwIfNoEntry: false })
-    requireThat(!file || file.isDirectory() || file.nlink === 1, 'linked_file')
-    return path
+    return canonicalPath(resolve(root, requested))
   }
   function browse(parent = '.') {
     checkRoot()
-    const folder = allowedPath(parent, false, false)
-    return readdirSync(folder, { withFileTypes: true })
-      .filter(
-        (x) =>
-          permitsPath(join(folder, x.name)) &&
-          (x.isDirectory() ||
-            (x.isFile() && lstatSync(join(folder, x.name), { throwIfNoEntry: false })?.nlink === 1)),
-      )
-      .map((x) => ({
-        name: x.name,
-        path: relative(root, join(folder, x.name)),
-        directory: x.isDirectory(),
-      }))
-      .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, 'zh'))
+    const folder = allowedPath(parent)
+    const entries: { name: string; path: string; directory: boolean }[] = []
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const full = join(folder, entry.name)
+      let info: ReturnType<typeof statSync> | undefined
+      try {
+        info = statSync(full, { throwIfNoEntry: false })
+      } catch {
+        // A broken or looping link is not listed.
+      }
+      if (!info || (!info.isDirectory() && !info.isFile())) continue
+      entries.push({
+        name: entry.name,
+        path: reportedPath(full),
+        directory: info.isDirectory(),
+      })
+    }
+    return entries.sort(
+      (a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, 'zh'),
+    )
   }
   // The model, capacity estimate and actual bindings share these declarations.
   type ToolName = 'read' | 'bash' | 'edit' | 'write'
@@ -313,16 +268,16 @@ export function workspaceTools(directory: string, options: Permissions) {
             return readPage(options.readSkill(requested.slice(8)), offset, limit)
           }
 
-          const path = allowedPath(requested, name !== 'read')
+          const path = allowedPath(requested)
           return serialized(path, async () => {
             function checkPath() {
               signal?.throwIfAborted()
-              requireThat(allowedPath(requested, name !== 'read') === path, 'outside_workspace')
+              requireThat(allowedPath(requested) === path, 'file_changed')
             }
             checkPath()
-            const before = version(path)
+            const before = version(path, name === 'read' ? Infinity : maxFileBytes)
             function currentFile() {
-              const contents = readRegular(path)
+              const contents = readRegular(path, maxFileBytes, undefined, true)
               requireThat(digest(contents) === before, 'file_changed')
               return contents
             }
@@ -330,8 +285,27 @@ export function workspaceTools(directory: string, options: Permissions) {
               await inspect()
               checkPath()
               // Only a fresh read can acknowledge an external deletion.
-              if (before === null) seen.delete(path)
-              const page = readPage(currentFile().toString('utf8'), offset, limit)
+              let file = lstatSync(path, { throwIfNoEntry: false })
+              if (!file) {
+                seen.delete(path)
+                file = lstatSync(path)
+              }
+              requireThat(file.isFile(), 'unsupported_file')
+              let page: ReturnType<typeof readPage>
+              if (file.size > maxFileBytes) {
+                const reader = pageReader(offset, limit)
+                const current = readRegularStream(
+                  path,
+                  Infinity,
+                  (text) => reader.push(text),
+                  undefined,
+                  true,
+                )
+                requireThat(current === before, 'file_changed')
+                page = reader.end()
+              } else {
+                page = readPage(currentFile().toString('utf8'), offset, limit)
+              }
               if (before !== null) seen.set(path, before)
               return page
             }
@@ -343,7 +317,6 @@ export function workspaceTools(directory: string, options: Permissions) {
                 source: seen.get(path),
                 before,
                 current,
-                links: current ? lstatSync(path).nlink : 0,
                 path: requested,
               })
             }

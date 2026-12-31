@@ -39,14 +39,8 @@ const en = {
   'error.stale_plugin': 'The plugin or target changed. Reopen it and try again.',
   'error.tool_check_failed': 'A plugin could not finish checking the tool. The call did not run.',
   'error.tool_rejected': 'A plugin declined this tool call.',
-  'error.protected_path': 'This path is protected and can’t be accessed by file tools.',
-  'error.linked_file': 'This file has multiple hard links, so its scope can’t be verified.',
   'error.read_only': 'The project is read-only. Files and project settings can’t be changed.',
-  'error.unsafe_control_file':
-    'Settings and global instructions in the Trees data directory, and global skills in your home directory, must be separate files. Check the path and links.',
-  'error.unsafe_data_directory':
-    'The data directory changed or contains links. Check the real path and restart.',
-  'error.unsafe_data_permissions': 'Use a data directory writable only by the current user.',
+  'error.unsafe_data_directory': 'The data directory changed. Check the real path and restart.',
   'error.unsafe_database_file':
     'A data file or its journal has an unexpected link. Check the local data directory.',
   'error.data_in_workspace':
@@ -251,13 +245,8 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.stale_plugin': '插件或目标已变更，请重新打开后再试。',
   'error.tool_check_failed': '插件检查失败，工具未执行。',
   'error.tool_rejected': '插件拒绝了本次工具调用。',
-  'error.protected_path': '此路径受保护，无法通过文件工具访问。',
-  'error.linked_file': '该文件有多个硬链接，无法确认访问范围。',
   'error.read_only': '项目为只读模式，无法修改文件或项目设置。',
-  'error.unsafe_control_file':
-    'Trees 数据目录中的设置与全局指令，以及主目录的全局技能，必须使用独立文件，请核对目录和链接。',
-  'error.unsafe_data_directory': '数据目录已变更或包含链接，请核对实际路径并重启。',
-  'error.unsafe_data_permissions': '请使用当前用户独占写权限的数据目录。',
+  'error.unsafe_data_directory': '数据目录已变更，请核对实际路径并重启。',
   'error.unsafe_database_file': '数据文件或其日志有异常链接，请检查本机数据目录。',
   'error.data_in_workspace':
     '项目与 Trees 数据目录不能互相包含。请选择具体的项目文件夹，例如 ~/Projects/demo。',

@@ -575,3 +575,24 @@ test('路径确认后被替换不能打开或沿用授权，一个项目异常�
   writeFileSync(join(b, 'AGENTS.md'), 'working')
   assert.equal((await spaces.terminal(projectPath(b))).instructions.length, 1)
 })
+
+test('路径段不受保护名单限制，数据目录仍不能作为项目', async (t) => {
+  const { home, data, spaces } = await setup(t)
+  for (const name of ['.ssh', '.aws', '.git']) {
+    const path = join(home, name)
+    mkdirSync(path)
+    assert.equal(projectPath(path).directory, realpathSync.native(path))
+  }
+  const secret = join(home, '.ssh', 'project')
+  mkdirSync(secret)
+  const added = await spaces.add({
+    ...projectPath(secret),
+    confirmed: true,
+    trust: 'remember',
+  })
+  assert.equal(added.root, realpathSync.native(secret))
+  await assert.rejects(
+    spaces.add({ ...projectPath(data), confirmed: true, trust: 'remember' }),
+    /data_in_workspace/,
+  )
+})

@@ -102,7 +102,6 @@ const en = {
     'Couldn’t read browser sign-in records. Move run/browser.json out of the data directory and start again; existing sign-ins will end.',
   'cli.hint.overlapping_workspace':
     'A parent or child of this directory is already open. Close the overlapping project in the workbench first.',
-  'cli.hint.protected_path': 'A protected directory can’t be opened.',
   'cli.hint.terminal_required':
     'A terminal locked this directory as read-only. Change permissions explicitly from that original directory.',
   'cli.hint.workspace_busy':
@@ -119,9 +118,9 @@ const en = {
   'cli.hint.multiple_workspaces': 'Only one project directory can be given at a time.',
   'cli.hint.data_in_workspace':
     'The project and the Trees data directory can’t contain each other. Run trees on its own and add a project subfolder in the browser.',
-  'cli.hint.unsafe_data_permissions':
-    'Use a separate data directory that only the current user can access.',
   'cli.hint.incomplete_environment': 'Check TREES_MODEL, TREES_BASE_URL and the key settings.',
+  'cli.warning.dataPermissions':
+    'Data directory {path} isn’t writable only by the current user. Restrict it with: chmod 700 {path}',
   'cli.provider.default': 'OpenAI compatible',
   'cli.upgrade.noTerminal':
     'The Trees background service is running. Retry in an interactive terminal with --foreground-scripts, or run trees-agent --stop after tasks finish and install again.',
@@ -217,7 +216,6 @@ const zhCN: Record<CliKey, Message> = {
   'cli.hint.invalid_browser_logins':
     '无法读取浏览器登录记录。移走数据目录中的 run/browser.json 后重新启动，原登录将失效。',
   'cli.hint.overlapping_workspace': '已打开该目录的上级或子项目。请先在工作台关闭重叠项目。',
-  'cli.hint.protected_path': '不能打开受保护的目录。',
   'cli.hint.terminal_required': '该目录存在终端只读锁定，请从锁定的原目录明确调整权限。',
   'cli.hint.workspace_busy': '请先等待该项目执行完毕或暂停任务，再提高权限。',
   'cli.hint.workspace_changed': '项目目录已被替换。请先关闭旧项目，核对路径后重新打开。',
@@ -230,8 +228,9 @@ const zhCN: Record<CliKey, Message> = {
   'cli.hint.multiple_workspaces': '一次只能指定一个项目目录。',
   'cli.hint.data_in_workspace':
     '项目与 Trees 数据目录不能互相包含。可单独运行 trees，在网页添加具体的项目子目录。',
-  'cli.hint.unsafe_data_permissions': '请使用仅当前用户能访问的独立数据目录。',
   'cli.hint.incomplete_environment': '请检查 TREES_MODEL、TREES_BASE_URL 和密钥设置。',
+  'cli.warning.dataPermissions':
+    '数据目录 {path} 不是仅当前用户可写。请限制为仅当前用户可访问：chmod 700 {path}',
   'cli.provider.default': 'OpenAI 兼容',
   'cli.upgrade.noTerminal':
     'Trees 后台正在运行。请在交互终端加 --foreground-scripts 重试，或确认任务结束后运行 trees-agent --stop 再安装。',

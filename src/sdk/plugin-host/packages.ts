@@ -1,8 +1,15 @@
-import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { fingerprint, id, requireThat, TreesError } from '../../core/ledger.ts'
-import { permitsPath } from '../../policy/files.ts'
 import { mcpNpxPackage } from '../../policy/mcp.ts'
 import type { PluginVersion } from '../../protocol/plugin-packages.ts'
 import { preparePackage } from '../mcp-transport-stdio.ts'
@@ -28,31 +35,42 @@ function safePath(path: string) {
 }
 
 function directory(path: string) {
-  const info = lstatSync(path)
-  requireThat(info.isDirectory() && realpathSync.native(path) === path, invalid)
-  return path
+  const folder = realpathSync.native(path)
+  requireThat(statSync(folder).isDirectory(), invalid)
+  return folder
 }
 
 // Discovery inspects names only. No package or executable is read on project open.
 export function discover(root: string) {
-  const folder = join(root, '.trees', 'plugins')
-  if (!lstatSync(folder, { throwIfNoEntry: false })) return []
-  return readdirSync(directory(folder), { withFileTypes: true })
-    .filter(
-      (item) =>
-        safePath(item.name) &&
-        !item.name.startsWith('.') &&
-        (item.isDirectory() || (item.isFile() && entryExtension.test(extname(item.name)))),
-    )
+  const path = join(root, '.trees', 'plugins')
+  if (!lstatSync(path, { throwIfNoEntry: false })) return []
+  const folder = directory(path)
+  return readdirSync(folder, { withFileTypes: true })
+    .filter((item) => {
+      if (!safePath(item.name) || item.name.startsWith('.')) return false
+      let info: ReturnType<typeof statSync> | undefined
+      try {
+        info = statSync(join(folder, item.name), { throwIfNoEntry: false })
+      } catch {
+        // Ignore a broken or looping link.
+      }
+      return !!info && (info.isDirectory() || (info.isFile() && entryExtension.test(extname(item.name))))
+    })
     .map((item) => join(folder, item.name))
     .sort()
 }
 
 export function pluginDirectory(location: Location) {
   location.checkData()
-  const folder = join(location.data, 'plugins')
-  if (!lstatSync(folder, { throwIfNoEntry: false })) mkdirSync(folder, { mode: 0o700 })
-  return directory(folder)
+  const path = join(location.data, 'plugins')
+  if (!lstatSync(path, { throwIfNoEntry: false })) mkdirSync(path, { mode: 0o700 })
+  const folder = directory(path)
+  const info = statSync(folder)
+  requireThat(
+    process.platform === 'win32' || ((info.mode & 0o022) === 0 && info.uid === process.getuid?.()),
+    'unsafe_data_directory',
+  )
+  return folder
 }
 
 function allocate(location: Location, key: string) {
@@ -105,11 +123,7 @@ function snapshot(target: string) {
     if (info.isDirectory()) {
       directory(source)
       mkdirSync(path, { mode: 0o700 })
-      for (const child of readdirSync(source).sort()) {
-        if (child === '.bin' || child === '.package-lock.json' || !permitsPath(name + '/' + child))
-          continue
-        copy(join(source, child), name + '/' + child)
-      }
+      for (const child of readdirSync(source).sort()) copy(join(source, child), name + '/' + child)
       return
     }
     requireThat(info.isFile() && info.size <= remaining, invalid)
@@ -119,9 +133,7 @@ function snapshot(target: string) {
     files.set(name, digest(bytes))
   }
   function copyRoot(source: string) {
-    for (const name of readdirSync(directory(source)).sort()) {
-      if (permitsPath(name)) copy(join(source, name), name)
-    }
+    for (const name of readdirSync(directory(source)).sort()) copy(join(source, name), name)
   }
   function version(base: string, entry: string) {
     const name = base ? base + '/' + entry : entry
@@ -186,24 +198,16 @@ function local(
   source: string,
   target: string,
   storage: ReturnType<typeof snapshot>,
-  root?: string,
 ) {
   const file = resolve(source)
   const canonical = realpathSync.native(file)
-  const folder = root && join(root, '.trees', 'plugins')
-  const candidate =
-    folder &&
-    inside(folder, file) &&
-    file !== folder &&
-    file === canonical &&
-    permitsPath(relative(folder, file))
   requireThat(
-    (candidate || (permitsPath(file) && permitsPath(canonical))) &&
+    !inside(location.data, file) &&
       !inside(location.data, canonical) &&
       !inside(canonical, location.data),
     invalidSource,
   )
-  const info = lstatSync(file)
+  const info = statSync(canonical)
   if (info.isDirectory()) {
     storage.copyRoot(canonical)
     return { ...describe(target, basename(canonical)), base: '', source: canonical }
@@ -218,14 +222,13 @@ export async function install(
   location: Location,
   source: string,
   signal: AbortSignal,
-  root?: string,
 ): Promise<Installed> {
   const key = id()
   const target = allocate(location, key)
   try {
     const storage = snapshot(target)
     const info = isAbsolute(source)
-      ? local(location, source, target, storage, root)
+      ? local(location, source, target, storage)
       : await download(location, source, target, storage, signal)
     return { ...info, key, version: storage.version(info.base, info.entry), installedAt: Date.now() }
   } catch (error) {

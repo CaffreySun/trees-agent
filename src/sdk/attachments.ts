@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { lstatSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { maxAttachmentBytes } from '../core/attachments.ts'
 import type { Attachment, AttachmentKind } from '../core/index.ts'
@@ -106,30 +106,31 @@ function classify(name: string, mime: string, data: Buffer) {
 }
 
 export function attachmentStore(data: string, workspace: string, checkData: () => void) {
-  const folder = join(data, 'attachments', workspace)
-  function ensure() {
+  const rawFolder = join(data, 'attachments', workspace)
+  let identity: { dev: bigint; ino: bigint } | undefined
+  function directory() {
     checkData()
-    mkdirSync(folder, { recursive: true, mode: 0o700 })
-    const info = lstatSync(folder)
+    mkdirSync(rawFolder, { recursive: true, mode: 0o700 })
+    const folder = realpathSync.native(rawFolder)
+    const info = statSync(folder, { bigint: true })
+    identity ??= { dev: info.dev, ino: info.ino }
     requireThat(
       info.isDirectory() &&
-        !info.isSymbolicLink() &&
-        realpathSync(folder) === folder &&
-        (process.platform === 'win32' || (info.mode & 0o022) === 0),
+        info.dev === identity.dev &&
+        info.ino === identity.ino &&
+        (process.platform === 'win32' ||
+          ((info.mode & 0o022n) === 0n && info.uid === BigInt(process.getuid?.() ?? -1))),
       'unsafe_data_directory',
     )
+    return folder
   }
-  function metaPath(id: string) {
+  function metaPath(folder: string, id: string) {
     requireThat(typeof id === 'string' && uuid.test(id), 'missing_attachment')
     return { meta: join(folder, id + '.json'), bin: join(folder, id + '.bin') }
   }
-  function readMeta(id: string): AttachmentMeta {
-    ensure()
-    const paths = metaPath(id)
+  function readMeta(meta: string, id: string): AttachmentMeta {
     try {
-      const raw = JSON.parse(
-        readRegular(paths.meta, 64 * 1024).toString('utf8'),
-      ) as Partial<AttachmentMeta>
+      const raw = JSON.parse(readRegular(meta, 64 * 1024).toString('utf8')) as Partial<AttachmentMeta>
       requireThat(
         raw &&
           typeof raw === 'object' &&
@@ -154,7 +155,8 @@ export function attachmentStore(data: string, workspace: string, checkData: () =
     }
   }
   function info(id: string) {
-    const meta = readMeta(id)
+    const folder = directory()
+    const meta = readMeta(metaPath(folder, id).meta, id)
     return {
       id: meta.id,
       name: meta.name,
@@ -164,8 +166,9 @@ export function attachmentStore(data: string, workspace: string, checkData: () =
     } satisfies Attachment
   }
   function content(id: string): AttachmentContent {
-    const meta = readMeta(id)
-    const paths = metaPath(id)
+    const folder = directory()
+    const paths = metaPath(folder, id)
+    const meta = readMeta(paths.meta, id)
     const data = readRegular(paths.bin, maxAttachmentBytes)
     requireThat(
       data.length === meta.size && createHash('sha256').update(data).digest('hex') === meta.sha256,
@@ -177,7 +180,7 @@ export function attachmentStore(data: string, workspace: string, checkData: () =
     }
   }
   function create(input: { name?: unknown; mime?: unknown; data?: unknown }, locale: Locale = 'zh-CN') {
-    ensure()
+    const folder = directory()
     requireThat(input && Buffer.isBuffer(input.data), 'invalid_attachment')
     const data = input.data
     requireThat(data.length <= maxAttachmentBytes, 'attachment_too_large')
@@ -194,7 +197,7 @@ export function attachmentStore(data: string, workspace: string, checkData: () =
       sha256: createHash('sha256').update(data).digest('hex'),
       created: Date.now(),
     }
-    const paths = metaPath(id)
+    const paths = metaPath(folder, id)
     writeFileSync(paths.bin, data, { flag: 'wx', mode: 0o600 })
     try {
       writeFileSync(paths.meta, JSON.stringify(meta), { flag: 'wx', mode: 0o600 })
@@ -232,7 +235,7 @@ export function attachmentStore(data: string, workspace: string, checkData: () =
     }
   }
   return {
-    folder,
+    folder: rawFolder,
     create,
     info,
     lookup: info,

@@ -1628,3 +1628,27 @@ test('重开后同名连接指向新目标，旧分支与继承分支须重新�
   assert.equal((await next.delivery(message.messageId)).state, 'written')
   assert.match(JSON.stringify(provider.packets.at(-1)), /旧项目内的材料/)
 })
+
+test('数据目录的 sessions 子目录可以是符号链接', async (t) => {
+  const options = env(t)
+  const target = join(options.home, 'external-sessions')
+  mkdirSync(target)
+  mkdirSync(options.dataDir)
+  linkDirectory(target, join(options.dataDir, 'sessions'))
+  const provider = capture(() => frames('完成'))
+  let app = await openTrees({ ...options, fetch: provider.fetch })
+  t.after(() => app.close())
+  const session = await app.sessions.create({ name: '链接目录' })
+  const opened = await app.sessions.open(session.id)
+  await opened.send({ to: opened.initialBranchId, text: '你好' })
+  await opened.idle()
+  assert.equal(provider.packets.length, 1)
+  assert.ok(existsSync(join(target, session.id, 'state.db')))
+  await app.close()
+  app = await openTrees({ ...options, fetch: provider.fetch })
+  const list = await app.sessions.list()
+  assert.deepEqual(
+    list.items.map((x) => x.id),
+    [session.id],
+  )
+})

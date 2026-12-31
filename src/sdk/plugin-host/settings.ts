@@ -250,7 +250,7 @@ export async function changePackage(
   action: PackageChange,
   verify: (state: State) => void,
   signal: AbortSignal,
-  context?: { owner: string; root: string },
+  context?: { owner: string },
 ) {
   const check = (state: State) => {
     verify(state)
@@ -275,7 +275,7 @@ export async function changePackage(
   }
 
   check(readState(location))
-  const version = await install(location, action.source, signal, context?.root)
+  const version = await install(location, action.source, signal)
   let previous: string | undefined
   try {
     await commit(location, (state) => {

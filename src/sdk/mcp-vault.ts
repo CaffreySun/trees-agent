@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
-import { lstatSync, mkdirSync, readdirSync, realpathSync, unlinkSync } from 'node:fs'
+import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
 import type { OAuthGrant } from './mcp-oauth.ts'
@@ -62,8 +62,14 @@ function directory(data: string, create = false) {
     if (!create) return
     mkdirSync(path, { mode: 0o700 })
   }
-  requireThat(lstatSync(path).isDirectory() && realpathSync(path) === path, unavailable)
-  return path
+  const folder = realpathSync.native(path)
+  const info = statSync(folder)
+  requireThat(
+    info.isDirectory() &&
+      (process.platform === 'win32' || ((info.mode & 0o022) === 0 && info.uid === process.getuid?.())),
+    unavailable,
+  )
+  return folder
 }
 const prefix = (target: McpBinding) => fingerprint(['mcp-definition-v1', target.id, target.config]) + '-'
 
@@ -80,6 +86,10 @@ export function eraseDefinition(data: string, target: McpBinding, verify: () => 
   verify()
   const folder = storage(() => directory(data))
   if (!folder) return
+  const identity = storage(() => {
+    const info = statSync(folder, { bigint: true })
+    return { dev: info.dev, ino: info.ino }
+  })
   const start = prefix(target)
   for (const name of storage(() => readdirSync(folder))) {
     if (!name.startsWith(start) || !/^[a-f0-9]{64}-(fields|oauth)\.enc$/.test(name.slice(start.length)))
@@ -87,6 +97,11 @@ export function eraseDefinition(data: string, target: McpBinding, verify: () => 
     verify()
     storage(() => {
       requireThat(directory(data) === folder, unavailable)
+      const info = statSync(folder, { bigint: true })
+      requireThat(
+        info.isDirectory() && info.dev === identity.dev && info.ino === identity.ino,
+        unavailable,
+      )
       erase(join(folder, name))
     })
   }
@@ -96,12 +111,34 @@ export function eraseDefinition(data: string, target: McpBinding, verify: () => 
 // while the user-entered fields stay locked. Never persist a decryption key.
 export function credentialFiles(data: string, target: McpBinding, binding: string, verify: () => void) {
   const start = prefix(target)
-  const path = (kind: Kind) => join(data, 'mcp-credentials', start + binding + '-' + kind + '.enc')
+  const filename = (kind: Kind) => start + binding + '-' + kind + '.enc'
   const aad = (kind: Kind) => Buffer.from('trees-mcp-v1/' + binding + '/' + kind)
+  let root: { folder: string; dev: bigint; ino: bigint } | undefined
+  const locate = (create = false) => {
+    const folder = directory(data, create)
+    if (folder === undefined) return undefined
+    const info = statSync(folder, { bigint: true })
+    root ??= { folder, dev: info.dev, ino: info.ino }
+    requireThat(
+      info.isDirectory() && folder === root.folder && info.dev === root.dev && info.ino === root.ino,
+      unavailable,
+    )
+    return folder
+  }
   const has = (kind: Kind) =>
-    storage(() => !!directory(data) && !!lstatSync(path(kind), { throwIfNoEntry: false }))
+    storage(() => {
+      const folder = locate()
+      return folder !== undefined && !!lstatSync(join(folder, filename(kind)), { throwIfNoEntry: false })
+    })
   const read = (kind: Kind) =>
-    storage(() => (has(kind) ? readRegular(path(kind), maxBytes).toString('utf8') : undefined))
+    storage(() => {
+      const folder = locate()
+      if (folder === undefined) return undefined
+      const path = join(folder, filename(kind))
+      return lstatSync(path, { throwIfNoEntry: false })
+        ? readRegular(path, maxBytes).toString('utf8')
+        : undefined
+    })
   function unchanged(snapshot: Snapshot) {
     verify()
     for (const kind of kinds) requireThat(snapshot[kind] === read(kind), locked)
@@ -179,15 +216,21 @@ export function credentialFiles(data: string, target: McpBinding, binding: strin
       })
       requireThat(text.length + 1 <= maxBytes, unavailable)
       storage(() => {
-        directory(data, true)
-        replacePrivateFile(path(kind), text, () => unchanged(snapshot))
+        const folder = locate(true)
+        requireThat(folder, unavailable)
+        replacePrivateFile(join(folder, filename(kind)), text, () => unchanged(snapshot))
       })
       snapshot[kind] = text + '\n'
       vault.records[kind] = value
     },
     remove(kind: Kind) {
       verify()
-      if (has(kind)) storage(() => erase(path(kind)))
+      if (has(kind))
+        storage(() => {
+          const folder = locate()
+          requireThat(folder, unavailable)
+          erase(join(folder, filename(kind)))
+        })
     },
   }
 }

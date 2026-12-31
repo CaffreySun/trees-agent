@@ -2,7 +2,6 @@ import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
-import { permitsPath } from '../policy/files.ts'
 import { type Access, approvalQueue } from '../policy/project-access.ts'
 import { checkDataSeparation } from '../sdk/configuration.ts'
 import type { createWorkspaceOpener } from '../sdk/index.ts'
@@ -27,7 +26,6 @@ export function projectPath(path: string): ProjectPath {
   try {
     const directory = realpathSync.native(path)
     requireThat(directoryName.safeParse(directory).success, 'invalid_workspace')
-    requireThat(permitsPath(path) && permitsPath(directory), 'protected_path')
     const file = statSync(directory, { bigint: true })
     requireThat(file.isDirectory(), 'invalid_workspace')
     return {

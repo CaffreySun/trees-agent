@@ -362,7 +362,7 @@ export function openProjectPlugins(options: ProjectOptions) {
     const before = readState(options)
     check(before)
     if (action.kind === 'import' || action.kind === 'remove') {
-      await changePackage(options, action, check, shutdown.signal, { owner, root })
+      await changePackage(options, action, check, shutdown.signal, { owner })
       return view()
     }
     const activation = action.kind === 'enable' || action.kind === 'reload'

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { BranchSummary } from '../core/branches.ts'
@@ -104,9 +104,22 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     allowEffect: options.allowEffect,
     approveCommand: options.approveCommand,
   })
-  const folder = join(data, 'sessions')
-  mkdirSync(folder, { recursive: true, mode: 0o700 })
-  requireThat(realpathSync(folder) === folder, 'unsafe_data_directory')
+  const sessionFolder = join(data, 'sessions')
+  mkdirSync(sessionFolder, { recursive: true, mode: 0o700 })
+  const folder = realpathSync.native(sessionFolder)
+  const initialFolder = statSync(folder, { bigint: true })
+  function checkFolder() {
+    const info = statSync(folder, { bigint: true, throwIfNoEntry: false })
+    requireThat(
+      info?.isDirectory() &&
+        info.dev === initialFolder.dev &&
+        info.ino === initialFolder.ino &&
+        (process.platform === 'win32' ||
+          ((info.mode & 0o022n) === 0n && info.uid === BigInt(process.getuid?.() ?? -1))),
+      'unsafe_data_directory',
+    )
+  }
+  checkFolder()
   const catalog = openCatalog(data, workspaceId)
   const sessions = new Map<string, Promise<Live>>()
   const stored = branchReader()
@@ -128,7 +141,11 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   }
   function pathFor(key: string) {
     config.checkData()
-    requireThat(/^[0-9a-f-]{36}$/.test(key) && realpathSync(folder) === folder, 'invalid_session_path')
+    requireThat(
+      /^[0-9a-f-]{36}$/.test(key) && realpathSync.native(sessionFolder) === folder,
+      'invalid_session_path',
+    )
+    checkFolder()
     const path = join(folder, key)
     requireThat(!existsSync(path) || realpathSync(path) === path, 'unsafe_session_directory')
     return path

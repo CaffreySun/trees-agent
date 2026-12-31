@@ -269,8 +269,7 @@ async function checkProjectControlLinks(t: TestContext, kind: FileLink) {
   assert.equal(reopened.view().model, 'two')
 }
 
-test('项目控制文件链接到项目外时拒绝并指出具体文件', async (t) => {
-  const { realpathSync, unlinkSync } = await import('node:fs')
+test('项目控制文件链接到项目外时也按解析后的目标读取', async (t) => {
   const base = mkdtempSync(join(tmpdir(), 'trees-outside-controls-'))
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const home = join(base, 'home'),
@@ -286,40 +285,41 @@ test('项目控制文件链接到项目外时拒绝并指出具体文件', async
     join(workspace, '.trees'),
   ])
     mkdirSync(dir, { recursive: true })
-  writeFileSync(join(outside, 'AGENTS.md'), '# Outside\n')
-  writeFileSync(join(outside, 'SKILL.md'), '---\nname: task\n---\nOutside\n')
+  writeFileSync(join(outside, 'AGENTS.md'), '# Outside\nOUTSIDE_RULE\n')
+  writeFileSync(join(outside, 'SKILL.md'), '---\nname: task\ndescription: outside\n---\nOUTSIDE_SKILL\n')
   writeFileSync(join(outside, 'settings.json'), JSON.stringify({ model: 'one' }))
+  const links: [string, string][] = [
+    ['AGENTS.md', join(outside, 'AGENTS.md')],
+    [join('.agents', 'skills', 'task', 'SKILL.md'), join(outside, 'SKILL.md')],
+    [join('.trees', 'settings.json'), join(outside, 'settings.json')],
+  ]
+  for (const [name, target] of links) if (!linkFile(t, 'symbolic', target, join(workspace, name))) return
   const config = {
     workspace,
     home,
     dataDir,
     trusted: true,
-    connections: [{ id: 'one', ...fixture }],
-  }
-  const cases = [
-    ['AGENTS.md', join(outside, 'AGENTS.md'), 'project_instructions_outside_workspace'],
-    [
-      join('.agents', 'skills', 'task', 'SKILL.md'),
-      join(outside, 'SKILL.md'),
-      'project_skill_outside_workspace',
+    connections: [
+      { id: 'one', ...fixture },
+      { id: 'two', ...fixture, model: 'small' },
     ],
-    [
-      join('.trees', 'settings.json'),
-      join(outside, 'settings.json'),
-      'project_settings_outside_workspace',
-    ],
-  ] as const
-  for (const [name, target, code] of cases) {
-    const link = join(workspace, name)
-    if (!linkFile(t, 'symbolic', target, link)) return
-    await assert.rejects(
-      openConfiguration(config).then((c) => c.view()),
-      (error: unknown) =>
-        error instanceof Error &&
-        error.message === code + ': ' + join(realpathSync.native(workspace), name),
-    )
-    unlinkSync(link)
   }
+  const c = await openConfiguration(config)
+  const view = c.view()
+  assert.equal(view.model, 'one')
+  assert.equal(view.source, 'project')
+  assert.deepEqual(
+    view.skills.map((x) => x.name),
+    ['task'],
+  )
+  assert.match(c.instructions(), /OUTSIDE_RULE/)
+  assert.match(Object.values(c.selectSkills([view.skills[0].id]))[0], /OUTSIDE_SKILL/)
+  const saved = c.setDefault('two', 'project', view.version)
+  assert.equal(saved.model, 'two')
+  assert.deepEqual(JSON.parse(readFileSync(join(outside, 'settings.json'), 'utf8')), {
+    model: 'two',
+  })
+  assert.equal((await openConfiguration(config)).view().model, 'two')
 })
 
 test('一次授权同服务多个模型，增补、换钥和清除仅影响这一组，重启保留模型不保存密钥', async (t) => {

@@ -25,7 +25,7 @@ import {
   type PresetRequest,
 } from './model-settings.ts'
 import { readRegular } from './regular-file.ts'
-import { checkedPath, inside } from './workspace-tools.ts'
+import { canonicalPath, checkedPath, inside } from './workspace-tools.ts'
 
 export type { Profile } from '../policy/connections.ts'
 export interface Configuration {
@@ -66,8 +66,9 @@ export function checkSkillVersions(state: Saved) {
   }
 }
 // Trees data and home skills stay independent files. A trusted project may
-// keep instructions, skills and settings as links to ordinary files inside
-// the project, such as AGENTS.md -> CLAUDE.md.
+// keep instructions, skills and settings as links to ordinary files, such as
+// AGENTS.md -> CLAUDE.md, and follow them wherever they point, as other coding
+// agents do for project instructions.
 function controlPath(root: string, name: string) {
   const path = checkedPath(root, name)
   const info = lstatSync(path, { throwIfNoEntry: false })
@@ -77,20 +78,9 @@ function controlPath(root: string, name: string) {
   )
   return path
 }
-type ProjectControl = 'instructions' | 'skill' | 'settings'
-const outsideProject: Record<ProjectControl, string> = {
-  instructions: 'project_instructions_outside_workspace',
-  skill: 'project_skill_outside_workspace',
-  settings: 'project_settings_outside_workspace',
-}
-function projectControlPath(root: string, name: string, control: ProjectControl) {
-  try {
-    return checkedPath(root, name)
-  } catch (error) {
-    if (error instanceof TreesError && error.code === 'outside_workspace')
-      throw new TreesError(outsideProject[control], resolve(root, name))
-    throw error
-  }
+function projectControlPath(root: string, name: string) {
+  requireThat(typeof name === 'string' && !name.includes('\0'), 'invalid_path')
+  return canonicalPath(resolve(root, name))
 }
 const controlLimit = 1024 * 1024
 // Project control paths are already resolved. Allow them to be hard links to
@@ -215,7 +205,7 @@ export async function openConfiguration(options: Configuration, profiles = conne
     for (const item of sources) {
       const project = item.source === 'project'
       const folder = project
-        ? projectControlPath(root, '.agents/skills', 'skill')
+        ? projectControlPath(root, '.agents/skills')
         : controlPath(item.dir, '.agents/skills')
       if (!existsSync(folder)) continue
       for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) =>
@@ -223,7 +213,7 @@ export async function openConfiguration(options: Configuration, profiles = conne
       )) {
         if (!entry.isDirectory()) continue
         const path = project
-          ? projectControlPath(root, join('.agents', 'skills', entry.name, 'SKILL.md'), 'skill')
+          ? projectControlPath(root, join('.agents', 'skills', entry.name, 'SKILL.md'))
           : controlPath(folder, entry.name + '/SKILL.md')
         const body = project ? projectFile(path, 'skill') : file(path, 'skill')
         if (body === undefined) continue
@@ -261,7 +251,7 @@ export async function openConfiguration(options: Configuration, profiles = conne
       .map((x) => {
         const path =
           x.source === 'project'
-            ? projectControlPath(root, 'AGENTS.md', 'instructions')
+            ? projectControlPath(root, 'AGENTS.md')
             : controlPath(data, x.instructions)
         return { path, source: x.source }
       })
@@ -373,8 +363,7 @@ async function modelConfiguration<T extends object>(
   function view(strict = true) {
     checkData()
     const config = json(global)
-    const project =
-      trusted && root ? projectJson(projectControlPath(root, '.trees/settings.json', 'settings')) : {}
+    const project = trusted && root ? projectJson(projectControlPath(root, '.trees/settings.json')) : {}
     const { model, source, missingDefault } = selectDefault(new Set(models.keys()), {
       project: project.model,
       global: config.model,
@@ -408,8 +397,8 @@ async function modelConfiguration<T extends object>(
     if (source === 'project') {
       requireThat(root, 'missing_workspace')
       requireThat(!readOnly, 'read_only')
-      path = projectControlPath(root, '.trees/settings.json', 'settings')
-      mkdirSync(projectControlPath(root, '.trees', 'settings'), { recursive: true })
+      path = projectControlPath(root, '.trees/settings.json')
+      mkdirSync(projectControlPath(root, '.trees'), { recursive: true })
       read = projectJson
     }
     const settings = read(path)

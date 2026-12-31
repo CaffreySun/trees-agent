@@ -142,11 +142,11 @@ npm run verify:fix -- 2626cff HEAD test/web/settings-scope.test.ts:401 "[setting
 
 ## 项目控制文件链接
 
-[#16](https://github.com/CaffreySun/trees-agent/issues/16) 的旧版对照是 `cc25278`。旧版把已信任项目根目录的 `AGENTS.md -> CLAUDE.md`、指向项目内文件的 `SKILL.md` 和 `.trees/settings.json` 都拒为 `unsafe_control_file`。修复后按解析后的目标读取，符号链接和硬链接都适用；指向项目外时按文件分别返回 `project_instructions_outside_workspace`、`project_skill_outside_workspace` 和 `project_settings_outside_workspace`，错误详情包含对应文件路径。数据目录设置、全局指令和主目录技能仍要求独立文件。
+[#16](https://github.com/CaffreySun/trees-agent/issues/16) 的旧版对照是 `cc25278`。旧版把已信任项目根目录的 `AGENTS.md -> CLAUDE.md`、指向项目内文件的 `SKILL.md` 和 `.trees/settings.json` 都拒为 `unsafe_control_file`。修复后按解析后的目标读写，符号链接和硬链接都适用，目标可以在项目目录外，与其他编程 Agent 对项目指令的处理一致。数据目录设置、全局指令和主目录技能仍要求独立文件。
 
 | 入口 | 复查动作和应有结果 |
 | --- | --- |
-| [设置与配置](../../test/integration/settings.test.ts) | 项目根目录 `AGENTS.md`、项目技能 `SKILL.md` 和 `.trees/settings.json` 分别以硬链接和同目录符号链接指向项目内普通文件，打开后能读到指令、技能正文和项目默认模型。保存项目默认时，符号链接保留并更新目标，硬链接路径改为独立文件。链接目标移到项目外时，`view()` 按三类文件分别返回具体错误码和文件路径。全局设置、数据目录 `AGENTS.md` 与主目录 `.agents/skills` 中的链接仍返回 `unsafe_control_file`，数据目录仍不能作为项目。 |
+| [设置与配置](../../test/integration/settings.test.ts) | 项目根目录 `AGENTS.md`、项目技能 `SKILL.md` 和 `.trees/settings.json` 分别以硬链接和同目录符号链接指向普通文件，打开后能读到指令、技能正文和项目默认模型。保存项目默认时，符号链接保留并更新目标，硬链接路径改为独立文件。三类链接指向项目外文件时同样可读取，保存项目默认会更新项目外的目标文件。全局设置、数据目录 `AGENTS.md` 与主目录 `.agents/skills` 中的链接仍返回 `unsafe_control_file`，数据目录仍不能作为项目。 |
 
 ```sh
 TMPDIR=/private/tmp npm run verify:fix -- cc25278 65368f5 test/integration/settings.test.ts:244 "已信任项目的控制文件可以链接到项目内的硬链接文件"

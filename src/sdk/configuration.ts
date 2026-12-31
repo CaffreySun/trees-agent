@@ -360,6 +360,30 @@ async function modelConfiguration<T extends object>(
     )
     save(global, { ...config, connections: [...old, ...added] })
   }
+  // Keys supplied in the browser are stored with their saved profiles. Startup
+  // profiles and the credentials callback still take precedence on load.
+  function persistKey(ids: string[], apiKey: string | undefined) {
+    checkData()
+    const config = json(global)
+    const profiles = config.connections
+    if (!Array.isArray(profiles)) return
+    let changed = false
+    for (const row of profiles) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+      const profile = row as Record<string, unknown>
+      if (!ids.includes(profile.id as string)) continue
+      if (apiKey === undefined) {
+        if (Object.hasOwn(profile, 'apiKey')) {
+          delete profile.apiKey
+          changed = true
+        }
+      } else if (profile.apiKey !== apiKey) {
+        profile.apiKey = apiKey
+        changed = true
+      }
+    }
+    if (changed) save(global, config)
+  }
   function view(strict = true) {
     checkData()
     const config = json(global)
@@ -488,14 +512,14 @@ async function modelConfiguration<T extends object>(
     supply(key: string, apiKey: string, version: string) {
       requireThat(trusted && apiKey, 'no_credentials')
       requireThat(version === view(false).version, 'settings_changed')
-      scope.update(key, apiKey)
+      scope.update(key, apiKey, persistKey)
       scope.revision++
       return view(false)
     },
     forget(key: string, version: string) {
       requireThat(trusted, 'untrusted_workspace')
       requireThat(version === view(false).version, 'settings_changed')
-      scope.update(key)
+      scope.update(key, undefined, persistKey)
       scope.revision++
       return view(false)
     },

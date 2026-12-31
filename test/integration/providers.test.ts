@@ -314,6 +314,29 @@ test('自定义兼容服务保留地址里的查询参数，局域网 HTTP 也�
   assert.deepEqual(urls, ['http://192.168.1.20:11434/v1/chat/completions?tenant=demo'])
 })
 
+test('自定义兼容地址里的账号密码改为 Basic 授权头，查询参数保留在请求地址中', async () => {
+  const connection = {
+    ...deepseek,
+    preset: undefined,
+    provider: '内网网关',
+    baseUrl: 'http://user:p%40ss@192.168.1.20:11434/v1?tenant=demo',
+    model: 'org/example',
+  }
+  const sent: { url: string; auth: string | null }[] = []
+  const result = await run(connection, undefined, async (url, init) => {
+    sent.push({ url: String(url), auth: new Headers(init?.headers).get('authorization') })
+    return frames('完成')
+  })
+  assert.equal(result.branch.stopped, undefined)
+  assert.equal(result.lines.at(-1)?.text, '完成')
+  assert.deepEqual(sent, [
+    {
+      url: 'http://192.168.1.20:11434/v1/chat/completions?tenant=demo',
+      auth: 'Basic ' + Buffer.from('user:p@ss').toString('base64'),
+    },
+  ])
+})
+
 test('同一网关的五档模型原样发送每档力度，三档模型拒绝越界且不发请求', async () => {
   const gateway = {
     ...deepseek,

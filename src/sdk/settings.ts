@@ -14,7 +14,7 @@ import {
 import type { AppOptions } from './index.ts'
 import { languagePreference } from './language.ts'
 import { globalMcp } from './mcp-definitions.ts'
-import { containsCredential, secret } from './model-settings.ts'
+import { secret } from './model-settings.ts'
 import { openPluginLibrary } from './plugin-host/index.ts'
 
 export function settingsFor<T extends object>(
@@ -48,10 +48,9 @@ export function settingsFor<T extends object>(
       const address = customBaseUrl(baseUrl)
       requireThat(address, 'invalid_endpoint')
       const key = apiKey === undefined ? undefined : secret(apiKey)
-      if (key && key.length >= 8) requireThat(!containsCredential(address, key), 'credential_in_profile')
       const models = await modelList(address, fetcher, signal, 'catalog_unavailable', key)
       verify()
-      return key ? models.filter((id) => !containsCredential(id, key)) : models
+      return models
     },
     async probe(id: string, version: string, thinking?: Thinking) {
       verify()

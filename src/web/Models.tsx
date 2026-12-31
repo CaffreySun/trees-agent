@@ -79,7 +79,9 @@ function Privacy({
       </label>
       <p className="muted">
         <LockKeyhole />
-        {keyless ? tr('models.privacy.noKey') : tr('models.privacy.sessionKey')}
+        {keyless
+          ? tr('models.privacy.noKey')
+          : tr(remember ? 'models.privacy.savedKey' : 'models.privacy.sessionKey')}
         {tr('models.privacy.shared')}
       </p>
     </div>

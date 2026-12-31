@@ -239,7 +239,6 @@ export function projectMcp(options: {
           {
             cwd: config.cwd,
             env: runtime.env,
-            checkEcho: runtime.checkEcho,
             verify: verifyTarget,
             npmCache: npx ? join(options.data, 'mcp-npm-cache') : undefined,
           },

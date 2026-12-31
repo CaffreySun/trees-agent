@@ -12,16 +12,21 @@ const http = { name: 'Docs', transport: 'http', url: 'https://example.org/mcp' }
 const secret = { kind: 'secret' }
 const literal = { kind: 'literal', value: 'example' }
 
-test('旧配置兼容，新增字段须严格区分本地和远程，不接受授权和内嵌凭据', () => {
+test('旧配置兼容，字段结构仍严格区分本地和远程，凭据字面量与网址用户信息照常接受', () => {
   for (const value of [
     local,
     { ...local, env: { NODE_ENV: literal } },
     http,
     { ...http, url: 'http://example.org' },
     { ...http, url: 'http://192.168.1.20:3000/mcp?tenant=demo' },
+    { ...http, url: 'https://user:pass@example.org/mcp' },
+    { ...http, url: http.url + '?key=1' },
     { ...http, url: http.url + '#extra' },
     { ...http, bearer: secret, legacySse: true, headers: { 'X-Space': literal, 'X-Api-Key': secret } },
+    { ...http, bearer: literal },
+    { ...http, url: http.url + '?token=example', headers: { API_KEY: literal } },
     { ...local, cwd: 'C:\\目录 A', env: { REGION: literal, API_KEY: { kind: 'env', name: 'MCP_KEY' } } },
+    { ...local, args: ['--api-key', 'example', '--accessToken=demo'] },
   ])
     assert.equal(isMcpConfig(value), true)
   for (const value of [
@@ -37,15 +42,12 @@ test('旧配置兼容，新增字段须严格区分本地和远程，不接受�
     { ...http, env: {} },
     { ...local, headers: {} },
     { ...http, legacySse: 'true' },
-    { ...http, bearer: literal },
+    { ...http, bearer: { kind: 'literal', value: 'has space' } },
     { ...http, bearer: { kind: 'secret', value: 'example' } },
     { ...http, bearer: { kind: 'env', name: 'A=bad' } },
-    { ...http, url: 'https://user@example.org' },
-    { ...http, url: http.url + '?key=1' },
     { ...http, url: 'file:///tmp/mcp' },
+    { ...http, url: 'https:///mcp' },
     { ...http, url: http.url + '\u0000' },
-    { ...local, args: ['--api-key', 'test'] },
-    { ...local, args: ['--accessToken=demo'] },
     { ...local, args: Array(65).fill('x') },
     { ...local, args: ['x'.repeat(2049)] },
     { ...local, args: [1] },
@@ -60,7 +62,7 @@ test('旧配置兼容，新增字段须严格区分本地和远程，不接受�
     assert.equal(isMcpConfig(value), false)
 })
 
-test('拒绝明文凭据选项的分离值、赋值和常见拼写，保留文件名和计数参数', () => {
+test('程序参数里的凭据字样照常接受，普通参数和凭据选项都原样保存', () => {
   for (const name of [
     'secret-access-key',
     'private-key',
@@ -74,7 +76,7 @@ test('拒绝明文凭据选项的分离值、赋值和常见拼写，保留文�
     const camel = name.replace(/-([a-z])/g, (_, initial: string) => initial.toUpperCase())
     for (const key of [name, name.replaceAll('-', '_'), camel, name.toUpperCase()]) {
       for (const args of [[`--${key}`, 'sample'], [`--${key}=sample`], ['--set', `${key}=sample`]]) {
-        assert.equal(isMcpConfig({ ...local, args }), false, key)
+        assert.equal(isMcpConfig({ ...local, args }), true, key)
       }
     }
   }
@@ -82,7 +84,7 @@ test('拒绝明文凭据选项的分离值、赋值和常见拼写，保留文�
   assert.ok(isMcpConfig({ ...local, args }))
 })
 
-test('环境及头只允许受控字段，拦截大小写冲突、保留项、加载钩子、原型键和控制符', () => {
+test('环境可取任意合法变量名，头只允许受控字段，拦截大小写冲突、保留项、原型键和控制符', () => {
   for (const key of [
     'PATH',
     'Path',
@@ -99,11 +101,17 @@ test('环境及头只允许受控字段，拦截大小写冲突、保留项、�
     'HOME',
     'BASH_ENV',
     'PYTHONPATH',
-    'A=B',
-    'prototype',
-    'constructor',
-    '__proto__',
+    'XDG_CONFIG_HOME',
+    '1BAD',
+    'A-B',
   ])
+    if (/^[A-Za-z_][A-Za-z_0-9]{0,127}$/.test(key) && !['prototype', 'constructor'].includes(key)) {
+      assert.equal(isMcpConfig({ ...local, env: { [key]: secret } }), true, key)
+      assert.equal(isMcpConfig({ ...local, env: { [key]: literal } }), true, key)
+    } else {
+      assert.equal(isMcpConfig({ ...local, env: { [key]: secret } }), false, key)
+    }
+  for (const key of ['', 'A=B', 'prototype', 'constructor', '__proto__'])
     assert.equal(isMcpConfig({ ...local, env: { [key]: secret } }), false, key)
   for (const key of [
     'Authorization',
@@ -140,14 +148,14 @@ test('环境及头只允许受控字段，拦截大小写冲突、保留项、�
     'AccessToken',
     'SECRET',
     'PASSWORD',
-    'Cookie',
     'X-Api-Key',
     'X-Auth',
     'X-Session-Id',
-  ]) {
-    assert.equal(isMcpConfig({ ...http, headers: { [key]: literal } }), false, key)
-    assert.equal(isMcpConfig({ ...local, env: { [key]: literal } }), false, key)
-  }
+  ])
+    assert.equal(isMcpConfig({ ...http, headers: { [key]: literal } }), true, key)
+  for (const key of ['CONTEXT7_API_KEY', 'API_KEY', 'AccessToken', 'SECRET', 'PASSWORD'])
+    assert.equal(isMcpConfig({ ...local, env: { [key]: literal } }), true, key)
+  assert.equal(isMcpConfig({ ...http, headers: { Cookie: literal } }), false)
   for (const value of [
     { ...local, env: { A: literal, a: secret } },
     { ...http, headers: { 'X-Test': secret, 'x-test': secret } },

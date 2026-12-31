@@ -280,16 +280,15 @@ test('MCP 仅在当前项目添加，测试与启用分别确认，临时令牌�
   const add = form.getByRole('button', { name: '添加服务' })
   await form.getByLabel('服务名称').fill(config.name)
   const input = form.getByLabel('服务地址')
-  for (const invalid of [
-    'https://@example.org',
-    'https://user@example.org',
-    config.url + '?key=1',
-    'file:///tmp/mcp',
-  ]) {
+  for (const invalid of ['file:///tmp/mcp', 'https:///bad']) {
     await input.fill(invalid)
     assert.ok(await add.isDisabled())
   }
-  for (const valid of ['http://192.168.1.20:3000/mcp?tenant=demo', 'https://example.org/mcp#extra']) {
+  for (const valid of [
+    'http://192.168.1.20:3000/mcp?tenant=demo',
+    'https://example.org/mcp#extra',
+    'https://user:pass@example.org/mcp?key=1',
+  ]) {
     await input.fill(valid)
     assert.ok(await add.isEnabled())
   }
@@ -368,15 +367,12 @@ test('MCP 本地程序与参数分开提交，连接中取消后忽略迟到的�
   assert.ok(await add.isDisabled())
   await command.fill(config.command)
   const args = form.getByLabel('启动参数，每行一个')
-  for (const invalid of [
-    '--token\nsynthetic',
-    '--set={"api_key":"demo"}',
-    'x'.repeat(2049),
-    Array(65).fill('x').join('\n'),
-  ]) {
+  for (const invalid of ['x'.repeat(2049), Array(65).fill('x').join('\n')]) {
     await args.fill(invalid)
     assert.ok(await add.isDisabled())
   }
+  await args.fill('--token\nsynthetic\n--set={"api_key":"demo"}')
+  assert.ok(await add.isEnabled())
   await args.fill(config.args.join('\n'))
   await add.click()
   await click(p, '测试连接')

@@ -352,7 +352,6 @@ export class StdioTransport extends McpTransport {
       this.chunks = []
       this.length = 0
       const message = decode(this.decoder.decode(frame))
-      this.options.checkEcho?.(message)
       if ('method' in message) {
         if ('id' in message) this.deliver(message, message.method)
         continue

@@ -71,8 +71,9 @@ export function planConnections(saved: unknown, supplied: readonly Profile[]) {
   for (const p of saved as Profile[]) {
     requireThat(
       p &&
-        !Object.hasOwn(p, 'apiKey') &&
-        (p.keyless === true || (typeof p.credentialRef === 'string' && p.credentialRef.trim())),
+        (p.keyless === true ||
+          (typeof p.apiKey === 'string' && p.apiKey.trim()) ||
+          (typeof p.credentialRef === 'string' && p.credentialRef.trim())),
       'use_credential_reference',
     )
     validateProfile(p)
@@ -96,18 +97,6 @@ export function planConnections(saved: unknown, supplied: readonly Profile[]) {
       )
       old.override = { ...p }
     } else plan.set(p.id, { profile: { ...p } })
-  }
-  const scopes = new Map<string, string>()
-  for (const { profile, override } of plan.values()) {
-    for (const p of [profile, override]) {
-      if (!p?.credentialRef) continue
-      const target = JSON.stringify([endpoint(p.baseUrl), p.preset ?? null])
-      requireThat(
-        !scopes.has(p.credentialRef) || scopes.get(p.credentialRef) === target,
-        'credential_scope',
-      )
-      scopes.set(p.credentialRef, target)
-    }
   }
   return [...plan.values()]
 }

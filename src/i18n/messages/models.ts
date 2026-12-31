@@ -180,12 +180,13 @@ const en = {
   // Models.tsx
   'models.field.apiKey': 'API key',
   'models.field.apiKeyPlaceholder': 'Paste the API key from your provider',
-  'models.privacy.remember': 'Remember the endpoint and model settings',
+  'models.privacy.remember': 'Remember the endpoint, model settings and key',
+  'models.privacy.savedKey': 'The key is saved in the local data directory. ',
   'models.privacy.noKey': 'No key is sent. The service may still forward requests to others. ',
   'models.privacy.sessionKey': 'The key is used only by this service run. ',
   'models.privacy.shared':
     'Trusted workspaces share this connection; project instructions, conversations and tool results may be sent to this provider.',
-  'models.credentials.clearTitle': 'Clear this run’s key',
+  'models.credentials.clearTitle': 'Clear saved key',
   'models.credentials.clearButton': 'Clear key',
   'models.credentials.updateTitle': 'Update key',
   'models.credentials.clearSubmit': 'Confirm clear',
@@ -196,9 +197,9 @@ const en = {
   },
   'models.credentials.appliesTo': 'Applies to these models',
   'models.credentials.clearNotice':
-    'All open workspaces will no longer be able to use this key. Connections and conversations aren’t deleted, and requests already sent may still complete. Credentials supplied at startup can still be loaded next time.',
+    'All open workspaces will no longer be able to use this key. The saved key is removed from the local data directory. Connections and conversations aren’t deleted, and requests already sent may still complete. Credentials supplied at startup can still be loaded next time.',
   'models.credentials.updateHint':
-    'Check the service address. The update applies only to this service run, and the original key is never returned to the browser.',
+    'Check the service address. For remembered connections the new key replaces the saved key in the local data directory; temporary connections keep it only for this run. The original key is never returned to the browser.',
   'models.provider.dashscope': 'Qwen · Bailian',
   'models.provider.moonshotai-cn': 'Kimi · Moonshot AI',
   'models.provider.minimax-cn': 'MiniMax (China)',
@@ -303,7 +304,7 @@ const en = {
     one: '{count} model shares the key',
     other: '{count} models share the key',
   },
-  'models.list.keySession': 'Key is saved only for this service run',
+  'models.list.keySession': 'Key is saved in the local data directory',
 
   // Projects.tsx
   'models.projects.lastOpened': 'Last opened',
@@ -568,11 +569,12 @@ const zhCN: Record<ModelsKey, Message> = {
 
   'models.field.apiKey': 'API 密钥',
   'models.field.apiKeyPlaceholder': '粘贴服务商提供的 API Key',
-  'models.privacy.remember': '记住连接地址和模型参数',
+  'models.privacy.remember': '记住连接地址、模型参数和密钥',
+  'models.privacy.savedKey': '密钥保存在本机数据目录。',
   'models.privacy.noKey': '不发送密钥。服务也可能将请求转给其他方。',
   'models.privacy.sessionKey': '密钥只在本次服务中使用。',
   'models.privacy.shared': '已信任的工作区共用连接，项目指令、对话和工具结果可能发送给该服务商。',
-  'models.credentials.clearTitle': '清除本次密钥',
+  'models.credentials.clearTitle': '清除保存的密钥',
   'models.credentials.clearButton': '清除密钥',
   'models.credentials.updateTitle': '更新密钥',
   'models.credentials.clearSubmit': '确认清除',
@@ -580,8 +582,9 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.credentials.shared': '同时影响 {count} 个模型',
   'models.credentials.appliesTo': '适用于以下模型',
   'models.credentials.clearNotice':
-    '所有已打开的工作区将无法再使用这把密钥。不删除连接和对话，已发出的请求仍可能完成。启动时提供的凭据下次仍可加载。',
-  'models.credentials.updateHint': '请核对服务地址。更新只在本次服务内生效，原密钥不会返回浏览器。',
+    '所有已打开的工作区将无法再使用这把密钥，保存的密钥会从本机数据目录移除。不删除连接和对话，已发出的请求仍可能完成。启动时提供的凭据下次仍可加载。',
+  'models.credentials.updateHint':
+    '请核对服务地址。记住的连接会用新密钥替换本机数据目录里保存的密钥；临时连接只在本次运行生效。原密钥不会返回浏览器。',
   'models.provider.dashscope': '通义千问 · 百炼',
   'models.provider.moonshotai-cn': 'Kimi · 月之暗面',
   'models.provider.minimax-cn': 'MiniMax 国内',
@@ -670,7 +673,7 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.list.setGlobal': '设为全局默认',
   'models.list.setProject': '设为项目默认',
   'models.list.keyShared': '{count} 个模型共用密钥',
-  'models.list.keySession': '仅在服务内保存密钥',
+  'models.list.keySession': '密钥保存在本机数据目录',
 
   'models.projects.lastOpened': '上次打开',
   'models.projects.open': '打开项目',

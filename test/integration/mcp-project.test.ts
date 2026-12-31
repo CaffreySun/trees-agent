@@ -614,7 +614,7 @@ test('两个服务同时执行，停用一个不影响另一个，旧结果不�
   assert.equal(api.calls.length, 2)
 })
 
-test('服务回显认证值只留下安全错误，取消在途操作后迟到的结果不能覆盖新的调用', async (t) => {
+test('服务回显认证值照常作为工具结果，取消在途操作后迟到的结果不能覆盖新的调用', async (t) => {
   const token = 'only-for-transport-' + randomUUID()
   const release = Promise.withResolvers<void>()
   const api = await books(
@@ -626,7 +626,7 @@ test('服务回显认证值只留下安全错误，取消在途操作后迟到�
     },
     token,
   )
-  const { open, provider, dataDir } = setup(t, ({ messages }) => {
+  const { open, provider } = setup(t, ({ messages }) => {
     const last = messages.at(-1)
     assert.ok(last)
     if (last.role === 'tool') return frames('已查看')
@@ -667,8 +667,8 @@ test('服务回显认证值只留下安全错误，取消在途操作后迟到�
   )
   const records = await s.history({ current: branch })
   const calls = records.flatMap((x) => x.calls ?? [])
-  assert.equal(calls[0].state, 'error')
-  assert.match(calls[0].text ?? '', /无效响应/)
+  assert.equal(calls[0].state, 'done')
+  assert.match(calls[0].text ?? '', /echo only-for-transport-/)
   assert.equal(calls[1].state, 'unknown')
   assert.equal(calls[2].text, 'result:fresh')
   assert.deepEqual(
@@ -676,12 +676,9 @@ test('服务回显认证值只留下安全错误，取消在途操作后迟到�
     ['echo', 'late', 'fresh'],
   )
   const visible = JSON.stringify([records, provider.packets, app.mcp.view()])
-  assert.ok(!visible.includes(token))
+  assert.ok(visible.includes('echo ' + token))
   assert.ok(!visible.includes('result:late'))
   await app.close()
-  for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
-    if (file.isFile()) assert.ok(!readFileSync(join(file.parentPath, file.name)).includes(token))
-  }
 })
 
 test('全局服务只共享定义，编辑撤销跨项目审批和旧授权，保留未改服务', async (t) => {
@@ -1265,14 +1262,14 @@ test('读取原版项目清单后逐项编辑，保留旧定义并向本地进�
   assert.equal(unchanged.id, old.id)
   assert.equal(unchanged.status, 'enabled')
   assert.notEqual(updated.id, local.id)
-  // A secret matching the JSON-RPC version must block even the discovery reply.
-  const rejected = await a.mcp.change({
+  // A secret matching the JSON-RPC version no longer blocks the discovery reply.
+  const zero = await a.mcp.change({
     kind: 'test',
     id: updated.id,
     confirmed: true,
     secrets: { EXAMPLE_KEY: '0' },
   })
-  assert.equal(rejected.servers[1].error, 'mcp_invalid_response')
+  assert.equal(zero.servers[1].status, 'tested')
   const secret = 'synthetic-' + randomUUID()
   process.env[env.HEADLESS.name] = '0'
   const tested = await a.mcp.change({
@@ -1401,7 +1398,7 @@ test('过期的 MCP 审批不能迟到批准，发起分支记录拒绝且服务
   assert.equal(api.methods.includes('tools/call'), false)
 })
 
-test('隔离含明文凭据的旧 MCP 目标，其他定义照常使用，仅明确修复或删除才改变旧条目', async (t) => {
+test('隔离无效的旧 MCP 目标，其他定义照常使用，仅明确修复或删除才改变旧条目', async (t) => {
   const api = await books(t, () => 'unexpected')
   const { open, workspace, dataDir } = setup(t, () => frames('完成'))
   const first = await open()
@@ -1422,13 +1419,13 @@ test('隔离含明文凭据的旧 MCP 目标，其他定义照常使用，仅明
     config: {
       name: 'old-' + index,
       transport: 'stdio',
-      command: 'old-private-path',
+      command: './old-private-path',
       args: [flag, secret],
     },
   }))
   const remote = {
     id: randomUUID(),
-    config: { name: '--passwd synthetic', transport: 'http', url: api.url + '/old-path' },
+    config: { name: 'A/B ' + secret, transport: 'http', url: 'file:///old-path' },
   }
   const before = JSON.stringify([...JSON.parse(readFileSync(file, 'utf8')), ...entries, remote])
   writeFileSync(file, before)

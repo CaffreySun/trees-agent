@@ -66,11 +66,8 @@ const en = {
     'No complete reply within 30 seconds. Check the service or lower the reasoning level.',
   'error.probe_empty': 'The service returned no text. Check that the model supports chat.',
   'error.invalid_keyless': 'Keyless access can’t include a key, preset or credential reference.',
-  'error.credential_in_profile':
-    'The key appears in public fields. Check the service address, name and model ID.',
   'error.invalid_credential': 'The key format is invalid. Remove spaces and line breaks.',
   'error.invalid_connection': 'Check the connection name, model ID and reasoning protocol.',
-  'error.credential_scope': 'A key can only be reused for the full address of its original service.',
   'error.invalid_preset':
     'The model isn’t in the current service catalog, or the address doesn’t match the preset.',
   'error.unsupported_thinking': 'This model doesn’t support the chosen reasoning level. Choose another.',
@@ -273,10 +270,8 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.probe_timeout': '30 秒内没有收到完整回复，请核对服务或降低思考等级。',
   'error.probe_empty': '服务没有返回文字。请核对模型是否支持对话。',
   'error.invalid_keyless': '免密连接不能同时提供密钥、预设或凭据引用。',
-  'error.credential_in_profile': '密钥出现在公开字段中，请核对服务地址、名称和模型标识。',
   'error.invalid_credential': '密钥格式有误，请去掉空格和换行。',
   'error.invalid_connection': '请检查连接名称、模型标识和思考协议。',
-  'error.credential_scope': '同一密钥只能绑定到原服务的完整地址。',
   'error.invalid_preset': '模型不在当前服务目录中，或服务地址与预设不一致。',
   'error.unsupported_thinking': '此模型不支持所选思考等级，请重新选择。',
   'error.no_credentials': '连接缺少密钥，请在设置中补充。',

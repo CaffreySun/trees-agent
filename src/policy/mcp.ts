@@ -6,13 +6,12 @@ export function unsafeMcpKey(key: string) {
 }
 
 export function mcpEndpoint(value: string): boolean {
-  // Parsing a URL drops empty userinfo and normalizes extra slashes.
+  // Parsing a URL normalizes extra slashes, so reject them before parsing.
   return (
     value.length <= 2048 &&
-    /^https?:\/\/[^/@?#\s]+(?=[/?#]|$)/i.test(value) &&
+    /^https?:\/\/[^/?#\s]+(?=[/?#]|$)/i.test(value) &&
     !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value) &&
     !value.includes('${') &&
-    !sensitiveArgument(value) &&
     !!modelEndpoint(value)
   )
 }
@@ -21,7 +20,6 @@ export function mcpName(value: string): boolean {
   return (
     value === value.trim() &&
     !unsafeMcpKey(value) &&
-    !sensitiveArgument(value) &&
     !/\p{Default_Ignorable_Code_Point}/u.test(value) &&
     /^[\p{L}\p{N}_. -]{1,48}$/u.test(value.normalize())
   )
@@ -75,8 +73,7 @@ function plain(value: unknown, limit: number): value is string {
     typeof value === 'string' &&
     value.length <= limit &&
     !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) &&
-    !value.includes('${') &&
-    !sensitiveArgument(value)
+    !value.includes('${')
   )
 }
 
@@ -92,17 +89,9 @@ function variable(key: unknown): key is string {
   return typeof key === 'string' && /^[A-Za-z_][A-Za-z_0-9]{0,127}$/.test(key) && !unsafeMcpKey(key)
 }
 
-// The child can receive application data. It cannot change how Trees locates
-// programs, set loader hooks, or opt back into a user's profile and npm config.
+// The user chooses the child environment. Only require a plain variable name.
 export function mcpEnvKey(key: string) {
-  if (/^NODE_ENV$/i.test(key)) return true
-  return (
-    variable(key) &&
-    !/^(?:path|pathext|systemroot|windir|systemdrive|comspec|shell|home|userprofile|homedrive|homepath|logonserver|username|userdomain|appdata|localappdata|tmpdir|tmp|temp|bash_env|env|ifs|cdpath|psmodulepath|pythonpath|pythonhome|pythonstartup|rubyopt|rubylib|perl5opt|perl5lib|java_tool_options|jdk_java_options|_java_options)$/i.test(
-      key,
-    ) &&
-    !/^(?:node_|npm_|npx_|ld_|dyld_|electron_|xdg_)/i.test(key)
-  )
+  return variable(key)
 }
 
 export function mcpHeaderName(key: string): boolean {
@@ -117,17 +106,23 @@ export function mcpHeaderName(key: string): boolean {
   )
 }
 
-export function sensitiveMcpField(key: string) {
-  return /token|secret|auth|password|passphrase|passwd|cookie|credential|signature|session|private[-_]?key|api[-_]?key|access[-_]?key|(?:^|[-_])(?:key|pat|pwd|pass)(?:$|[-_])/i.test(
-    key,
-  )
-}
-
 function reference(value: unknown): value is McpReference {
   return (
     mcpRecord(value) &&
     ((value.kind === 'secret' && only(value, ['kind'])) ||
       (value.kind === 'env' && only(value, ['kind', 'name']) && variable(value.name)))
+  )
+}
+
+function bearerReference(value: unknown): value is McpReference {
+  return (
+    reference(value) ||
+    (mcpRecord(value) &&
+      only(value, ['kind', 'value']) &&
+      value.kind === 'literal' &&
+      typeof value.value === 'string' &&
+      value.value.length <= 8192 &&
+      /^[\w.~+/-]+=*$/.test(value.value))
   )
 }
 
@@ -144,7 +139,6 @@ function fields(input: unknown, http: boolean) {
       (mcpRecord(field) &&
         only(field, ['kind', 'value']) &&
         field.kind === 'literal' &&
-        !sensitiveMcpField(key) &&
         plain(field.value, 2048) &&
         (!http || (/^[ -~]+$/.test(field.value) && field.value.trim() === field.value)))
     )
@@ -175,7 +169,7 @@ export function isMcpConfig(value: unknown): value is McpConfig {
       typeof value.url === 'string' &&
       mcpEndpoint(value.url) &&
       (value.legacySse === undefined || value.legacySse === true) &&
-      (value.bearer === undefined || reference(value.bearer)) &&
+      (value.bearer === undefined || bearerReference(value.bearer)) &&
       fields(value.headers, true)
     )
   }

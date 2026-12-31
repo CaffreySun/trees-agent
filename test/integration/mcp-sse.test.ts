@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http'
 import { type TestContext, test } from 'node:test'
-import { TreesError } from '../../src/core/ledger.ts'
 import { connectMcp } from '../../src/sdk/mcp-client.ts'
 import { SseTransport } from '../../src/sdk/mcp-transport-sse.ts'
 import { type Request, reply, tool } from '../support/mcp-client-server.ts'
@@ -166,33 +165,35 @@ test('旧式 SSE 丢弃取消后的迟到回执，独立请求继续完成', asy
   )
 })
 
-test('旧式 SSE 在交付前拦截会话号、令牌、敏感头和运行时凭据', async (t) => {
+test('旧式 SSE 照常交付包含会话号、令牌和敏感头的回执', async (t) => {
   for (const value of [session, token, secret]) {
     const api = await legacy(t)
-    let delivered = 0
-    api.transport.onmessage = () => {
-      delivered++
-    }
+    const received: unknown[] = []
+    api.transport.onmessage = (m) => received.push(m)
     await api.transport.start()
     await api.transport.send(message(1))
-    api.send(reply(message(1), { contents: [{ [value]: 'echo' }] }, true))
-    await api.closed
-    assert.equal(delivered, 0)
-    assert.equal(api.transport.failure?.code, 'mcp_invalid_response')
+    const response = reply(message(1), { contents: [{ [value]: 'echo' }] }, true)
+    api.send(response)
+    await t.waitFor(() => assert.deepEqual(received, [response]))
+    await api.transport.close()
   }
+})
+
+test('旧式 SSE 地址里的账号密码改为 Basic 授权头', async (t) => {
   const api = await legacy(t)
-  const checked = new SseTransport(api.url, {
-    checkEcho(message) {
-      if (message && typeof message === 'object' && 'result' in message)
-        throw new TreesError('mcp_invalid_response')
-    },
-  })
-  t.after(() => checked.close())
-  await checked.start()
-  await checked.send(message(2))
-  api.send(reply(message(2), { messages: [] }, true))
-  await api.closed
-  assert.equal(checked.failure?.code, 'mcp_invalid_response')
+  const url = new URL(api.url)
+  url.username = 'sse-user'
+  url.password = 'sse-pass'
+  const transport = new SseTransport(url.href)
+  t.after(() => transport.close())
+  await transport.start()
+  await transport.send(message(1))
+  const expected = 'Basic ' + Buffer.from('sse-user:sse-pass').toString('base64')
+  const requests = api.log.filter(
+    (entry) => entry.method === 'GET' || entry.rpc?.method === 'tools/call',
+  )
+  assert.ok(requests.length >= 2)
+  for (const entry of requests) assert.equal(entry.headers.authorization, expected)
 })
 
 test('旧式 SSE 即使先收到流式回执也要核对 POST，401、跳转、421 都只送达一次', async (t) => {

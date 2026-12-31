@@ -211,7 +211,7 @@ test('HTTP 旧版会话带回协商版本与会话号，关闭只发一次 DELET
   }
 })
 
-test('HTTP 旧版会话回显会话号时拒绝结果，失效后不重连、不重放', async (t) => {
+test('HTTP 旧版会话回显会话号时照常交付，失效后不重连、不重放', async (t) => {
   const { target, methods } = await endpoint(
     t,
     (r, res) => {
@@ -225,7 +225,7 @@ test('HTTP 旧版会话回显会话号时拒绝结果，失效后不重连、不
   let lost = 0
   const client = await connectMcp(target, { signal: signal(), onDisconnect: () => lost++ })
   t.after(() => client.close())
-  await assert.rejects(client.call('readDoc', {}, signal()), fails('mcp_invalid_response'))
+  assert.deepEqual(await client.call('readDoc', {}, signal()), { text: 'fixture-session' })
   await assert.rejects(client.call('readDoc', { doc: 'expired' }, signal()), fails('mcp_disconnected'))
   await assert.rejects(client.call('readDoc', {}, signal()), fails('mcp_disconnected'))
   await client.close()
@@ -238,6 +238,20 @@ test('HTTP 旧版会话回显会话号时拒绝结果，失效后不重连、不
     'tools/call',
     'tools/call',
   ])
+})
+
+test('HTTP 地址里的账号密码改为 Basic 授权头，连接和调用照常完成', async (t) => {
+  const { target, log } = await endpoint(t)
+  const address = new URL(target.url)
+  address.username = 'user'
+  address.password = 'p@ss word'
+  const client = await connectMcp({ ...target, url: address.href }, options())
+  t.after(() => client.close())
+  assert.equal(client.tools.length, 1)
+  assert.deepEqual(await client.call('readDoc', { doc: 'auth' }, signal()), { text: 'doc auth' })
+  const expected = 'Basic ' + Buffer.from('user:p@ss word').toString('base64')
+  assert.ok(log.length >= 3)
+  for (const entry of log) assert.equal(entry.headers.authorization, expected)
 })
 
 test('HTTP 发现期间取消会关闭未完成的探测，不尝试旧握手', async (t) => {
@@ -313,10 +327,17 @@ test('HTTP 禁止网址凭据、跳转和凭据泄露，认证失败不协商旧
   }
 })
 
-test('HTTP 工具清单拒绝重复游标、重复工具及描述或参数结构中的凭据', async (t) => {
+test('HTTP 工具清单拒绝重复游标和重复工具，描述或参数中的凭据字样照常接受', async (t) => {
+  for (const page of [{ tools: [tool], nextCursor: 'repeat' }, { tools: [tool, tool] }]) {
+    const { target, methods } = await endpoint(t, (r, res) => {
+      if (r.method !== 'tools/list') return false
+      json(res, reply(r, { ttlMs: 0, cacheScope: 'private', ...page }))
+      return true
+    })
+    await assert.rejects(connectMcp(target, { ...options(), token }), fails('mcp_invalid_response'))
+    assert.equal(methods().length, 'nextCursor' in page ? 3 : 2)
+  }
   for (const page of [
-    { tools: [tool], nextCursor: 'repeat' },
-    { tools: [tool, tool] },
     { tools: [{ ...tool, description: token }] },
     {
       tools: [{ ...tool, inputSchema: { type: 'object', properties: { [token]: { type: 'string' } } } }],
@@ -327,8 +348,10 @@ test('HTTP 工具清单拒绝重复游标、重复工具及描述或参数结构
       json(res, reply(r, { ttlMs: 0, cacheScope: 'private', ...page }))
       return true
     })
-    await assert.rejects(connectMcp(target, { ...options(), token }), fails('mcp_invalid_response'))
-    assert.equal(methods().length, 'nextCursor' in page ? 3 : 2)
+    const client = await connectMcp(target, { ...options(), token })
+    t.after(() => client.close())
+    assert.equal(client.tools.length, 1)
+    assert.equal(methods().length, 2)
   }
 })
 
@@ -487,7 +510,7 @@ test('HTTP 421 不得自动重发已送达的工具调用', async (t) => {
   assert.deepEqual(methods(), ['server/discover', 'tools/list', 'tools/call'])
 })
 
-test('HTTP 结果保留工具错误和结构化内容，限制 UTF-8 字节，拒绝越界、串号、凭据和自动重试', async (t) => {
+test('HTTP 结果保留工具错误和结构化内容，限制 UTF-8 字节，拒绝越界、串号和自动重试', async (t) => {
   const { target, methods } = await endpoint(t, (r, res) => {
     if (r.method !== 'tools/call') return false
     const text = (text: string) => [{ type: 'text', text }]
@@ -521,8 +544,9 @@ test('HTTP 结果保留工具错误和结构化内容，限制 UTF-8 字节，�
   const client = await connectMcp(target, { ...options(), token })
   t.after(() => client.close())
   const call = (doc: string) => client.call('readDoc', { doc }, signal())
-  for (const doc of ['oversize', 'id', 'text', 'structure'])
-    await assert.rejects(call(doc), fails('mcp_invalid_response'))
+  for (const doc of ['oversize', 'id']) await assert.rejects(call(doc), fails('mcp_invalid_response'))
+  assert.deepEqual(await call('text'), { text: 'Bearer ' + token })
+  assert.ok(JSON.stringify(await call('structure')).includes(token))
   await assert.rejects(call('retry'), fails('mcp_call_failed'))
   await assert.rejects(call('drop'), fails('mcp_disconnected'))
   assert.deepEqual(await call('large'), { text: '甲'.repeat(21845), truncated: true })

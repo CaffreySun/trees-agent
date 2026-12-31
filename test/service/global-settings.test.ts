@@ -245,7 +245,7 @@ test('全局只读取本数据目录的既有定义，隔离旧明文凭据，�
   const unsafe = {
     name: 'legacy',
     transport: 'stdio',
-    command: 'private',
+    command: './private',
     args: ['--token', 'synthetic'],
   }
   const original = JSON.stringify([{ id, config: unsafe }])
@@ -340,8 +340,7 @@ test('保存全局本地命令需要确认且不执行，项目侧只读和命�
   assert.ok(global)
   for (const invalid of [
     { ...add, confirmed: false },
-    { ...add, config: { ...config, args: ['--token', 'synthetic'] } },
-    { ...add, config: { ...config, env: { API_KEY: { kind: 'literal', value: 'synthetic' } } } },
+    { ...add, config: { ...config, env: { 'A=B': { kind: 'literal', value: 'synthetic' } } } },
   ])
     assert.deepEqual(await (await call('global/mcp', invalid, global)).json(), {
       code: 'invalid_mcp_config',

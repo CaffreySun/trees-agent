@@ -53,16 +53,6 @@ export function secret(value?: string) {
   requireThat(key.length <= 8192 && /^[!-~]+$/.test(key), 'invalid_credential')
   return key
 }
-export function containsCredential(value: string, key: string) {
-  // Local gateways sometimes require a short placeholder shared by many valid model IDs.
-  if (key.length < 8) return value === key || value === encodeURIComponent(key)
-  return value.includes(key) || value.includes(encodeURIComponent(key))
-}
-function checkPublic(p: PublicProfile, key: string) {
-  if (key.length < 8) return
-  for (const value of [p.baseUrl, p.id, p.provider, p.model])
-    requireThat(!containsCredential(value, key), 'credential_in_profile')
-}
 function reference() {
   return 'TREES_KEY_' + id().replaceAll('-', '')
 }
@@ -77,23 +67,26 @@ export async function loadModels(saved: unknown, options: Omit<Configuration, 'w
   const supplied = new Set(options.connections?.map((p) => p.id))
   const members = (ref: string) => [...groups].filter(([, group]) => group === ref).map(([key]) => key)
   function bind(profile: PublicProfile, apiKey: string, ref: string) {
-    checkPublic(profile, apiKey)
     const { id: key, ...data } = profile
     models.set(key, { ...data, apiKey })
     groups.set(key, ref)
   }
   const resolved = new Map<string, string | undefined>()
-  async function resolveKey(profile: Profile) {
+  async function resolveKey(profile: Profile, explicitFirst = false) {
     if (options.trusted !== true) return
-    if (profile.apiKey) return secret(profile.apiKey)
+    if (explicitFirst && profile.apiKey) return secret(profile.apiKey)
     const ref = profile.credentialRef
-    if (!ref) return
-    if (!resolved.has(ref)) resolved.set(ref, await options.credentials?.(ref))
-    const key = resolved.get(ref)
-    return key ? secret(key) : undefined
+    if (ref) {
+      if (!resolved.has(ref)) resolved.set(ref, await options.credentials?.(ref))
+      const key = resolved.get(ref)
+      if (key) return secret(key)
+    }
+    if (profile.apiKey) return secret(profile.apiKey)
   }
   for (const { profile, override } of plan) {
-    const preferred = override && (await resolveKey(override))
+    // Startup profiles keep their explicit key. A matching TREES_KEY_* entry
+    // overrides a key saved in settings, and a saved key fills the gap otherwise.
+    const preferred = override && (await resolveKey(override, true))
     const key = preferred ?? (await resolveKey(profile))
     bind(describe(profile), key ?? '', profile.credentialRef ?? reference())
   }
@@ -134,7 +127,11 @@ export async function loadModels(saved: unknown, options: Omit<Configuration, 'w
       }
     })
   }
-  function update(key: string, apiKey?: string) {
+  function update(
+    key: string,
+    apiKey?: string,
+    save?: (ids: string[], apiKey: string | undefined) => void,
+  ) {
     const group = groups.get(key)
     requireThat(group, 'unknown_model')
     const value = apiKey === undefined ? '' : secret(apiKey)
@@ -142,8 +139,9 @@ export async function loadModels(saved: unknown, options: Omit<Configuration, 'w
     for (const k of keys) {
       const current = connection(k)
       requireThat(!current.keyless, 'invalid_keyless')
-      checkPublic({ id: k, ...current }, value)
     }
+    // Persist first so a failed write never leaves a key that exists only in memory.
+    save?.(keys, value || undefined)
     for (const k of keys) models.set(k, { ...connection(k), apiKey: value })
   }
   function edit(input: ModelEdit, save: (before: PublicProfile, after: PublicProfile) => void) {
@@ -171,16 +169,12 @@ export async function loadModels(saved: unknown, options: Omit<Configuration, 'w
     const ids = new Set<string>()
     const ready = profiles.map((p) => {
       validateProfile(p)
-      checkPublic(p, value)
       resolveModel(p)
       requireThat(!ids.has(p.id) && !models.has(p.id), 'connection_exists')
       ids.add(p.id)
-      const profile = describe(p)
-      // URL normalization can expose a key that was absent from the raw text.
-      if (profile.baseUrl !== p.baseUrl) checkPublic(profile, value)
-      return profile
+      return describe(p)
     })
-    if (remember) save(ready.map((p) => (p.keyless ? p : { ...p, credentialRef: group })))
+    if (remember) save(ready.map((p) => (p.keyless ? p : { ...p, apiKey: value, credentialRef: group })))
     for (const p of ready) {
       if (!remember) temporary.add(p.id)
       // Keyless profiles have no shared credential reference when loaded from disk.

@@ -11,6 +11,7 @@ import { declarations, executeTurn } from '../core/turn.ts'
 import { translate } from '../i18n/index.ts'
 import type { Locale } from '../i18n/types.ts'
 import type { Connection } from '../policy/connections.ts'
+import { endpointAuth } from '../policy/endpoint-credentials.ts'
 import type { RetrySettings } from '../policy/retry.ts'
 import { continuation } from './continuation.ts'
 import { limiter } from './limits.ts'
@@ -74,8 +75,11 @@ function connect(options: PiOptions, id: string, thinking?: Thinking, estimate =
     if (model.api === 'anthropic-messages') headers.set('x-api-key', c.apiKey)
     else if (model.api === 'google-generative-ai') headers.set('x-goog-api-key', c.apiKey)
     else if (!c.keyless) headers.set('authorization', 'Bearer ' + c.apiKey)
+    // Credentials placed in the address are sent as Basic auth for every protocol.
+    const target = endpointAuth(String(url))
+    if (target.authorization) headers.set('authorization', target.authorization)
     const response = await transport
-      .request(url, {
+      .request(target.url, {
         method: 'POST',
         body: init.body,
         signal: init.signal,

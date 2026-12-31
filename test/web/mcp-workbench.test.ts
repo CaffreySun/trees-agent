@@ -357,7 +357,11 @@ test('远程编辑保留旧式 SSE、普通值和变量引用，密钥只在确�
   await p.getByLabel('请求头名称').fill('MCP_SESSION_ID')
   assert.ok(await button(p, '保存更改').isDisabled())
   await p.getByLabel('请求头名称').fill('CONTEXT7_API_KEY')
-  assert.ok(await p.getByLabel('值的来源').locator('option[value="literal"]').isDisabled())
+  assert.equal(await p.getByLabel('值的来源').locator('option[value="literal"]').isDisabled(), false)
+  await p.getByLabel('值的来源').selectOption('literal')
+  await p.getByLabel('明文值').fill('synthetic-visible-value')
+  await p.getByText('明文会保存到定义文件，可能被提交到 git。').waitFor()
+  await p.getByLabel('值的来源').selectOption('secret')
   await click(p, '添加请求头')
   await p.getByLabel('请求头名称').last().fill('X-Channel')
   await p.getByLabel('值的来源').last().selectOption('literal')
@@ -521,34 +525,35 @@ test('OAuth 发现和回调失败后可在同一弹窗显式重试，退出后�
   assert.ok(await p.getByRole('region', { name: '示例图书馆' }).evaluate((el) => el.matches(':focus')))
 })
 
-test('真实导入的敏感请求头只在连接时提供，解锁和忘记后焦点回到服务', async (t) => {
+test('真实导入的明文请求头原样保留，秘密槽在连接时提供，解锁和忘记后焦点回到服务', async (t) => {
   const service = await endpoint(t)
   const { window, app } = await bench(t, undefined, { projectAccess: 'trusted' })
   const p = await window(1180)
   const key = 'synthetic-example-only'
+  const secret = 'synthetic-secret-entry'
   const passphrase = 'synthetic-passphrase'
-  const source = { url: service.target.url, headers: { CONTEXT7_API_KEY: key } }
+  const source = {
+    url: service.target.url,
+    headers: { CONTEXT7_API_KEY: key, 'X-Secret': '$' + '{input:token}' },
+  }
   await globalSettings(p)
   await click(p, '导入配置')
   await p.getByLabel(/粘贴配置/).fill(JSON.stringify({ mcpServers: { 资料库: source } }))
   await click(p, '预览')
   await p.getByRole('checkbox', { name: /导入.*资料库/ }).check()
-  await noEcho(p, key)
+  assert.ok((await dialog(p, '导入配置').innerText()).includes(key))
   await submit(p, '导入配置', '导入 1 项')
   assert.equal(service.log.length, 0)
   await click(p, '导出配置')
   await click(p, '预览')
   const output = await dialog(p, '导出配置').locator('pre').innerText()
-  assert.equal(
-    JSON.parse(output).mcpServers.资料库.headers.CONTEXT7_API_KEY,
-    '$' + '{TREES_MCP_SECRET_1}',
-  )
-  await noEcho(p, key)
+  assert.equal(JSON.parse(output).mcpServers.资料库.headers.CONTEXT7_API_KEY, key)
+  assert.equal(JSON.parse(output).mcpServers.资料库.headers['X-Secret'], '$' + '{TREES_MCP_SECRET_1}')
   await p.keyboard.press('Escape')
   await p.keyboard.press('Escape')
   await settings(p)
   await click(p, '测试连接')
-  await p.getByLabel(/填写 CONTEXT7_API_KEY/).fill(key)
+  await p.getByLabel(/填写 X-Secret/).fill(secret)
   await p.getByLabel(/加密记住凭据/).check()
   await p.getByLabel(/加密口令/).fill(passphrase)
   await click(p, '确认测试')
@@ -557,7 +562,9 @@ test('真实导入的敏感请求头只在连接时提供，解锁和忘记后�
   await click(p, '确认启用')
   await p.getByText('已启用', { exact: true }).waitFor()
   assert.deepEqual(service.methods(), ['server/discover', 'tools/list', 'server/discover', 'tools/list'])
-  assert.ok(service.log.every((r) => r.headers.context7_api_key === key))
+  assert.ok(
+    service.log.every((r) => r.headers.context7_api_key === key && r.headers['x-secret'] === secret),
+  )
   await p.setViewportSize({ width: 320, height: 710 })
   const search = p.getByRole('searchbox', { name: '搜索服务或工具' })
   await search.fill('readDoc')
@@ -575,7 +582,7 @@ test('真实导入的敏感请求头只在连接时提供，解锁和忘记后�
   await submit(p, '忘记凭据')
   assert.equal(app.mcp.view().servers[0].auth?.remembered, undefined)
   assert.ok(await card.evaluate((el) => el.matches(':focus')))
-  await noEcho(p, key, passphrase)
+  await noEcho(p, secret, passphrase)
 })
 
 test('隔离旧配置只允许重新填写或移除，导入替换和导出都不包含原条目', async (t) => {
@@ -587,14 +594,19 @@ test('隔离旧配置只允许重新填写或移除，导入替换和导出都�
   const flags = ['--private-key', '--secret-access-key', '--secret-key', '--access-key', '--passwd']
   const legacy = flags.map((flag, i) => ({
     id: randomUUID(),
-    config: { name: '旧资料 ' + (i + 1), transport: 'stdio', command, args: [flag, secret] },
+    config: {
+      name: '旧资料 ' + (i + 1),
+      transport: 'stdio',
+      command: './' + command,
+      args: [flag, secret],
+    },
   }))
   const unsafeName = {
     id: randomUUID(),
     config: {
-      name: '--passwd synthetic',
+      name: 'A/B ' + secret,
       transport: 'http',
-      url: service.target.url + '/hidden-old-path',
+      url: 'file:///hidden-old-path',
     },
   }
   const safe = { id: randomUUID(), config: { name: '正常资料', ...service.target } }
@@ -636,7 +648,9 @@ test('隔离旧配置只允许重新填写或移除，导入替换和导出都�
   const mcpServers = {
     '旧资料 1': entry,
     新资料: entry,
-    ...Object.fromEntries(legacy.map(({ config }, i) => ['参数 ' + i, { command, args: config.args }])),
+    ...Object.fromEntries(
+      legacy.map(({ config }, i) => ['参数 ' + i, { command: config.command, args: config.args }]),
+    ),
   }
   await p.getByLabel(/粘贴配置/).fill(JSON.stringify({ mcpServers }))
   await click(p, '预览')

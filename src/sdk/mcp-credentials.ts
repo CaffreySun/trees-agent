@@ -1,7 +1,6 @@
 import { requireThat, TreesError } from '../core/ledger.ts'
-import { sensitiveMcpField } from '../policy/mcp.ts'
 import type { McpAuthView, McpCredentials, McpReference } from '../protocol/mcp.ts'
-import { echoGuard, validHeaders, validToken } from './mcp-http-auth.ts'
+import { validHeaders, validToken } from './mcp-http-auth.ts'
 import { login, type OAuthGrant, oauthFailure, renew, revoke, verifyGrant } from './mcp-oauth.ts'
 import type { McpBinding, McpCredentialStore, McpRuntime } from './mcp-runtime.ts'
 import { bindingKey, credentialFiles, eraseDefinition, type Vault } from './mcp-vault.ts'
@@ -28,46 +27,25 @@ type State = {
   busy?: boolean
 }
 
-// A switch like "0" occurs in every JSON-RPC version. Only exempt known
-// stdio settings with ordinary values, never secrets aliased to those names.
-function ordinarySetting(key: string, value: string) {
-  if (/^(?:HEADLESS|DEBUG|VERBOSE|CI|NO_COLOR|FORCE_COLOR)$/i.test(key))
-    return /^(?:0|1|true|false)$/i.test(value)
-  return (
-    /^(?:LANG|LANGUAGE|LOCALE|LC_ALL|LC_MESSAGES)$/i.test(key) &&
-    /^(?:C|POSIX|[a-z]{2,3}(?:[-_][a-z]{2})?)(?:\.UTF-?8)?$/i.test(value)
-  )
-}
-
 function fields({ config }: McpBinding, input: McpCredentials, state: State) {
   const stored = state.vault?.records.fields
   const secrets = { ...stored?.secrets, ...input.secrets }
   const declared = config.transport === 'stdio' ? config.env : config.headers
   const resolved: Record<string, string> = Object.create(null)
-  const guard = echoGuard()
-  function read(ref: McpReference, value?: string, key?: string) {
+  function read(ref: McpReference, value?: string) {
+    if (ref.kind === 'literal') return ref.value
     if (ref.kind === 'env')
       value = Object.hasOwn(process.env, ref.name) ? process.env[ref.name] : undefined
     requireThat(value && value.length <= 8192 && value.isWellFormed() && !value.includes('\0'), missing)
-    const ordinary =
-      config.transport === 'stdio' &&
-      key &&
-      ref.kind === 'env' &&
-      !sensitiveMcpField(ref.name) &&
-      ordinarySetting(key, value)
-    if (!ordinary) guard.add(value)
     return value
   }
   for (const key of Object.keys(secrets)) {
     requireThat(declared && Object.hasOwn(declared, key) && declared[key].kind === 'secret', invalid)
   }
   for (const [key, ref] of Object.entries(declared ?? {})) {
-    resolved[key] =
-      ref.kind === 'literal'
-        ? ref.value
-        : read(ref, Object.hasOwn(secrets, key) ? secrets[key] : undefined, key)
+    resolved[key] = read(ref, Object.hasOwn(secrets, key) ? secrets[key] : undefined)
   }
-  const runtime: McpRuntime = { checkEcho: guard.check }
+  const runtime: McpRuntime = {}
   const token = input.token ?? stored?.token
   if (config.transport === 'stdio') {
     requireThat(token === undefined, invalid)
@@ -80,10 +58,9 @@ function fields({ config }: McpBinding, input: McpCredentials, state: State) {
       runtime.token = validToken(read(config.bearer, token))
     } else if (token !== undefined) {
       runtime.token = validToken(token)
-      guard.add(runtime.token)
     }
   }
-  return { runtime, guard, values: { token, secrets } }
+  return { runtime, values: { token, secrets } }
 }
 
 export function mcpCredentials({
@@ -159,7 +136,7 @@ export function mcpCredentials({
       const { state, files, check, signal } = current(target, source)
       requireThat(state.vault || !files.remembered(), 'mcp_locked')
       requireThat(state.status?.status !== 'failed', 'mcp_oauth_failed')
-      const { runtime, values, guard } = fields(target, input, state)
+      const { runtime, values } = fields(target, input, state)
       if (state.grant) {
         requireThat(target.config.transport === 'http', invalid)
         state.busy = true
@@ -184,12 +161,6 @@ export function mcpCredentials({
       }
       if (state.grant) {
         const lifetime = state.lifetime.signal
-        const protect = (grant: OAuthGrant) => {
-          guard.add(grant.token)
-          guard.add(grant.refresh)
-          guard.add(grant.clientInformation.client_secret)
-        }
-        protect(state.grant)
         runtime.getToken = async (signal) => {
           function active() {
             requireThat(!lifetime.aborted && !signal.aborted, 'mcp_cancelled')
@@ -218,7 +189,6 @@ export function mcpCredentials({
             active()
             requireThat(next.expires === undefined || next.expires > Date.now(), 'mcp_auth_failed')
           }
-          protect(next)
           return next.token
         }
       }

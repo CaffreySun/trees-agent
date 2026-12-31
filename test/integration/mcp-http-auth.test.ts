@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/client'
-import { TreesError } from '../../src/core/ledger.ts'
 import { HttpTransport } from '../../src/sdk/mcp-transport-http.ts'
 import { endpoint, json, rejected, reply } from '../support/mcp-client-server.ts'
 
@@ -15,7 +14,7 @@ const request = (method: string, id = 1) => ({
     ...(method === 'resources/read' ? { uri: 'docs://示例' } : { name: '样例' }),
   },
 })
-test('HTTP 临时 Bearer 拦截资源正文、提示、模板键和错误中的凭据回显', async (t) => {
+test('HTTP 临时 Bearer 照常返回资源正文、提示、模板键和错误中的凭据回显', async (t) => {
   const { target } = await endpoint(t, (r, res) => {
     const message =
       r.method === 'resources/read'
@@ -36,14 +35,9 @@ test('HTTP 临时 Bearer 拦截资源正文、提示、模板键和错误中的�
   client.onmessage = () => {
     delivered++
   }
-  for (const method of ['resources/read', 'prompts/get', 'resources/templates/list', 'tools/call']) {
-    const outcome = await client.send(request(method)).then(
-      () => 'delivered',
-      (error) => (error instanceof TreesError ? error.code : 'unknown'),
-    )
-    assert.equal(outcome, method === 'tools/call' ? 'mcp_call_failed' : 'mcp_invalid_response')
-  }
-  assert.equal(delivered, 0)
+  for (const method of ['resources/read', 'prompts/get', 'resources/templates/list', 'tools/call'])
+    await client.send(request(method))
+  assert.equal(delivered, 4)
 })
 
 test('HTTP 按资源和提示原值编码名称头', async (t) => {

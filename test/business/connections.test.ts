@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { endpoint, planConnections, selectDefault } from '../../src/policy/connections.ts'
+import { endpointAuth } from '../../src/policy/endpoint-credentials.ts'
 import { customBaseUrl } from '../../src/policy/local-models.ts'
 
 const base = {
@@ -34,7 +35,7 @@ test('默认模型按项目、全局、宿主和已知连接依次选择，错�
   }
 })
 
-test('地址和模型同时匹配时才能共用连接，合并时保留保存的容量策略', () => {
+test('地址和模型同时匹配时才能共用连接，合并时保留保存的容量策略，保存项可带密钥', () => {
   const startup = {
     ...base,
     baseUrl: 'https://UNIT.invalid:443/v1/',
@@ -53,9 +54,9 @@ test('地址和模型同时匹配时才能共用连接，合并时保留保存�
     assert.throws(() => planConnections([base], [{ ...startup, ...mismatch }]), /connection_exists/)
   }
   assert.throws(() => planConnections([base, base], []), /connection_exists/)
-  assert.throws(
-    () => planConnections([{ ...base, apiKey: 'never-save' }], []),
-    /use_credential_reference/,
+  assert.equal(
+    planConnections([{ ...base, apiKey: 'stored-key', credentialRef: undefined }], [])[0].profile.apiKey,
+    'stored-key',
   )
   assert.throws(() => planConnections([{ ...base, provider: 3 }], []), /invalid_connection/)
   assert.throws(() => planConnections([{ ...base, contextWindow: 1024 }], []), /invalid_limit/)
@@ -92,6 +93,16 @@ test('模型服务地址只校验 HTTP(S) 格式，任意主机、端口和查�
     assert.throws(() => endpoint(url), /invalid_endpoint/)
 })
 
+test('地址里的账号密码改为 Basic 授权头，地址本身去掉账号并保留查询参数', () => {
+  assert.deepEqual(endpointAuth('https://user:p%40ss@gateway.example/v1?tenant=demo'), {
+    url: 'https://gateway.example/v1?tenant=demo',
+    authorization: 'Basic ' + Buffer.from('user:p@ss').toString('base64'),
+  })
+  assert.deepEqual(endpointAuth('http://127.0.0.1:11434/v1?tenant=demo'), {
+    url: 'http://127.0.0.1:11434/v1?tenant=demo',
+  })
+})
+
 test('自定义模型查询与配置使用相同的接口前缀，仅根地址补 v1', () => {
   assert.equal(customBaseUrl('http://127.0.0.1:3425'), 'http://127.0.0.1:3425/v1')
   assert.equal(customBaseUrl('https://MODEL.example:443/'), 'https://model.example/v1')
@@ -120,14 +131,14 @@ test('自定义模型查询与配置使用相同的接口前缀，仅根地址�
     assert.equal(customBaseUrl(url), undefined)
 })
 
-test('同一凭据引用只能绑定同一个服务和完整路径，避免跨目标复用或混淆协议', () => {
-  assert.throws(
-    () => planConnections([base, { ...base, id: 'y', baseUrl: base.baseUrl + '/other' }], []),
-    /credential_scope/,
+test('同一凭据引用可以在多个地址和预设间复用，同名连接仍须目标一致', () => {
+  assert.equal(
+    planConnections([base, { ...base, id: 'y', baseUrl: base.baseUrl + '/other' }], []).length,
+    2,
   )
-  assert.throws(
-    () => planConnections([base], [{ ...base, id: 'y', baseUrl: 'https://other.invalid/v1' }]),
-    /credential_scope/,
+  assert.equal(
+    planConnections([base], [{ ...base, id: 'y', baseUrl: 'https://other.invalid/v1' }]).length,
+    2,
   )
   assert.throws(() => planConnections([base], [{ ...base, preset: 'openai' }]), /connection_exists/)
   assert.equal(planConnections([base, { ...base, id: 'y', model: 'other' }], []).length, 2)

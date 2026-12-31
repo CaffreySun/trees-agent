@@ -78,7 +78,7 @@ export function ConfirmServer({
   const connect = kind === 'enable' || kind === 'test'
   const stored = server.auth?.remembered
   const oauth = server.auth?.oauth?.status === 'authorized'
-  const bearer = !local && !oauth && server.bearer?.kind !== 'env'
+  const bearer = !local && !oauth && server.bearer?.kind !== 'env' && server.bearer?.kind !== 'literal'
   const secrets = Object.entries((local ? server.env : server.headers) ?? {}).filter(
     ([, value]) => value.kind === 'secret',
   )

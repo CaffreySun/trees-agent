@@ -8,7 +8,6 @@ import {
   mcpNameKey,
   mcpRecord,
   sensitiveArgument,
-  sensitiveMcpField,
   unsafeMcpKey,
 } from '../policy/mcp.ts'
 import type {
@@ -136,12 +135,11 @@ function entry(name: string, row: unknown, format: McpFormat): McpImportItem {
     issue('variable', field)
     return { kind: 'env', name: source }
   }
-  function value(field: string, text: string, auth: boolean): McpFields[string] {
+  function value(field: string, text: string): McpFields[string] {
     const ref = variable.exec(text)
     if (ref) return fromEnv(field, ref[1])
     if (prompt.test(text)) return secret(field)
     if (substitution.test(text)) issue('variable', field, true)
-    if (auth || sensitiveMcpField(field) || sensitiveArgument(text)) return secret(field)
     return { kind: 'literal', value: text }
   }
   const seen = new Set<string>()
@@ -160,9 +158,8 @@ function entry(name: string, row: unknown, format: McpFormat): McpImportItem {
       // not just the raw token. Never change the scheme implicitly.
       const match = /^Bearer +(.+)$/i.exec(input)
       if (source || !match) return issue('unsupported', 'Authorization', true)
-      const token = value(field, match[1], true)
-      if (token.kind !== 'literal') bearer = token
-    } else fields[field] = source ? fromEnv(field, input) : value(field, input, false)
+      bearer = value(field, match[1])
+    } else fields[field] = source ? fromEnv(field, input) : value(field, input)
   }
   function addMap(field: string, input: unknown, source = false) {
     if (input === undefined) return
@@ -271,6 +268,7 @@ export function exportMcpConfigs(configs: McpConfig[], format: McpFormat): strin
   const inputs: { type: string; id: string; description: string; password: boolean }[] = []
   let count = 0
   function source(ref: McpReference) {
+    if (ref.kind === 'literal') return ref.value
     return ref.kind === 'secret' ? 'TREES_MCP_SECRET_' + ++count : ref.name
   }
   function render(field: McpFields[string]) {
@@ -301,7 +299,10 @@ export function exportMcpConfigs(configs: McpConfig[], format: McpFormat): strin
         if (codex && ref.kind !== 'literal') {
           // Codex forwards an environment variable under its original name.
           // It does not expand references inside an env string.
-          requireThat(ref.kind === 'secret' || ref.name === name, 'mcp_unsupported_content')
+          requireThat(
+            ref.kind === 'secret' || (ref.kind === 'env' && ref.name === name),
+            'mcp_unsupported_content',
+          )
           vars.push(name)
         } else values[name] = render(ref)
       }
@@ -315,7 +316,7 @@ export function exportMcpConfigs(configs: McpConfig[], format: McpFormat): strin
       const plain: Record<string, string> = Object.create(null)
       const refs: Record<string, string> = Object.create(null)
       if (bearer) {
-        if (codex) row.bearer_token_env_var = source(bearer)
+        if (codex && bearer.kind !== 'literal') row.bearer_token_env_var = source(bearer)
         else plain.Authorization = 'Bearer ' + render(bearer)
       }
       for (const [name, ref] of Object.entries(headers ?? {})) {

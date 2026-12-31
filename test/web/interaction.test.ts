@@ -654,7 +654,11 @@ test('已有网关显示参考窗口，可在输入框旁校准，保留草稿�
   const meter = page.getByRole('button', { name: /上下文已用/ })
   await meter.click()
   await page.getByText(/参考 OpenRouter/).waitFor()
-  assert.doesNotMatch(await page.locator('.context-usage .menu-body').innerText(), /%|网关实际|不含草稿/)
+  await page.getByText(/1,048,576 tokens/).waitFor()
+  assert.doesNotMatch(
+    await page.locator('.context-usage .menu-body').innerText(),
+    /%|网关实际|不含草稿|窗口大小未知/,
+  )
   await page.getByRole('tooltip').waitFor({ state: 'hidden' })
   await shot(page, 'composer-reference')
   await click(page, '设置上下文窗口')

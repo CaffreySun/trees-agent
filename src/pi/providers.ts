@@ -90,8 +90,9 @@ const presets: Preset[] = [
       ) as ChatModel[],
   },
 ]
-// For display only. An unconfigured gateway may impose a different limit.
-// Prefer a provider's own model ID to a routed alias with the same leaf.
+// Local estimate for usage display and capacity checks. An unconfigured gateway
+// may impose a different limit. Prefer a provider's own model ID to a routed
+// alias with the same leaf.
 const modelWindows = presets.flatMap(({ name, models }) =>
   models.map((model) => ({
     id: model.id.toLowerCase(),
@@ -175,16 +176,21 @@ export function resolveModel(c: Omit<Connection, 'apiKey'>, level?: Thinking) {
       ? undefined
       : (c.reasoning ?? (c.preset === undefined ? matchReasoning(c.model, catalog) : undefined))
   let model: ChatModel
+  // Capacity checks may borrow a local preset window for a custom model that
+  // has none configured. The reference stays out of model.contextWindow so
+  // provider requests and the public configured connection stay unchanged.
+  let window: number | undefined
   if (c.preset !== undefined) {
     const known = presets.find((p) => p.id === c.preset)?.models.find((m) => m.id === c.model)
     requireThat(known, 'invalid_preset')
     // The preset supplies the protocol and capabilities. Users may route this
     // model through a proxy and override reasoning, limits and capacity.
+    window = c.contextWindow ?? known.contextWindow
     model = {
       ...known,
       baseUrl,
       maxTokens: c.maxTokens,
-      contextWindow: c.contextWindow ?? known.contextWindow,
+      contextWindow: window,
     }
     if (c.reasoning === 'default') {
       model.reasoning = false
@@ -253,6 +259,7 @@ export function resolveModel(c: Omit<Connection, 'apiKey'>, level?: Thinking) {
         maxTokensField: 'max_tokens',
       },
     }
+    window = c.contextWindow ?? windowReference(c.model)?.window
   }
   let levels = supportedLevels(model)
   if (protocol) {
@@ -270,7 +277,7 @@ export function resolveModel(c: Omit<Connection, 'apiKey'>, level?: Thinking) {
   requireThat(selected === undefined || levels.includes(selected), 'unsupported_thinking')
   const reasoning: ThinkingLevel | undefined =
     selected === 'off' ? undefined : selected === 'on' ? 'high' : selected
-  return { model, levels, recommended, reasoning, protocol }
+  return { model, levels, recommended, reasoning, protocol, window }
 }
 export function stream(model: ChatModel, context: TranscriptContext, options: SimpleStreamOptions) {
   switch (model.api) {

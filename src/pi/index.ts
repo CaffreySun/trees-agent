@@ -39,7 +39,7 @@ function connect(options: PiOptions, id: string, thinking?: Thinking, estimate =
   const c = { ...options.connection(id) }
   if (c.keyless && (c.apiKey || c.preset)) throw new TreesError('invalid_keyless')
   if (!estimate && !c.apiKey && !c.keyless) throw new TreesError('no_credentials')
-  const { model, reasoning, recommended } = resolveModel(c, thinking)
+  const { model, reasoning, recommended, window } = resolveModel(c, thinking)
   const retries = attempts(estimate ? undefined : options.retry?.())
   let transport = responseGuard(options.fetch ?? fetch, options.responseLimits)
   let changed = false
@@ -96,6 +96,7 @@ function connect(options: PiOptions, id: string, thinking?: Thinking, estimate =
   }
   return {
     model,
+    window,
     level: thinking ?? recommended,
     problem: () => (changed ? 'settings_changed' : transport.problem()),
     published: retries.published,
@@ -183,18 +184,23 @@ function bindTools(tools: RuntimeTool[], schemas?: ToolDeclaration[]) {
   })
 }
 
-function estimate(model: ChatModel, messages: Message[], tools: ToolDeclaration[]) {
+function estimate(
+  model: ChatModel,
+  messages: Message[],
+  tools: ToolDeclaration[],
+  window = model.contextWindow || undefined,
+) {
   // Local input budget. Provider tokenization is still only estimated.
   const bytes = (x: unknown) => Buffer.byteLength(JSON.stringify(x), 'utf8')
   const ratio = 2.5
   const fixed = Math.ceil(bytes([messages[0], tools]) / ratio) + 96
   const input = bytes(messages.slice(1))
-  const limit = Math.floor((model.contextWindow - model.maxTokens - fixed) * ratio)
+  const limit = window === undefined ? undefined : Math.floor((window - model.maxTokens - fixed) * ratio)
   return {
     input: fixed + Math.ceil(input / ratio),
-    localBytes: model.contextWindow && limit > 0 ? { input, limit } : undefined,
+    localBytes: window && limit !== undefined && limit > 0 ? { input, limit } : undefined,
     fixed,
-    window: model.contextWindow || undefined,
+    window,
     reserve: model.maxTokens,
     exact: false,
   }
@@ -237,7 +243,7 @@ export function createPi(options: PiOptions) {
     defaultThinking: (model: string) => resolveModel(options.connection(model)).recommended,
     maxBatchBytes: (model: string) => options.connection(model).maxBatchBytes,
     measure(p: Projection) {
-      const { model, settings, level } = connect(options, p.model, p.thinking, true)
+      const { model, settings, level, window } = connect(options, p.model, p.thinking, true)
       const messages =
         p.purpose === 'task'
           ? transcript(
@@ -249,7 +255,7 @@ export function createPi(options: PiOptions) {
             )
           : materialMessages(p as Material)
       const tools = p.purpose === 'task' ? declarations(options.toolSchemas ?? []) : []
-      return estimate(model, messages, tools)
+      return estimate(model, messages, tools, window)
     },
     async probe(id: string, thinking: Thinking | undefined, stop: AbortSignal) {
       const { model, settings, problem } = connect(options, id, thinking)
@@ -292,7 +298,11 @@ export function createPi(options: PiOptions) {
       return answer
     },
     async execute(io: Turn) {
-      const { model, settings, problem, run, published } = connect(options, io.model, io.thinking)
+      const { model, settings, problem, run, published, window } = connect(
+        options,
+        io.model,
+        io.thinking,
+      )
       const round = replay.scopeFor(io, model, settings.apiKey)
       const messages = transcript(
         io,
@@ -318,8 +328,8 @@ export function createPi(options: PiOptions) {
           // The SDK exposes live registrations, and direct callers may supply
           // bindings only. Check the final request against the same budget.
           if (
-            model.contextWindow &&
-            estimate(model, messages, tools).input > model.contextWindow - model.maxTokens
+            window !== undefined &&
+            estimate(model, messages, tools, window).input > window - model.maxTokens
           )
             throw new TreesError('capacity_exceeded')
           initial.toolsAdded = tools

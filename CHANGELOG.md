@@ -2,6 +2,11 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Custom models without a configured context window now use a matching local preset's reference window for context usage, automatic omission, automatic compression and capacity limits while still showing the reference source; fields sent to providers stay unchanged. (#21)
+- 未填写上下文窗口的自定义模型在匹配到本地同名预设后，界面用量、自动省略、自动压缩和容量判断使用同一参考窗口并仍标明来源；发给服务商的请求字段保持不变。（#21）
+
 ## 0.4.13-preview.19 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.19`

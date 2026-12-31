@@ -90,7 +90,7 @@ const en = {
   'plugins.import': 'Import',
   'plugins.source': 'File, directory or npm package',
   'plugins.sourceHint':
-    'Enter an absolute path or an exact package version such as npm:example@1.2.3. Importing saves a copy without running installation scripts or activating the plugin.',
+    'Enter an absolute path, or an npm package with a version, tag or range such as npm:example@1.2.3 or npm:example@latest. Importing saves a copy without running installation scripts or activating the plugin.',
   'plugins.update': 'Update this plugin',
   'plugins.newHint': 'A separate import gets its own identity, permissions and data.',
   'plugins.updateHint':
@@ -216,7 +216,7 @@ const zhCN: Record<keyof typeof en, Message> = {
   'plugins.import': '导入',
   'plugins.source': '单文件、目录或 npm 包',
   'plugins.sourceHint':
-    '输入绝对路径或固定版本的 npm 包，例如 npm:example@1.2.3。导入仅保存副本，不运行安装脚本或启用插件。',
+    '输入绝对路径，或带版本、标签或范围的 npm 包，例如 npm:example@1.2.3 或 npm:example@latest。导入仅保存副本，不运行安装脚本或启用插件。',
   'plugins.update': '更新此插件',
   'plugins.newHint': '另行导入使用独立标识，不继承已有授权和数据。',
   'plugins.updateHint': '即使包名变化也会保留插件标识，各项目确认后才能换版。',

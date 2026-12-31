@@ -26,6 +26,7 @@ import {
   connectionScope,
   openConfiguration,
 } from './configuration.ts'
+import { warnLoosePermissions } from './data-permissions.ts'
 import { lifecycle } from './lifecycle.ts'
 import { projectMcp } from './mcp.ts'
 import { openProjectPlugins } from './plugin-host/index.ts'
@@ -111,13 +112,10 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   function checkFolder() {
     const info = statSync(folder, { bigint: true, throwIfNoEntry: false })
     requireThat(
-      info?.isDirectory() &&
-        info.dev === initialFolder.dev &&
-        info.ino === initialFolder.ino &&
-        (process.platform === 'win32' ||
-          ((info.mode & 0o022n) === 0n && info.uid === BigInt(process.getuid?.() ?? -1))),
+      info?.isDirectory() && info.dev === initialFolder.dev && info.ino === initialFolder.ino,
       'unsafe_data_directory',
     )
+    if (info) warnLoosePermissions(folder, Number(info.mode), Number(info.uid))
   }
   checkFolder()
   const catalog = openCatalog(data, workspaceId)
@@ -146,9 +144,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       'invalid_session_path',
     )
     checkFolder()
-    const path = join(folder, key)
-    requireThat(!existsSync(path) || realpathSync(path) === path, 'unsafe_session_directory')
-    return path
+    return join(folder, key)
   }
   function branches(key: string) {
     const live = summaries.get(key)

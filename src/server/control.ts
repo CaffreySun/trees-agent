@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import { dataDirectory } from '../sdk/configuration.ts'
+import { warnLoosePermissions } from '../sdk/data-permissions.ts'
 import { checkDatabases, openDatabase } from '../sqlite/index.ts'
 import { directoryName, projectSchema } from './projects.ts'
 import { parse } from './validate.ts'
@@ -95,13 +96,12 @@ export function localDirectory(dir: string, launch?: Launch) {
     const info = lstatSync(run)
     requireThat(
       info.isDirectory() &&
-        info.uid === process.getuid?.() &&
-        (info.mode & 0o077) === 0 &&
         info.ino === initial.ino &&
         info.dev === initial.dev &&
         realpathSync(run) === run,
       'unsafe_control_directory',
     )
+    warnLoosePermissions(run, info.mode, info.uid, 0o077)
   }
   verify()
   process.chdir(run)

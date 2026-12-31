@@ -1,4 +1,4 @@
-import { lstatSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
@@ -32,8 +32,8 @@ export function mcpPolicies(data: string, identity: string, check: () => void) {
   function read() {
     check()
     try {
-      return lstatSync(path, { throwIfNoEntry: false })
-        ? new TextDecoder('utf-8', { fatal: true }).decode(readRegular(path, maxBytes))
+      return statSync(path, { throwIfNoEntry: false })
+        ? new TextDecoder('utf-8', { fatal: true }).decode(readRegular(path, maxBytes, undefined, true))
         : '[]'
     } catch {
       throw new TreesError('invalid_mcp_config')

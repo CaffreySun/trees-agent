@@ -14,11 +14,10 @@ import { dirname, join, relative, resolve } from 'node:path'
 import type { Delivery, Saved } from '../core/index.ts'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
 import { skillLocation } from '../core/skills.ts'
-import { terminalLocale } from '../i18n/environment.ts'
-import { translate } from '../i18n/index.ts'
 import { checkedRetry, type Profile, selectDefault } from '../policy/connections.ts'
 import { customBaseUrl } from '../policy/local-models.ts'
 import { defaultRetry, type RetrySettings } from '../policy/retry.ts'
+import { warnLoosePermissions } from './data-permissions.ts'
 import {
   type CustomConnectionsRequest,
   loadModels,
@@ -133,7 +132,6 @@ export function dataDirectory(dir: string) {
   const expected = resolve(realpathSync.native(parent), relative(parent, dir))
   mkdirSync(expected, { recursive: true, mode: 0o700 })
   const initial = lstatSync(expected)
-  let warned = false
   const check = () => {
     const current = lstatSync(expected, { throwIfNoEntry: false })
     requireThat(current, 'unsafe_data_directory')
@@ -144,23 +142,16 @@ export function dataDirectory(dir: string) {
         realpathSync.native(dir) === expected,
       'unsafe_data_directory',
     )
-    if (
-      process.platform !== 'win32' &&
-      !warned &&
-      ((current.mode & 0o022) !== 0 || current.uid !== process.getuid?.())
-    ) {
-      warned = true
-      console.warn(translate(terminalLocale(), 'cli.warning.dataPermissions', { path: expected }))
-    }
+    warnLoosePermissions(expected, current.mode, current.uid)
   }
   check()
   return { data: expected, check }
 }
 
 const shellInstructions = [
-  'Run commands only for authorized tasks. Each bash call starts independently in the project directory. An effect_denied action was denied. Do not retry or bypass it.',
-  'Follow project conventions. For a missing command or wrong version, check command -v, then relevant installation paths and project directories such as .venv/bin or node_modules/.bin. Verify the source and version and use the specific path. Do not scan the whole disk, load shell startup scripts or ask the user to configure PATH.',
-  'Get user authorization before installing software or changing system settings. When a decision is needed, explain the reason, recommendation and impact plainly. Ask the user to sign in locally if required.',
+  'Run commands only for authorized tasks. Each bash call starts independently in the project directory. An effect_denied action was denied.',
+  'Follow project conventions. Commands start in the project root. For a missing command or wrong version, check command -v, then relevant installation paths and project directories such as .venv/bin or node_modules/.bin. Verify the source and version and use the specific path.',
+  'When you need the user to install something, change system settings or take another local action, explain the reason, recommendation and impact plainly. Ask the user to sign in locally if required.',
 ].join('\n')
 
 export async function openConfiguration(options: Configuration, profiles = connectionScope()) {

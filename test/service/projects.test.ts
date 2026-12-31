@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -25,7 +26,6 @@ import { capture, fixture, frames } from '../support/completions.ts'
 import { books } from '../support/mcp.ts'
 import { endpoint, json, reply, tool } from '../support/mcp-client-server.ts'
 import { credentials, provider } from '../support/mcp-oauth.ts'
-import { allowOtherReaders } from '../support/private-file.ts'
 
 test('空工作台能先配置全局模型和外观，不能借此访问文件、会话或修改项目', async (t) => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'trees-empty-')))
@@ -235,13 +235,20 @@ test('升级前保存工作台失败会保留原后台，重试时写入最后�
   const data = join(home, '.trees')
   const file = join(data, 'workbench.json')
   const before = readFileSync(file)
-  const restore = allowOtherReaders(file)
-  await assert.rejects(server.prepareUpgrade(), { code: 'workspace_busy' })
+  const backup = file + '.backup'
+  renameSync(file, backup)
+  mkdirSync(file)
+  try {
+    await assert.rejects(server.prepareUpgrade(), { code: 'workspace_busy' })
+    assert.equal(existsSync(file), true)
+    assert.equal((await server.desktop()).workbench?.unavailable, true)
+    const updated = await server.terminal(projectPath(b), 'locked')
+    assert.equal(updated.access, 'locked')
+  } finally {
+    rmSync(file, { recursive: true, force: true })
+    renameSync(backup, file)
+  }
   assert.deepEqual(readFileSync(file), before)
-  assert.equal((await server.desktop()).workbench?.unavailable, true)
-  const updated = await server.terminal(projectPath(b), 'locked')
-  assert.equal(updated.access, 'locked')
-  restore()
   await server.prepareUpgrade()
   assert.deepEqual(workbenchState(data, () => {}).read(), {
     projects: [

@@ -31,7 +31,7 @@ export function browserLogins(directory: string, verify: () => void) {
   if (info) {
     checkPrivateFile(file, info, 'unsafe_browser_logins')
     try {
-      state = schema.parse(JSON.parse(readRegular(file, 1024 * 1024, info).toString('utf8')))
+      state = schema.parse(JSON.parse(readRegular(file, 1024 * 1024, info, true).toString('utf8')))
     } catch {
       throw new TreesError('invalid_browser_logins')
     }

@@ -9,6 +9,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -313,7 +314,7 @@ test('下载缓存由宿主指定，固定版本可复用，安装区和运行�
   assert.equal(new Set(installs.map((x) => x.dir)).size, 3)
 })
 
-test('下载缓存拒绝指向其他目录的链接、非目录及与运行目录重叠的路径', async (t) => {
+test('下载缓存可位于项目内或为符号链接，拒绝非目录、相对路径与运行时改向', async (t) => {
   const cwd = workspace(t)
   const data = workspace(t)
   const root = join(data, 'mcp-npm-cache')
@@ -323,19 +324,36 @@ test('下载缓存拒绝指向其他目录的链接、非目录及与运行目�
   mkdirSync(root, { mode: 0o700 })
   symlinkSync(cwd, join(root, '_cacache'), type)
   const { installs } = installer(t)
-  for (const npmCache of [
-    link,
-    root,
-    join(data, 'info.mjs'),
-    join(link, 'subdir'),
-    join(cwd, 'cache'),
-    './relative',
-  ]) {
+  for (const npmCache of [link, root, join(cwd, 'cache')]) {
+    const before = installs.length
+    const transport = await prepareMcpStdio(
+      'npx',
+      ['@playwright/mcp@latest'],
+      { cwd, npmCache },
+      AbortSignal.timeout(5000),
+    )
+    await transport.close()
+    assert.equal(installs.length, before + 1)
+  }
+  const first = join(data, 'cache-a')
+  const second = join(data, 'cache-b')
+  const changing = join(data, 'changing-cache')
+  mkdirSync(first)
+  mkdirSync(second)
+  symlinkSync(first, changing, type)
+  const initial = await prepareMcpStdio(
+    'npx',
+    ['@playwright/mcp@latest'],
+    { cwd, npmCache: changing },
+    AbortSignal.timeout(5000),
+  )
+  await initial.close()
+  unlinkSync(changing)
+  symlinkSync(second, changing, type)
+  for (const npmCache of [join(data, 'info.mjs'), './relative', changing]) {
     await assert.rejects(
       prepareMcpStdio('npx', ['@playwright/mcp@latest'], { cwd, npmCache }, AbortSignal.timeout(5000)),
       failed,
     )
   }
-  assert.deepEqual(installs, [])
-  assert.deepEqual(readdirSync(cwd), ['info.mjs'])
 })

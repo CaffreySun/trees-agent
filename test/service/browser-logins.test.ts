@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
@@ -73,23 +73,27 @@ test('登录记录核对权限后文件被替换，不载入替代文件', (t) =
   })
 })
 
-test('登录记录不再私有时拒绝读取及覆盖，恢复权限后可重新登录', (t) => {
+test('登录记录权限放宽时提示但仍可读取和覆盖，保存后恢复私有权限', (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trees-login 文件-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const open = () => browserLogins(dir, () => {})
   const logins = open()
   logins.bind(12345)
   const file = join(dir, 'browser.json')
-  const before = readFileSync(file)
   const headers = { 'x-trees-browser': randomUUID() }
   const restore = allowOtherReaders(file)
-  assert.throws(open, { code: 'unsafe_browser_logins' })
-  assert.throws(() => logins.issue(headers), { code: 'unsafe_browser_logins' })
-  assert.deepEqual(readFileSync(file), before)
-  assert.deepEqual(readdirSync(dir), ['browser.json'])
-  restore()
-  const { cookie } = logins.issue(headers)
-  assert.ok(open().authenticate({ ...headers, cookie: cookie.split(';')[0] }))
+  const warn = t.mock.method(console, 'warn', () => {})
+  try {
+    const opened = open()
+    assert.equal(warn.mock.callCount(), 1)
+    assert.match(String(warn.mock.calls[0].arguments[0]), /chmod 600/)
+    const { cookie } = opened.issue(headers)
+    assertPrivateFile(file)
+    assert.ok(open().authenticate({ ...headers, cookie: cookie.split(';')[0] }))
+  } finally {
+    t.mock.restoreAll()
+    restore()
+  }
 })
 
 test('登录须同时有签名 Cookie 和当前来源的随机值，跨站、伪造和过期请求均拒绝', async (t) => {

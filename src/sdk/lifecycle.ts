@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Tree } from '../core/index.ts'
 import { fingerprint, requireThat } from '../core/ledger.ts'
@@ -16,16 +16,18 @@ interface Manager {
   notify: () => void
 }
 function clear(path: string) {
-  if (!existsSync(path)) return
+  const entry = lstatSync(path, { throwIfNoEntry: false })
+  if (!entry) return
   const names = readdirSync(path)
   for (const name of names) {
     requireThat(
-      /^(?:owner|state)\.db(?:-wal|-shm|-journal)?$/.test(name) && lstatSync(join(path, name)).isFile(),
+      /^(?:owner|state)\.db(?:-wal|-shm|-journal)?$/.test(name) && statSync(join(path, name)).isFile(),
       'unexpected_session_file',
     )
   }
   for (const name of names) unlinkSync(join(path, name))
-  rmdirSync(path)
+  if (entry.isSymbolicLink()) unlinkSync(path)
+  else rmdirSync(path)
 }
 export function lifecycle({ catalog, acquire, dispose, pathFor, notify }: Manager) {
   async function preview(id: string, action: Action) {

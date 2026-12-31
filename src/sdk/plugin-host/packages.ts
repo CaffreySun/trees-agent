@@ -10,8 +10,8 @@ import {
 import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { fingerprint, id, requireThat, TreesError } from '../../core/ledger.ts'
-import { mcpNpxPackage } from '../../policy/mcp.ts'
 import type { PluginVersion } from '../../protocol/plugin-packages.ts'
+import { warnLoosePermissions } from '../data-permissions.ts'
 import { preparePackage } from '../mcp-transport-stdio.ts'
 import { digest, readRegular } from '../regular-file.ts'
 import { inside } from '../workspace-tools.ts'
@@ -60,16 +60,21 @@ export function discover(root: string) {
     .sort()
 }
 
+const roots = new WeakMap<Location, { folder: string; dev: number; ino: number }>()
 export function pluginDirectory(location: Location) {
   location.checkData()
   const path = join(location.data, 'plugins')
   if (!lstatSync(path, { throwIfNoEntry: false })) mkdirSync(path, { mode: 0o700 })
   const folder = directory(path)
   const info = statSync(folder)
-  requireThat(
-    process.platform === 'win32' || ((info.mode & 0o022) === 0 && info.uid === process.getuid?.()),
-    'unsafe_data_directory',
-  )
+  const known = roots.get(location)
+  if (known) {
+    requireThat(
+      known.folder === folder && known.dev === info.dev && known.ino === info.ino,
+      'unsafe_data_directory',
+    )
+  } else roots.set(location, { folder, dev: info.dev, ino: info.ino })
+  warnLoosePermissions(folder, info.mode, info.uid)
   return folder
 }
 
@@ -91,7 +96,11 @@ function describe(path: string, fallback: string, npm?: { name: string; version:
     ? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readRegular(file, 1024 * 1024)))
     : {}
   requireThat(manifest && typeof manifest === 'object' && !Array.isArray(manifest), invalid)
-  if (npm) requireThat(manifest.name === npm.name && manifest.version === npm.version, invalid)
+  if (npm) {
+    requireThat(manifest.name === npm.name, invalid)
+    if (exactSemver.test(npm.version)) requireThat(manifest.version === npm.version, invalid)
+    else requireThat(typeof manifest.version === 'string' && manifest.version.trim(), invalid)
+  }
   const name = manifest.name ?? fallback
   requireThat(
     typeof name === 'string' && name.trim() && !unsafe.test(name) && name.length <= 256,
@@ -143,17 +152,24 @@ function snapshot(target: string) {
   return { copy, copyRoot, version, files }
 }
 
+const exactSemver =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([a-z0-9-]+(?:\.[a-z0-9-]+)*))?(?:\+[a-z0-9-]+(?:\.[a-z0-9-]+)*)?$/i
+
 function npmSource(source: string) {
   const spec = source.replace(/^npm:/, '')
-  const pkg = mcpNpxPackage([spec])
-  requireThat(pkg, invalidSource)
-  const version = spec.slice(pkg.name.length + 1)
-  const match =
-    /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([a-z0-9-]+(?:\.[a-z0-9-]+)*))?(?:\+[a-z0-9-]+(?:\.[a-z0-9-]+)*)?$/i.exec(
-      version,
-    )
-  requireThat(match && !match[1]?.split('.').some((part) => /^0\d+$/.test(part)), invalidSource)
-  return { ...pkg, version }
+  const match = /^((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*)(?:@(.+))?$/.exec(spec)
+  requireThat(match && !match[1].endsWith('.') && !match[1].includes('./'), invalidSource)
+  const name = match[1]
+  const version = match[2]
+  requireThat(
+    typeof version === 'string' &&
+      version.length <= 128 &&
+      version === version.trim() &&
+      !version.includes('--') &&
+      /^[A-Za-z0-9*^~<>=|+ .-]+$/.test(version),
+    invalidSource,
+  )
+  return { spec, name, args: [], version }
 }
 
 async function download(
@@ -193,20 +209,12 @@ async function download(
   }
 }
 
-function local(
-  location: Location,
-  source: string,
-  target: string,
-  storage: ReturnType<typeof snapshot>,
-) {
+function local(source: string, target: string, storage: ReturnType<typeof snapshot>) {
   const file = resolve(source)
   const canonical = realpathSync.native(file)
-  requireThat(
-    !inside(location.data, file) &&
-      !inside(location.data, canonical) &&
-      !inside(canonical, location.data),
-    invalidSource,
-  )
+  // Copying a directory that contains the staging target would recurse into
+  // the copy itself. Other locations, including the data directory, are fine.
+  requireThat(!inside(canonical, target), invalidSource)
   const info = statSync(canonical)
   if (info.isDirectory()) {
     storage.copyRoot(canonical)
@@ -228,7 +236,7 @@ export async function install(
   try {
     const storage = snapshot(target)
     const info = isAbsolute(source)
-      ? local(location, source, target, storage)
+      ? local(source, target, storage)
       : await download(location, source, target, storage, signal)
     return { ...info, key, version: storage.version(info.base, info.entry), installedAt: Date.now() }
   } catch (error) {

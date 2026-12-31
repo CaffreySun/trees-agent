@@ -25,10 +25,10 @@ import { id, requireThat } from '../core/ledger.ts'
 import { maxFileBytes } from '../policy/files.ts'
 
 const flags = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
-function checkSameFile(before: Stats, after: Stats | undefined, code: string) {
+function checkSameFile(before: Stats, after: Stats | undefined, code: string, allowLinks = false) {
   requireThat(
     after?.isFile() &&
-      after.nlink === 1 &&
+      (allowLinks || after.nlink === 1) &&
       after.dev === before.dev &&
       after.ino === before.ino &&
       after.size === before.size &&
@@ -40,10 +40,15 @@ function checkSameFile(before: Stats, after: Stats | undefined, code: string) {
   )
 }
 
-export function checkUnchanged(path: string, before: Stats | undefined, code = 'file_changed') {
+export function checkUnchanged(
+  path: string,
+  before: Stats | undefined,
+  code = 'file_changed',
+  allowLinks = false,
+) {
   const after = lstatSync(path, { throwIfNoEntry: false })
   if (!before) return requireThat(!after, code)
-  checkSameFile(before, after, code)
+  checkSameFile(before, after, code, allowLinks)
 }
 
 function createPrivateFile(path: string, text: string) {
@@ -85,7 +90,7 @@ function verify(fd: number, path: string, limit: number, allowLinks = false) {
 }
 function bytes(fd: number, path: string, limit: number, expected?: Stats, allowLinks = false) {
   const file = verify(fd, path, limit, allowLinks)
-  if (expected) checkSameFile(expected, file, 'file_changed')
+  if (expected) checkSameFile(expected, file, 'file_changed', allowLinks)
   const contents = Buffer.alloc(file.size)
   let offset = 0
   while (offset < contents.length) {
@@ -119,7 +124,7 @@ export function readRegularStream(
   const fd = openSync(path, flags | constants.O_RDONLY)
   try {
     const file = verify(fd, path, limit, allowLinks)
-    if (expected) checkSameFile(expected, file, 'file_changed')
+    if (expected) checkSameFile(expected, file, 'file_changed', allowLinks)
     const hash = createHash('sha256')
     const decoder = onText ? new StringDecoder('utf8') : undefined
     const chunk = Buffer.allocUnsafe(64 * 1024)

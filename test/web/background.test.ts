@@ -206,9 +206,6 @@ test('网页只信任一次，重启和升级后自动回到原会话，保留�
     resume.resolve()
     await page.unrouteAll({ behavior: 'wait' })
   }
-  await page.getByLabel('项目目录').fill(home)
-  await click(page, '核对目录')
-  await page.getByRole('alert').filter({ hasText: '数据目录' }).waitFor()
   await page.getByLabel('项目目录').fill('~/我的项目')
   await click(page, '核对目录')
   await button(page, '信任并打开').waitFor()

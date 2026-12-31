@@ -57,7 +57,7 @@ export function recentProjects(data: string, check: () => void) {
     const file = lstatSync(path, { throwIfNoEntry: false })
     if (!file) return { file, entries: [], pathsOnly: true }
     try {
-      const content = readRegular(path, 512 * 1024, file)
+      const content = readRegular(path, 512 * 1024, file, true)
       const entries = recentEntries.parse(JSON.parse(content.toString('utf8')))
       // Legacy path-only lists do not grant access to a project.
       return { file, entries, pathsOnly: entries.every((item) => typeof item === 'string') }
@@ -113,7 +113,7 @@ export function workbenchState(data: string, check: () => void) {
       const file = lstatSync(path, { throwIfNoEntry: false })
       if (!file) return { projects: [] }
       checkPrivateFile(path, file, 'invalid_workbench')
-      return workbenchSchema.parse(JSON.parse(readRegular(path, limit, file).toString('utf8')))
+      return workbenchSchema.parse(JSON.parse(readRegular(path, limit, file, true).toString('utf8')))
     },
     save(state: Workbench) {
       check()

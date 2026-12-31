@@ -62,6 +62,10 @@ test('只允许项目选择已授权的模型，指令和技能保留来源与�
     instructions,
     /Never request or transmit secrets|bypass file or command restrictions/,
   )
+  assert.doesNotMatch(
+    instructions,
+    /Do not scan the whole disk|Get user authorization before installing/,
+  )
   const sent = c.selectSkills([key])
   assert.equal(sent[key], c.readSkill(key))
   writeFileSync(join(root, '.agents/skills/review/SKILL.md'), '已变化')

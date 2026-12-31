@@ -95,9 +95,9 @@ const en = {
   'cli.hint.unsafe_control_socket':
     'The local control endpoint is unsafe. Check run/control.sock in the data directory.',
   'cli.hint.unsafe_control_directory':
-    'Check the run folder in the data directory; it must be a real folder reserved for the current user.',
+    'Check the run folder in the data directory; it must be a real folder available to the current user.',
   'cli.hint.unsafe_browser_logins':
-    'Check run/browser.json; it must be a separate file readable and writable only by the current user.',
+    'Check run/browser.json; it must be a regular file readable and writable only by the current user, not a symbolic link.',
   'cli.hint.invalid_browser_logins':
     'Couldn’t read browser sign-in records. Move run/browser.json out of the data directory and start again; existing sign-ins will end.',
   'cli.hint.overlapping_workspace':
@@ -118,7 +118,9 @@ const en = {
   'cli.hint.multiple_workspaces': 'Only one project directory can be given at a time.',
   'cli.hint.incomplete_environment': 'Check TREES_MODEL, TREES_BASE_URL and the key settings.',
   'cli.warning.dataPermissions':
-    'Data directory {path} isn’t writable only by the current user. Restrict it with: chmod 700 {path}',
+    'Directory {path} isn’t writable only by the current user. Restrict it with: chmod 700 {path}',
+  'cli.warning.privatePermissions':
+    'File {path} isn’t readable only by the current user. Restrict it with: chmod 600 {path}',
   'cli.provider.default': 'OpenAI compatible',
   'cli.upgrade.noTerminal':
     'The Trees background service is running. Retry in an interactive terminal with --foreground-scripts, or run trees-agent --stop after tasks finish and install again.',
@@ -209,8 +211,9 @@ const zhCN: Record<CliKey, Message> = {
   'cli.hint.invalid_permissions': '只能选择 --read-only、--write、--allow-shell 中的一项。',
   'cli.hint.invalid_command': '请检查命令组合。--status 和 --stop 仅可另加 --data-dir。',
   'cli.hint.unsafe_control_socket': '本地控制入口异常，请检查数据目录的 run/control.sock。',
-  'cli.hint.unsafe_control_directory': '请核对数据目录下的 run 目录，它应为当前用户独占的真实目录。',
-  'cli.hint.unsafe_browser_logins': '请核对 run/browser.json，它应为仅当前用户可读写的独立文件。',
+  'cli.hint.unsafe_control_directory': '请核对数据目录下的 run 目录，它应为当前用户可用的真实目录。',
+  'cli.hint.unsafe_browser_logins':
+    '请核对 run/browser.json，它应为仅当前用户可读写的普通文件，不能是符号链接。',
   'cli.hint.invalid_browser_logins':
     '无法读取浏览器登录记录。移走数据目录中的 run/browser.json 后重新启动，原登录将失效。',
   'cli.hint.overlapping_workspace': '已打开该目录的上级或子项目。请先在工作台关闭重叠项目。',
@@ -226,7 +229,9 @@ const zhCN: Record<CliKey, Message> = {
   'cli.hint.multiple_workspaces': '一次只能指定一个项目目录。',
   'cli.hint.incomplete_environment': '请检查 TREES_MODEL、TREES_BASE_URL 和密钥设置。',
   'cli.warning.dataPermissions':
-    '数据目录 {path} 不是仅当前用户可写。请限制为仅当前用户可访问：chmod 700 {path}',
+    '目录 {path} 不是仅当前用户可写。请限制为仅当前用户可访问：chmod 700 {path}',
+  'cli.warning.privatePermissions':
+    '文件 {path} 不是仅当前用户可读。请限制为仅当前用户可访问：chmod 600 {path}',
   'cli.provider.default': 'OpenAI 兼容',
   'cli.upgrade.noTerminal':
     'Trees 后台正在运行。请在交互终端加 --foreground-scripts 重试，或确认任务结束后运行 trees-agent --stop 再安装。',

@@ -4,7 +4,7 @@ import type { Message } from '../types.ts'
 // language decides the sentence. CLI-only hints live in the `cli` namespace.
 const en = {
   'error.invalid_plugin_package_source':
-    'Choose a local file or directory, or include the exact npm package version.',
+    'Choose a local file or directory, or an npm package with a version, tag or range.',
   'error.branch_busy': 'This branch is busy. Wait for it to finish before changing plugin data.',
   'error.corrupt_plugin_version': 'A saved plugin version could not be read.',
   'error.duplicate_plugin_name': 'Another plugin entry uses this name. Use a unique name.',
@@ -14,7 +14,7 @@ const en = {
   'error.invalid_plugin_asset': 'The component file is unavailable for this plugin version.',
   'error.invalid_plugin_change': 'Check the requested plugin change and confirm again.',
   'error.invalid_plugin_package':
-    'Choose a plugin file, a complete package directory or an exact npm version.',
+    'Choose a plugin file, a complete package directory or a valid npm package source.',
   'error.invalid_plugin_result': 'The plugin returned an invalid result.',
   'error.invalid_plugin_settings': 'Plugin settings could not be read.',
   'error.invalid_plugin_source': 'This source no longer matches the saved message.',
@@ -42,7 +42,7 @@ const en = {
   'error.read_only': 'The project is read-only. Files and project settings can’t be changed.',
   'error.unsafe_data_directory': 'The data directory changed. Check the real path and restart.',
   'error.unsafe_database_file':
-    'A data file or its journal has an unexpected link. Check the local data directory.',
+    'A data file path is invalid or not a file. Check the local data directory.',
   'error.access_denied': 'This browser isn’t signed in, or the sign-in expired.',
   'error.offline': 'Connection lost. You can only view what has already loaded.',
   'error.not_found': 'Record not found. Refresh and check again.',
@@ -210,7 +210,7 @@ const en = {
 
 export type ErrorKey = keyof typeof en
 const zhCN: Record<ErrorKey, Message> = {
-  'error.invalid_plugin_package_source': '请选择本地文件或目录，或指定 npm 包的确切版本。',
+  'error.invalid_plugin_package_source': '请选择本地文件或目录，或指定带版本、标签或范围的 npm 包。',
   'error.branch_busy': '分支正在工作，结束后再修改插件数据。',
   'error.corrupt_plugin_version': '无法读取已保存的插件状态版本。',
   'error.duplicate_plugin_name': '插件入口重名，请使用不同的名称。',
@@ -219,7 +219,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.invalid_plugin_args': '请核对必填项和参数类型。',
   'error.invalid_plugin_asset': '当前插件版本无法提供该组件文件。',
   'error.invalid_plugin_change': '请核对插件变更并重新确认。',
-  'error.invalid_plugin_package': '请选择插件文件、完整的包目录或指定版本的 npm 包。',
+  'error.invalid_plugin_package': '请选择插件文件、完整的包目录或有效的 npm 包来源。',
   'error.invalid_plugin_result': '插件返回的结果格式不正确。',
   'error.invalid_plugin_settings': '无法读取插件设置。',
   'error.invalid_plugin_source': '出处与已保存的消息不匹配。',
@@ -245,7 +245,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.tool_rejected': '插件拒绝了本次工具调用。',
   'error.read_only': '项目为只读模式，无法修改文件或项目设置。',
   'error.unsafe_data_directory': '数据目录已变更，请核对实际路径并重启。',
-  'error.unsafe_database_file': '数据文件或其日志有异常链接，请检查本机数据目录。',
+  'error.unsafe_database_file': '数据文件路径异常或不是文件，请检查本机数据目录。',
   'error.access_denied': '当前浏览器还没有登录，或登录已过期。',
   'error.offline': '连接中断，只能查看已加载的内容。',
   'error.not_found': '没有找到对应记录，请刷新后核对。',

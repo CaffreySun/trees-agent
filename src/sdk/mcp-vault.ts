@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes, scrypt, timingSafeEqual 
 import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
+import { warnLoosePermissions } from './data-permissions.ts'
 import type { OAuthGrant } from './mcp-oauth.ts'
 import type { McpBinding } from './mcp-runtime.ts'
 import { readRegular, replacePrivateFile } from './regular-file.ts'
@@ -64,11 +65,8 @@ function directory(data: string, create = false) {
   }
   const folder = realpathSync.native(path)
   const info = statSync(folder)
-  requireThat(
-    info.isDirectory() &&
-      (process.platform === 'win32' || ((info.mode & 0o022) === 0 && info.uid === process.getuid?.())),
-    unavailable,
-  )
+  requireThat(info.isDirectory(), unavailable)
+  warnLoosePermissions(folder, info.mode, info.uid)
   return folder
 }
 const prefix = (target: McpBinding) => fingerprint(['mcp-definition-v1', target.id, target.config]) + '-'

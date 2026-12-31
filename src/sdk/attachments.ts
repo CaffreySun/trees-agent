@@ -6,6 +6,7 @@ import type { Attachment, AttachmentKind } from '../core/index.ts'
 import { id as newId, requireThat, TreesError } from '../core/ledger.ts'
 import { translate } from '../i18n/index.ts'
 import type { Locale } from '../i18n/types.ts'
+import { warnLoosePermissions } from './data-permissions.ts'
 import { readRegular } from './regular-file.ts'
 
 export { maxAttachmentBytes, maxAttachments } from '../core/attachments.ts'
@@ -107,21 +108,18 @@ function classify(name: string, mime: string, data: Buffer) {
 
 export function attachmentStore(data: string, workspace: string, checkData: () => void) {
   const rawFolder = join(data, 'attachments', workspace)
-  let identity: { dev: bigint; ino: bigint } | undefined
+  let identity: { dev: number; ino: number } | undefined
   function directory() {
     checkData()
     mkdirSync(rawFolder, { recursive: true, mode: 0o700 })
     const folder = realpathSync.native(rawFolder)
-    const info = statSync(folder, { bigint: true })
+    const info = statSync(folder)
     identity ??= { dev: info.dev, ino: info.ino }
     requireThat(
-      info.isDirectory() &&
-        info.dev === identity.dev &&
-        info.ino === identity.ino &&
-        (process.platform === 'win32' ||
-          ((info.mode & 0o022n) === 0n && info.uid === BigInt(process.getuid?.() ?? -1))),
+      info.isDirectory() && info.dev === identity.dev && info.ino === identity.ino,
       'unsafe_data_directory',
     )
+    warnLoosePermissions(folder, info.mode, info.uid)
     return folder
   }
   function metaPath(folder: string, id: string) {

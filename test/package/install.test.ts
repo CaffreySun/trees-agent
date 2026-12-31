@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -204,7 +205,10 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     }
   })
   assert.match(run('--status'), /未运行/)
-  for (const args of [['.'], ['.', '--workspace', 'other'], ['.', '--read-only', '--allow-shell']]) {
+  for (const args of [
+    ['.', '--workspace', 'other'],
+    ['.', '--read-only', '--allow-shell'],
+  ]) {
     const invalid = spawnSync(bin, args, { cwd: home, env, timeout: 3000 })
     assert.equal(invalid.status, 1)
   }
@@ -422,7 +426,8 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
   assert.match(notice, /lucide-react@/)
   const project = join(home, '试用 项目')
   mkdirSync(project)
-  // Running at HOME must not opt the user's home directory into project access.
+  // Running `trees` at HOME without a path must not opt home into project access.
+  // Explicit `trees .` at HOME opens it, with data inside the project allowed.
   try {
     const output = run()
     assert.match(output, /^http:\/\/127\.0\.0\.1:\d+\/#pair=/m)
@@ -433,9 +438,14 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     assert.match(again, /^http:\/\/127\.0\.0\.1:\d+\/#pair=/m)
     assert.equal(fullCommand('--status'), run('--status'))
     assert.match(fullCommand('--status'), /0 个项目/)
-    const blocked = spawnSync(bin, ['.'], { cwd: home, env, encoding: 'utf8', timeout: 5000 })
-    assert.equal(blocked.status, 1)
-    assert.match(blocked.stderr, /data_in_workspace/)
+    const homeData = join(home, 'home-data')
+    try {
+      const openedHome = run('.', '--data-dir', homeData, '--no-open')
+      assert.match(openedHome, /^http:\/\/127\.0\.0\.1:\d+\/\?space=[0-9a-f]{32}#pair=/m)
+      assert.match(run('--status', '--data-dir', homeData), /1 个项目/)
+    } finally {
+      run('--stop', '--data-dir', homeData)
+    }
   } finally {
     run('--stop')
   }
@@ -525,15 +535,19 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
       assert.equal((await locate(web.grant)).status, 409)
       assert.equal((await locate(opened.grant)).status, 200)
       const state = join(home, '.trees', 'workbench.json')
-      chmodSync(state, 0o644)
-      const refused = await interactive(() => 'y')
-      assert.equal(refused.code, 1, refused.output)
-      assert.match(refused.output, /后台未停止/)
-      assert.equal(run('--status'), after)
-      assert.equal((await desktop()).spaces[1].grant, opened.grant)
+      renameSync(state, state + '.backup')
+      mkdirSync(state)
+      try {
+        const refused = await interactive(() => 'y')
+        assert.equal(refused.code, 1, refused.output)
+        assert.match(refused.output, /后台未停止/)
+        assert.equal(run('--status'), after)
+        assert.equal((await desktop()).spaces[1].grant, opened.grant)
+      } finally {
+        rmSync(state, { recursive: true, force: true })
+      }
       // A restart must preserve the selected location even if the last
       // on-disk snapshot disappears while the service is still running.
-      rmSync(state)
       const installedAgain = await interactive(() => 'y')
       assert.equal(installedAgain.code, 0, installedAgain.output)
       assert.deepEqual((await desktop()).workbench.location, { workspace: web.id, ...position })
@@ -574,7 +588,7 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
       run('--stop')
     }
   })
-  await t.test('登录记录拒绝链接、非私有文件和损坏内容，保留原文件', () => {
+  await t.test('登录记录拒绝符号链接和损坏内容，硬链接与放宽权限仍读取，保留原文件', () => {
     for (const kind of ['symlink', 'hardlink', 'shared', 'broken']) {
       const data = join(home, 'login-' + kind)
       const file = join(data, 'run', 'browser.json')
@@ -592,9 +606,13 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
         timeout: 5000,
       })
       assert.equal(result.status, 1)
-      assert.match(result.stderr, kind === 'broken' ? /invalid_browser_logins/ : /unsafe_browser_logins/)
+      assert.match(
+        result.stderr,
+        kind === 'symlink' ? /unsafe_browser_logins/ : /invalid_browser_logins/,
+      )
       assert.doesNotMatch(result.stderr, /private-test-data/)
       assert.equal(readFileSync(file, 'utf8'), 'private-test-data')
+      if (kind === 'hardlink') assert.equal(readFileSync(source, 'utf8'), 'private-test-data')
     }
   })
   let id = ''

@@ -14,7 +14,6 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
-import { dataDirectory } from '../../src/sdk/configuration.ts'
 import { createWorkspaceOpener } from '../../src/sdk/index.ts'
 import {
   managedProjects,
@@ -173,19 +172,30 @@ test('恢复项目和位置后打开被中断的分支，不请求模型也不�
   assert.equal(provider.packets.length, 1)
 })
 
-test('工作台记录不能代替信任，损坏或不再私有时不从最近项目猜测打开列表', async (t) => {
+test('工作台记录不能代替信任，权限放宽仍可读取，损坏后不从最近项目猜测打开列表', async (t) => {
   const { b, data, spaces, restart, recent } = await setup(t)
   await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
   recent.update(b, 'forget')
   const next = await restart()
   assert.equal((await next.list())[1].access, 'read')
+  const before = await next.desktop()
   const path = join(data, 'workbench.json')
   assertPrivateFile(path)
   const restore = allowOtherReaders(path)
-  const unsafe = await (await restart()).desktop()
-  assert.deepEqual(unsafe.spaces, [])
-  assert.equal(unsafe.workbench?.unavailable, true)
-  restore()
+  const warn = t.mock.method(console, 'warn', () => {})
+  try {
+    const loose = await (await restart()).desktop()
+    assert.deepEqual(
+      loose.spaces.map((x) => x.root),
+      before.spaces.map((x) => x.root),
+    )
+    assert.equal(loose.workbench?.unavailable, false)
+    assert.equal(warn.mock.callCount(), 1)
+    assert.match(String(warn.mock.calls[0].arguments[0]), /chmod 600/)
+  } finally {
+    t.mock.restoreAll()
+    restore()
+  }
   writeFileSync(path, '{')
   const broken = await restart()
   const invalid = await broken.desktop()
@@ -316,7 +326,7 @@ test('保存中途放宽原件权限或替换临时文件都不能覆盖工作�
   assert.deepEqual(state.read(), { projects: [] })
 })
 
-test('最近记录损坏或不再私有时不沿用信任，旧预览不能代替确认', async (t) => {
+test('最近记录权限放宽仍沿用信任，损坏后不沿用信任，旧预览不能代替确认', async (t) => {
   const { b, data, spaces } = await setup(t)
   const added = await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
   await spaces.remove(added.id, added.grant, { confirmed: true })
@@ -325,12 +335,19 @@ test('最近记录损坏或不再私有时不沿用信任，旧预览不能代�
   const file = join(data, 'recent.json')
   assertPrivateFile(file)
   const restore = allowOtherReaders(file)
-  assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
-  assert.equal((await spaces.desktop()).recentUnavailable, true)
-  await assert.rejects(spaces.add({ ...saved, confirmed: true }), /invalid_recent/)
-  restore()
+  const warn = t.mock.method(console, 'warn', () => {})
+  try {
+    assert.ok(spaces.inspect({ directory: b }).reuse)
+    assert.equal((await spaces.desktop()).recentUnavailable, false)
+    assert.equal(warn.mock.callCount(), 1)
+    assert.match(String(warn.mock.calls[0].arguments[0]), /chmod 600/)
+  } finally {
+    t.mock.restoreAll()
+    restore()
+  }
   writeFileSync(file, '{')
   assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
+  assert.equal((await spaces.desktop()).recentUnavailable, true)
   await assert.rejects(spaces.add({ ...saved, confirmed: true }), /invalid_recent/)
 })
 
@@ -338,13 +355,19 @@ test('取消信任未能写入时停止项目并报告问题，不能再静默�
   const { spaces, data, b } = await setup(t)
   const opened = await spaces.add({ ...projectPath(b), confirmed: true, trust: 'remember' })
   const file = join(data, 'recent.json')
-  const restore = allowOtherReaders(file)
-  await assert.rejects(
-    spaces.change(opened.id, opened.grant, { confirmed: true, access: 'read' }),
-    /trust_not_revoked/,
-  )
-  assert.throws(() => spaces.get(opened.id), /missing_workspace/)
-  restore()
+  const backup = file + '.backup'
+  renameSync(file, backup)
+  mkdirSync(file)
+  try {
+    await assert.rejects(
+      spaces.change(opened.id, opened.grant, { confirmed: true, access: 'read' }),
+      /trust_not_revoked/,
+    )
+    assert.throws(() => spaces.get(opened.id), /missing_workspace/)
+  } finally {
+    rmSync(file, { recursive: true, force: true })
+    renameSync(backup, file)
+  }
   assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
 })
 
@@ -356,12 +379,18 @@ test('终端按只读重开已关闭的项目，最近记录暂时不可写也�
   const saved = spaces.inspect({ directory: b })
   assert.ok(saved.reuse)
   const file = join(data, 'recent.json')
-  const restore = allowOtherReaders(file)
-  const reader = await spaces.terminal(target)
-  assert.equal(reader.access, 'read')
-  assert.equal((await spaces.desktop()).recentUnavailable, true)
-  await spaces.remove(reader.id, reader.grant, { confirmed: true })
-  restore()
+  const backup = file + '.backup'
+  renameSync(file, backup)
+  mkdirSync(file)
+  try {
+    const reader = await spaces.terminal(target)
+    assert.equal(reader.access, 'read')
+    assert.equal((await spaces.desktop()).recentUnavailable, true)
+    await spaces.remove(reader.id, reader.grant, { confirmed: true })
+  } finally {
+    rmSync(file, { recursive: true, force: true })
+    renameSync(backup, file)
+  }
   assert.equal(spaces.inspect({ directory: b }).reuse, undefined)
   await assert.rejects(spaces.add({ ...saved, confirmed: true }), /stale_project_preview/)
 })
@@ -508,7 +537,7 @@ test('运行中可立即提升权限并在下一轮生效，降级立即撤销�
   assert.equal(provider.packets.length, sent)
   assert.ok(!existsSync(join(b, 'should-never-exist')))
 })
-test('不区分大小写的卷不能用大小写变体重复打开项目或把数据目录藏在项目里', async (t) => {
+test('不区分大小写的卷不能用大小写变体重复打开项目', async (t) => {
   const { a, home, spaces } = await setup(t)
   const other = join(home, 'ALPHA')
   if (!existsSync(other)) {
@@ -518,8 +547,6 @@ test('不区分大小写的卷不能用大小写变体重复打开项目或把�
   assert.deepEqual(projectPath(other), projectPath(a))
   const actual = await spaces.terminal(projectPath(a), 'locked')
   assert.equal((await spaces.terminal(projectPath(other))).grant, actual.grant)
-  assert.throws(() => dataDirectory(join(other, 'data'), a), /data_in_workspace/)
-  assert.ok(!existsSync(join(a, 'data')))
 })
 test('项目按真实路径去重，独立授权，变更只使自己的旧请求失效', async (t) => {
   const { spaces, a, b, alias, c, home } = await setup(t)
@@ -616,4 +643,33 @@ test('路径确认后被替换不能打开或沿用授权，一个项目异常�
   )
   writeFileSync(join(b, 'AGENTS.md'), 'working')
   assert.equal((await spaces.terminal(projectPath(b))).instructions.length, 1)
+})
+
+test('路径段不受保护名单限制', async (t) => {
+  const { home, spaces } = await setup(t)
+  for (const name of ['.ssh', '.aws', '.git']) {
+    const path = join(home, name)
+    mkdirSync(path)
+    assert.equal(projectPath(path).directory, realpathSync.native(path))
+  }
+  const secret = join(home, '.ssh', 'project')
+  mkdirSync(secret)
+  const added = await spaces.add({
+    ...projectPath(secret),
+    confirmed: true,
+    trust: 'remember',
+  })
+  assert.equal(added.root, realpathSync.native(secret))
+})
+
+test('数据目录可作为项目打开', async (t) => {
+  const { data, spaces } = await setup(t)
+  let target: ReturnType<typeof projectPath> | undefined
+  await assert.doesNotReject(async () => {
+    target = projectPath(data)
+  })
+  assert.equal(target?.directory, data)
+  const opened = await spaces.add({ ...projectPath(data), confirmed: true, trust: 'remember' })
+  assert.equal(opened.root, data)
+  assert.equal(opened.access, 'trusted')
 })

@@ -2,21 +2,16 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { checkRevision, uniqueEdits } from '../../src/policy/files.ts'
 
-test('独立判断旧读者、编辑时变化、已删除或被占用的新文件与共享链接', () => {
+test('独立判断旧读者、编辑时变化与已删除或重建的文件', () => {
   for (const source of [undefined, 'a', 'b']) {
     for (const before of [null, 'a', 'b']) {
       for (const current of [null, 'a', 'b']) {
-        const attempt = () =>
-          checkRevision({ source, before, current, links: current ? 1 : 0, path: 'A' })
+        const attempt = () => checkRevision({ source, before, current, path: 'A' })
         if ((source ?? null) === before && before === current) assert.doesNotThrow(attempt)
         else assert.throws(attempt, /file_changed: A/)
       }
     }
   }
-  assert.throws(
-    () => checkRevision({ source: 'a', before: 'a', current: 'a', links: 2, path: 'A' }),
-    /linked_file/,
-  )
 })
 test('编辑要求每处旧文本均存在且唯一，包括相互重叠的重复文本', () => {
   const text = 'aaaa 记录甲 记录乙'

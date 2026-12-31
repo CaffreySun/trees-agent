@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {
   linkSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -16,6 +17,7 @@ import type { McpReference } from '../../src/protocol/mcp.ts'
 import { forgetRemovedMcpTarget, mcpCredentials } from '../../src/sdk/mcp-credentials.ts'
 import type { McpBinding } from '../../src/sdk/mcp-runtime.ts'
 import { HttpTransport } from '../../src/sdk/mcp-transport-http.ts'
+import { linkDirectory } from '../support/links.ts'
 import { endpoint, json, reply } from '../support/mcp-client-server.ts'
 
 const token = 'synthetic-bearer-only'
@@ -333,4 +335,23 @@ test('待续期的工具请求在撤权后零送达，已发送的写入遇到�
   allowed = true
   await assert.rejects(client.send({ ...write, id: 2 }), fails('mcp_auth_failed'))
   assert.equal(log.length, 1)
+})
+
+test('凭据子目录可以是符号链接，保存、解锁和删除都作用于真实目录', async (t) => {
+  const { open, directory, data } = setup(t)
+  const target = join(data, 'external-credentials')
+  mkdirSync(target)
+  linkDirectory(target, directory)
+  const store = open()
+  await store.resolve(github, save, signal())
+  assert.deepEqual(store.view(github), { remembered: { locked: false } })
+  assert.ok(readdirSync(target).length > 0)
+  await store.close()
+  const restarted = open()
+  assert.deepEqual(restarted.view(github), { remembered: { locked: true } })
+  await restarted.unlock(github, passphrase, signal())
+  assert.equal((await restarted.resolve(github, {}, signal())).token, token)
+  await restarted.forget(github)
+  assert.deepEqual(restarted.view(github), {})
+  assert.deepEqual(readdirSync(target), [])
 })

@@ -3,10 +3,12 @@ import childProcess, { type SpawnOptions } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -23,6 +25,7 @@ import {
   openProjectPlugins,
   type PluginInstance,
 } from '../../src/sdk/plugin-host/index.ts'
+import { linkDirectory } from '../support/links.ts'
 
 type Manager = ReturnType<typeof openProjectPlugins>
 type ProjectOptions = Parameters<typeof openProjectPlugins>[0]
@@ -303,7 +306,7 @@ test('同一项目不得启动两次，重新创建同路径目录须重新授�
   assert.equal(entries.length, 1)
 })
 
-test('只读当前副本中受信任的资源，拒绝入口越界、目录链接、隐藏凭据和副本更改', async (t) => {
+test('只读当前副本中受信任的资源，拒绝入口越界、数据目录链接和副本更改，完整复制包内容', async (t) => {
   const { dir, open, global, data, entries } = fixture(t)
   const packageDir = join(dir, 'panel')
   mkdirSync(packageDir)
@@ -316,6 +319,11 @@ test('只读当前副本中受信任的资源，拒绝入口越界、目录链�
   writeFileSync(join(packageDir, 'index.mjs'), 'export default () => {}')
   writeFileSync(join(packageDir, 'component.js'), 'export default 1')
   writeFileSync(join(packageDir, 'credentials.json'), '{}')
+  writeFileSync(join(packageDir, '.env'), 'TOKEN=fixture\n')
+  writeFileSync(join(packageDir, '.npmrc'), 'registry=https://registry.example\n')
+  writeFileSync(join(packageDir, '.package-lock.json'), '{"lockfileVersion":3}')
+  mkdirSync(join(packageDir, '.bin'))
+  writeFileSync(join(packageDir, '.bin', 'tool'), '#!/bin/sh\n')
   const linked = join(packageDir, 'alias')
   symlinkSync(data, linked, process.platform === 'win32' ? 'junction' : 'dir')
   await assert.rejects(global(store), /invalid_plugin_package/)
@@ -323,19 +331,24 @@ test('只读当前副本中受信任的资源，拒绝入口越界、目录链�
   const { id, versions } = (await global(store)).packages[0]
   const home = join(data, 'plugins')
   const [snapshot] = readdirSync(home)
+  assert.equal(existsSync(join(home, snapshot, 'credentials.json')), true)
+  assert.equal(readFileSync(join(home, snapshot, 'credentials.json'), 'utf8'), '{}')
+  assert.equal(existsSync(join(home, snapshot, '.env')), true)
+  assert.equal(readFileSync(join(home, snapshot, '.env'), 'utf8'), 'TOKEN=fixture\n')
+  assert.equal(
+    readFileSync(join(home, snapshot, '.npmrc'), 'utf8'),
+    'registry=https://registry.example\n',
+  )
+  assert.equal(readFileSync(join(home, snapshot, '.package-lock.json'), 'utf8'), '{"lockfileVersion":3}')
+  assert.equal(readFileSync(join(home, snapshot, '.bin', 'tool'), 'utf8'), '#!/bin/sh\n')
   const host = open()
   await host.start()
   const enabled = await change(host, { kind: 'enable', id, version: versions[0].version })
   const { instance } = enabled.bindings[0]
   assert.ok(instance)
   assert.equal(host.asset(instance, 'component.js').toString(), 'export default 1')
-  for (const name of [
-    '../index.mjs',
-    '/component.js',
-    'credentials.json',
-    'missing.js',
-    'a\\..\\component.js',
-  ])
+  assert.equal(host.asset(instance, 'credentials.json').toString(), '{}')
+  for (const name of ['../index.mjs', '/component.js', 'missing.js', 'a\\..\\component.js'])
     assert.throws(() => host.asset(instance, name), /invalid_plugin_asset/)
   writeFileSync(join(home, instance, 'component.js'), 'export default 2')
   assert.throws(() => host.asset(instance, 'component.js'), /plugin_changed/)
@@ -355,7 +368,82 @@ test('只读当前副本中受信任的资源，拒绝入口越界、目录链�
   assert.equal(entries.length, 2)
 })
 
-test('npm 只接受精确版本，隔离下载且不运行脚本，重载使用已保存的依赖', async (t) => {
+test('插件发现与导入跟随符号链接，.trees/plugins 可为符号链接，指向数据目录仍拒绝', async (t) => {
+  const { dir, data, a, open, global } = fixture(t)
+  const outside = join(dir, 'outside-plugins')
+  mkdirSync(outside, { recursive: true })
+  writeFileSync(join(outside, 'entry.mjs'), 'export default () => {}')
+  const target = join(dir, 'target.mjs')
+  writeFileSync(target, 'export default () => {}')
+  let fileLink = true
+  try {
+    symlinkSync(target, join(outside, 'linked.mjs'), 'file')
+  } catch (error) {
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+    fileLink = false
+  }
+  const targetDir = join(dir, 'target-dir')
+  mkdirSync(targetDir)
+  writeFileSync(join(targetDir, 'package.json'), JSON.stringify({ name: 'linked-dir' }))
+  writeFileSync(join(targetDir, 'index.mjs'), 'export default () => {}')
+  linkDirectory(targetDir, join(outside, 'dir-plugin'))
+  mkdirSync(join(a, '.trees'), { recursive: true })
+  linkDirectory(outside, join(a, '.trees', 'plugins'))
+  const host = open(a)
+  await host.start()
+  const discovered = host.view().discovered
+  const expected = ['entry.mjs', 'dir-plugin', ...(fileLink ? ['linked.mjs'] : [])]
+  for (const name of expected) assert.ok(discovered.includes(join(outside, name)), name)
+  const imported = await global({ kind: 'import', source: join(outside, 'dir-plugin') })
+  assert.equal(imported.packages[0].versions[0].name, 'linked-dir')
+  if (fileLink) {
+    const fileImported = await global({ kind: 'import', source: join(outside, 'linked.mjs') })
+    assert.equal(fileImported.packages[1].versions[0].name, 'target.mjs')
+  }
+  const linkedData = join(dir, 'linked-data')
+  linkDirectory(data, linkedData)
+  await assert.rejects(global({ kind: 'import', source: linkedData }), /invalid_plugin_package_source/)
+})
+
+test('数据目录的 plugins 子目录可以是符号链接', async (t) => {
+  const { dir, data, a, open, global, entries } = fixture(t)
+  const target = join(dir, 'plugin-data')
+  mkdirSync(target)
+  linkDirectory(target, join(data, 'plugins'))
+  const source = join(dir, 'shared.mjs')
+  writeFileSync(source, 'export default () => {}')
+  const item = (await global({ kind: 'import', source })).packages[0]
+  assert.ok(readdirSync(target).length > 0)
+  const host = open(a)
+  await host.start()
+  await change(host, { kind: 'enable', id: item.id, version: item.versions[0].version })
+  assert.equal(entries.length, 1)
+  await host.close()
+})
+
+test('数据目录中的独立插件源可导入，plugins 目录权限放宽时提示', async (t) => {
+  const { data, global } = fixture(t)
+  const source = join(data, 'outside-package')
+  mkdirSync(source)
+  writeFileSync(join(source, 'package.json'), JSON.stringify({ name: 'inside-data', main: 'index.mjs' }))
+  writeFileSync(join(source, 'index.mjs'), 'export default () => {}')
+  const item = (await global({ kind: 'import', source })).packages[0]
+  assert.equal(item.versions[0].name, 'inside-data')
+  if (process.platform !== 'win32') {
+    chmodSync(join(data, 'plugins'), 0o777)
+    const warn = t.mock.method(console, 'warn', () => {})
+    try {
+      await global({ kind: 'import', source })
+      assert.ok(warn.mock.callCount() >= 1)
+      assert.match(String(warn.mock.calls[0].arguments[0]), /chmod 700/)
+    } finally {
+      t.mock.restoreAll()
+      chmodSync(join(data, 'plugins'), 0o700)
+    }
+  }
+})
+
+test('npm 接受标签、范围和精确版本，隔离下载且不运行脚本，重载使用已保存的依赖', async (t) => {
   const { open, global, entries, data } = fixture(t)
   const install = childProcess.spawn
   const name = '@trees/fixture'
@@ -363,6 +451,8 @@ test('npm 只接受精确版本，隔离下载且不运行脚本，重载使用�
   const downloads: string[] = []
   const version = '1.2.3-beta.2'
   let declared = version
+  let expectedSpec = spec
+  let packageName = name
   t.mock.method(childProcess, 'spawn', (file: string, args: string[], options: SpawnOptions) => {
     const stage = String(options.cwd)
     downloads.push(stage)
@@ -376,17 +466,17 @@ test('npm 只接受精确版本，隔离下载且不运行脚本，重载使用�
     assert.ok(args.includes('--ignore-scripts'))
     assert.ok(args.includes('--no-bin-links'))
     assert.ok(args.includes('--registry=https://registry.npmjs.org/'))
-    assert.deepEqual(args.slice(-2), ['--', spec])
+    assert.deepEqual(args.slice(-2), ['--', expectedSpec])
     // Simulate the registry response only. Use a real package root, hoisted
     // dependency, web asset and dynamic entry, including on a later reload.
-    const folder = join(stage, 'node_modules', name)
+    const folder = join(stage, 'node_modules', packageName)
     const dep = join(stage, 'node_modules', 'trees-fixture-runtime')
     mkdirSync(folder, { recursive: true })
     mkdirSync(dep, { recursive: true })
     writeFileSync(
       join(folder, 'package.json'),
       JSON.stringify({
-        name,
+        name: packageName,
         version: declared,
         main: 'plugin.mjs',
         scripts: { install: 'node install.mjs' },
@@ -406,11 +496,7 @@ test('npm 只接受精确版本，隔离下载且不运行脚本，重载使用�
     syncBuiltinESMExports()
   })
   for (const source of [
-    'npm:fixture@latest',
     '@scope/pkg',
-    'npm:pkg@^1.2.3',
-    'npm:pkg@1.x',
-    'npm:pkg@1.2.3-preview.01',
     'npm:pkg@1.2.3-dev_branch',
     'npm:pack@1.0.0 --help',
     'npm:file:whatever',
@@ -423,9 +509,19 @@ test('npm 只接受精确版本，隔离下载且不运行脚本，重载使用�
   declared = '1.2.4'
   await assert.rejects(global(action), /invalid_plugin_package/)
   declared = version
-  const item = (await global(action)).packages[0]
+  const item = (await global(action)).packages.find((pkg) => pkg.versions[0].source === action.source)
+  assert.ok(item)
   assert.equal(item.versions[0].source, action.source)
   assert.equal(downloads.length, 2)
+  for (const source of ['npm:fixture@latest', 'npm:fixture@^1.2.3', 'npm:fixture@1.x']) {
+    expectedSpec = source.slice(4)
+    packageName = 'fixture'
+    declared = '1.2.4'
+    const installed = (await global({ kind: 'import', source })).packages.find(
+      (pkg) => pkg.versions[0].source === source,
+    )
+    assert.ok(installed, source)
+  }
   for (const path of downloads) assert.equal(existsSync(path), false)
   assert.equal(entries.length, 0)
   const host = open()
@@ -434,7 +530,7 @@ test('npm 只接受精确版本，隔离下载且不运行脚本，重载使用�
   await change(host, { kind: 'reload', id: item.id })
   assert.equal(entries.length, 2)
   assert.equal(host.asset(entries[1].instance, 'view.css').toString(), 'div{}')
-  assert.equal(downloads.length, 2)
+  assert.equal(downloads.length, 5)
 })
 
 test('重载先撤销旧实例，等待异步清理后才启动新实例，降权立即失效', async (t) => {

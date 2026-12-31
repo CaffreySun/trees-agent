@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
@@ -352,17 +361,41 @@ test('外部删除后先拒绝旧版本，原分支重新读取确认缺失后�
   assert.equal(readFileSync(file, 'utf8'), '明确新内容')
 })
 
-test('读写和浏览均限制在实际工作区，不跟随越界目录链接', async (t) => {
+test('文件工具跟随项目内外的符号链接读写和浏览，目录链接列出目标内容', async (t) => {
   const { root, base, tools } = sandbox(t)
   const a = tools.forBranch('a')
+  const shared = join(base, 'shared')
+  mkdirSync(shared)
+  writeFileSync(join(shared, 'guide.md'), 'outer')
   writeFileSync(join(base, 'outside.txt'), 'test')
-  linkDirectory(base, join(root, 'outside'))
-  for (const path of ['../outside.txt', 'outside/outside.txt']) {
-    await assert.rejects(a.read.execute('x', { path }), /outside_workspace/)
-    await assert.rejects(a.write.execute('y', { path, content: 'bad' }), /outside_workspace/)
-  }
-  assert.equal(readFileSync(join(base, 'outside.txt'), 'utf8'), 'test')
-  assert.throws(() => tools.browse('outside'), /outside_workspace/)
+  if (!linkFile(t, 'symbolic', join(shared, 'guide.md'), join(root, 'guide.md'))) return
+  linkDirectory(shared, join(root, 'docs'))
+  let first = ''
+  await assert.doesNotReject(async () => {
+    first = (await a.read.execute('r1', { path: 'guide.md' })).content[0].text
+  })
+  assert.match(first, /outer/)
+  await a.write.execute('w1', { path: 'guide.md', content: 'updated' })
+  assert.equal(readFileSync(join(shared, 'guide.md'), 'utf8'), 'updated')
+  assert.equal(lstatSync(join(root, 'guide.md')).isSymbolicLink(), true)
+  assert.deepEqual(
+    tools.browse('docs').map((x) => x.name),
+    ['guide.md'],
+  )
+  const docs = tools.browse('docs')
+  assert.match((await a.read.execute('r2', { path: docs[0].path })).content[0].text, /updated/)
+  const listing = tools.browse()
+  assert.equal(listing.find((x) => x.name === 'guide.md')?.directory, false)
+  assert.equal(listing.find((x) => x.name === 'docs')?.directory, true)
+  await a.write.execute('w2', { path: join(base, 'direct.txt'), content: 'direct' })
+  assert.equal(readFileSync(join(base, 'direct.txt'), 'utf8'), 'direct')
+  await a.read.execute('r3', { path: '../outside.txt' })
+  await a.write.execute('w3', { path: '../outside.txt', content: 'changed' })
+  assert.equal(readFileSync(join(base, 'outside.txt'), 'utf8'), 'changed')
+  assert.deepEqual(
+    tools.browse(shared).map((x) => x.name),
+    ['guide.md'],
+  )
 })
 
 test('命令从工作区启动且继承完整用户环境，包括模型密钥变量，超长输出标记截断，取消会收到进程退出', async (t) => {
@@ -522,9 +555,8 @@ test('宿主核对内容时取消任务，未被执行的写入不能留下新�
   assert.equal(existsSync(join(root, 'pending')), false)
 })
 
-test('宿主核对内容期间文件变成共享链接，拒绝同时改动两个名字的文件', async (t) => {
+test('宿主核对内容期间文件变成共享链接，写入只替换当前名字，不改另一个名字', async (t) => {
   const { root } = sandbox(t)
-  const { linkSync } = await import('node:fs')
   const path = 'old.txt'
   writeFileSync(join(root, path), 'original')
   const tools = workspaceTools(root, {
@@ -535,9 +567,36 @@ test('宿主核对内容期间文件变成共享链接，拒绝同时改动两�
     },
   }).forBranch('work')
   await tools.read.execute('read', { path })
-  await assert.rejects(tools.write.execute('write', { path, content: 'new' }), /linked_file/)
-  for (const name of [path, 'shared.txt'])
-    assert.equal(readFileSync(join(root, name), 'utf8'), 'original')
+  await tools.write.execute('write', { path, content: 'new' })
+  assert.equal(readFileSync(join(root, path), 'utf8'), 'new')
+  assert.equal(readFileSync(join(root, 'shared.txt'), 'utf8'), 'original')
+})
+
+test('硬链接文件可读、列出、编辑和写入，写入只替换当前名字', async (t) => {
+  const { root, tools } = sandbox(t)
+  const path = 'old.txt'
+  writeFileSync(join(root, path), 'original')
+  linkSync(join(root, path), join(root, 'shared.txt'))
+  const branch = tools.forBranch('work')
+  let listing: ReturnType<typeof tools.browse> = []
+  assert.doesNotThrow(() => {
+    listing = tools.browse()
+  })
+  assert.deepEqual(
+    listing.map((x) => x.name),
+    ['old.txt', 'shared.txt'],
+  )
+  assert.match((await branch.read.execute('r1', { path })).content[0].text, /original/)
+  await branch.edit.execute('e1', {
+    path,
+    edits: [{ oldText: 'original', newText: 'edited' }],
+  })
+  assert.equal(readFileSync(join(root, path), 'utf8'), 'edited')
+  assert.equal(readFileSync(join(root, 'shared.txt'), 'utf8'), 'original')
+  await branch.read.execute('r2', { path })
+  await branch.write.execute('w1', { path, content: 'new' })
+  assert.equal(readFileSync(join(root, path), 'utf8'), 'new')
+  assert.equal(readFileSync(join(root, 'shared.txt'), 'utf8'), 'original')
 })
 
 test('超出可管理大小的新内容在改动文件或目录之前被拒绝', async (t) => {
@@ -550,6 +609,40 @@ test('超出可管理大小的新内容在改动文件或目录之前被拒绝',
   await assert.rejects(branch.write.execute('write', { path, content }), /unsupported_file/)
   const { statSync } = await import('node:fs')
   assert.equal(statSync(join(root, path)).size, 6)
+})
+
+test('超过 16 MiB 的文件按请求的行范围读取，编辑和写入仍受大小上限限制', async (t) => {
+  const { root, tools } = sandbox(t)
+  const branch = tools.forBranch('big')
+  const path = 'big.log'
+  const count = Math.ceil((17 * 1024 * 1024) / 5)
+  writeFileSync(join(root, path), 'line\n'.repeat(count))
+  let first = ''
+  await assert.doesNotReject(async () => {
+    first = (await branch.read.execute('r1', { path, offset: 1, limit: 2 })).content[0].text
+  })
+  assert.equal(
+    first,
+    'line\nline\n\n[Showing lines 1-2. Next line is 3 of ' + count + '. Use offset=3 to continue.]',
+  )
+  const paged = await branch.read.execute('paged', { path })
+  assert.equal(paged.details.truncated, true)
+  assert.match(paged.content[0].text, /Showing lines 1-2000\. Next line is 2001 of /)
+  const later = await branch.read.execute('r2', { path, offset: 1000, limit: 1 })
+  assert.equal(
+    later.content[0].text,
+    'line\n\n[Showing lines 1000-1000. Next line is 1001 of ' +
+      count +
+      '. Use offset=1001 to continue.]',
+  )
+  const tail = await branch.read.execute('r3', { path, offset: count, limit: 1 })
+  assert.equal(tail.content[0].text, 'line\n')
+  await assert.rejects(branch.read.execute('past', { path, offset: count + 2 }), /invalid_offset/)
+  await assert.rejects(
+    branch.edit.execute('e1', { path, edits: [{ oldText: 'line', newText: 'new' }] }),
+    /unsupported_file/,
+  )
+  await assert.rejects(branch.write.execute('w1', { path, content: 'small' }), /unsupported_file/)
 })
 
 test('命令放行前工作区被替换或任务被取消，不进入命令执行', async (t) => {
@@ -576,56 +669,67 @@ test('命令放行前工作区被替换或任务被取消，不进入命令执�
   )
 })
 
-test('文件符号链接不能绕过敏感路径检查', async (t) => {
+test('项目文件不按文件名拦截，凭据名文件和符号链接同样可读写', async (t) => {
   const { root, tools } = sandbox(t)
   const target = join(root, '.env.local')
   const path = 'file-alias'
   writeFileSync(target, 'PRIVATE')
   if (!linkFile(t, 'symbolic', target, join(root, path))) return
   const client = tools.forBranch('scope')
-  await assert.rejects(client.read.execute('r', { path }), /protected_path/)
-  await assert.rejects(client.write.execute('w', { path, content: 'new' }), /protected_path/)
-  assert.equal(readFileSync(target, 'utf8'), 'PRIVATE')
+  assert.match((await client.read.execute('r', { path })).content[0].text, /PRIVATE/)
+  await client.write.execute('w', { path, content: 'new' })
+  assert.equal(readFileSync(target, 'utf8'), 'new')
+  assert.equal(lstatSync(join(root, path)).isSymbolicLink(), true)
 })
 
-test('普通文件工具拒绝敏感文件、控制目录和它们的别名，仍能编辑示例配置', async (t) => {
+test('普通文件工具可读取、编辑、列出控制目录与凭据名文件，并保留示例文件', async (t) => {
   const { root, tools } = sandbox(t)
-  const { linkSync } = await import('node:fs')
   const client = tools.forBranch('scope')
-  for (const folder of ['.git', '.trees', '.ssh', '.agents']) mkdirSync(join(root, folder))
+  for (const folder of ['.git', '.trees', '.ssh', '.agents', 'nested']) mkdirSync(join(root, folder))
   writeFileSync(join(root, '.env.local'), 'PRIVATE')
-  writeFileSync(join(root, '.ssh', 'record.txt'), 'PRIVATE')
+  writeFileSync(join(root, '.ssh', 'id_ed25519'), 'PRIVATE')
+  writeFileSync(join(root, '.git', 'config'), '[core]')
+  writeFileSync(join(root, '.trees', 'settings.json'), '{}')
+  writeFileSync(join(root, '.npmrc'), 'registry=https://registry.example')
+  writeFileSync(join(root, 'key.pem'), 'CERT')
+  writeFileSync(join(root, 'credentials.json'), '{}')
+  writeFileSync(join(root, 'nested', '.ENV.PROD'), 'NESTED')
   linkDirectory(join(root, '.ssh'), join(root, 'alias'))
   linkSync(join(root, '.env.local'), join(root, 'link'))
+  assert.match((await client.read.execute('hard-read', { path: 'link' })).content[0].text, /PRIVATE/)
+  await client.write.execute('hard-write', { path: 'link', content: 'changed' })
+  assert.equal(readFileSync(join(root, 'link'), 'utf8'), 'changed')
+  assert.equal(readFileSync(join(root, '.env.local'), 'utf8'), 'PRIVATE')
   for (const path of [
     '.env.local',
-    'alias/record.txt',
-    'link',
+    'alias/id_ed25519',
     '.git/config',
     '.trees/settings.json',
     '.ssh/id_ed25519',
     '.npmrc',
     'key.pem',
     'nested/.ENV.PROD',
+    'credentials.json',
   ]) {
-    await assert.rejects(client.read.execute('r', { path }), /protected_path|linked_file/)
-    await assert.rejects(
-      client.write.execute('w', { path, content: 'new' }),
-      /protected_path|linked_file/,
-    )
+    await client.read.execute('r:' + path, { path })
+    await client.write.execute('w:' + path, { path, content: 'updated:' + path })
+    assert.equal(readFileSync(join(root, path), 'utf8'), 'updated:' + path)
   }
-  for (const path of ['AGENTS.md', '.agents/skills/name/SKILL.md'])
-    await assert.rejects(client.write.execute('w', { path, content: 'instruction' }), /protected_path/)
-  assert.throws(() => tools.browse('.git'), /protected_path/)
+  for (const path of ['AGENTS.md', '.agents/skills/name/SKILL.md']) {
+    await client.write.execute('w:' + path, { path, content: 'instruction' })
+    assert.equal(readFileSync(join(root, path), 'utf8'), 'instruction')
+  }
   await client.write.execute('ok', { path: '.env.example', content: 'EXAMPLE=' })
   assert.deepEqual(
-    tools.browse().map((x) => x.name),
-    ['.agents', '.env.example'],
+    tools.browse('.git').map((x) => x.name),
+    ['config'],
   )
-  assert.equal(readFileSync(join(root, '.env.local'), 'utf8'), 'PRIVATE')
+  const names = tools.browse().map((x) => x.name)
+  for (const name of ['.agents', '.env.example', '.env.local', '.git', '.trees', 'alias', 'key.pem'])
+    assert.ok(names.includes(name), name)
 })
 
-test('普通读写核对单一常规文件，缩短内容后没有旧尾部，保留可执行位，保护本地身份配置', async (t) => {
+test('普通读写核对单一常规文件，缩短内容后没有旧尾部，保留可执行位', async (t) => {
   const { root, tools } = sandbox(t)
   const { statSync, chmodSync } = await import('node:fs')
   const file = join(root, 'run.sh')
@@ -636,21 +740,9 @@ test('普通读写核对单一常规文件，缩短内容后没有旧尾部，�
   await branch.write.execute('write', { path: 'run.sh', content: 'echo new\n' })
   assert.equal(readFileSync(file, 'utf8'), 'echo new\n')
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o700)
-  for (const path of [
-    '.codex/auth.json',
-    '.claude/.credentials.json',
-    '.config/gh/hosts.yml',
-    '.yarnrc.yml',
-    'sign.keystore',
-  ]) {
-    mkdirSync(join(root, path, '..'), { recursive: true })
-    writeFileSync(join(root, path), 'sensitive')
-    await assert.rejects(branch.read.execute('read', { path }), /protected_path/)
-    await assert.rejects(branch.write.execute('write', { path, content: 'x' }), /protected_path/)
-  }
 })
 
-test('同仓库的 git worktree 可读写，其他仓库、越界链接和受保护路径仍拒绝', async (t) => {
+test('同仓库的 git worktree 与其他路径均可读写，保留版本核对、只读和效果审计', async (t) => {
   try {
     execFileSync('git', ['--version'], { stdio: 'ignore' })
   } catch {
@@ -680,33 +772,25 @@ test('同仓库的 git worktree 可读写，其他仓库、越界链接和受保
   const other = join(base, 'other')
   mkdirSync(join(other, '.git'), { recursive: true })
   writeFileSync(join(other, 'note.txt'), 'private')
-  await assert.rejects(a.read.execute('r2', { path: join(other, 'note.txt') }), /outside_workspace/)
-  await assert.rejects(
-    a.write.execute('w2', { path: join(other, 'note.txt'), content: 'x' }),
-    /outside_workspace/,
-  )
+  await a.read.execute('r2', { path: join(other, 'note.txt') })
+  await a.write.execute('w2', { path: join(other, 'note.txt'), content: 'changed' })
+  assert.equal(readFileSync(join(other, 'note.txt'), 'utf8'), 'changed')
   linkDirectory(base, join(wt, 'out'))
   writeFileSync(join(base, 'outside.txt'), 'test')
-  await assert.rejects(
-    a.read.execute('r3', { path: join(wt, 'out', 'outside.txt') }),
-    /outside_workspace/,
+  assert.match(
+    (await a.read.execute('r3', { path: join(wt, 'out', 'outside.txt') })).content[0].text,
+    /test/,
   )
-  await assert.rejects(
-    a.write.execute('w3', { path: join(wt, '.env'), content: 'KEY=1' }),
-    /protected_path/,
-  )
-  await assert.rejects(
-    a.write.execute('w4', { path: join(wt, 'AGENTS.md'), content: 'x' }),
-    /protected_path/,
-  )
-  await assert.rejects(
-    a.write.execute('w4b', { path: join(wt, '.git', 'x'), content: 'x' }),
-    /protected_path/,
-  )
+  await a.write.execute('w3', { path: join(wt, '.env'), content: 'KEY=1' })
+  assert.equal(readFileSync(join(wt, '.env'), 'utf8'), 'KEY=1')
+  await a.write.execute('w4', { path: join(wt, 'AGENTS.md'), content: 'x' })
+  assert.equal(readFileSync(join(wt, 'AGENTS.md'), 'utf8'), 'x')
+  await a.write.execute('w4b', { path: join(root, '.git', 'x'), content: 'x' })
+  assert.equal(readFileSync(join(root, '.git', 'x'), 'utf8'), 'x')
   writeFileSync(join(base, 'plain.txt'), 'plain')
-  await assert.rejects(a.read.execute('r4', { path: join(base, 'plain.txt', 'x') }), /outside_workspace/)
-  assert.throws(() => tools.browse(wt), /outside_workspace/)
-  assert.throws(() => tools.browse('../wt'), /outside_workspace/)
+  await assert.rejects(a.read.execute('r4', { path: join(base, 'plain.txt', 'x') }), /ENOTDIR/)
+  assert.ok(tools.browse(wt).some((x) => x.name === 'readme.md'))
+  assert.ok(tools.browse('../wt').some((x) => x.name === 'readme.md'))
   const effects: { kind: string; path?: string; content?: string }[] = []
   const audited = workspaceTools(root, {
     allowShell: true,
@@ -729,22 +813,25 @@ test('同仓库的 git worktree 可读写，其他仓库、越界链接和受保
   await assert.rejects(readOnly.write.execute('w6', { path: target, content: 'x' }), /read_only/)
 })
 
-test('worktree 通过 .git 文件与共同仓库目录识别，不要求工具启动时仓库已存在', async (t) => {
+test('项目目录外的普通路径也可直接读写、编辑和浏览', async (t) => {
   const { base, root } = sandbox(t)
-  mkdirSync(join(root, '.git', 'worktrees', 'manual-wt'), { recursive: true })
-  const wt = join(base, 'manual-wt')
-  mkdirSync(wt)
-  writeFileSync(join(wt, '.git'), 'gitdir: ' + join(root, '.git', 'worktrees', 'manual-wt') + '\n')
-  writeFileSync(join(root, '.git', 'worktrees', 'manual-wt', 'commondir'), '../..\n')
-  const branch = workspaceTools(root, { allowShell: false }).forBranch('a')
-  await branch.write.execute('w1', { path: join(wt, 'docs', 'note.md'), content: 'note\n' })
-  assert.equal(readFileSync(join(wt, 'docs', 'note.md'), 'utf8'), 'note\n')
-  await branch.read.execute('r1', { path: join(wt, 'docs', 'note.md') })
+  const external = join(base, 'external')
+  mkdirSync(external)
+  const tools = workspaceTools(root, { allowShell: false })
+  const branch = tools.forBranch('a')
+  const note = join(external, 'docs', 'note.md')
+  await branch.write.execute('w1', { path: note, content: 'note\n' })
+  assert.equal(readFileSync(note, 'utf8'), 'note\n')
+  await branch.read.execute('r1', { path: note })
   await branch.edit.execute('e1', {
-    path: join(wt, 'docs', 'note.md'),
+    path: note,
     edits: [{ oldText: 'note', newText: 'changed' }],
   })
-  assert.equal(readFileSync(join(wt, 'docs', 'note.md'), 'utf8'), 'changed\n')
+  assert.equal(readFileSync(note, 'utf8'), 'changed\n')
+  assert.deepEqual(
+    tools.browse(external).map((x) => x.name),
+    ['docs'],
+  )
 })
 
 test('write 可按 append 在已读文件末尾分批追加，沿用版本核对、只读和效果审计', async (t) => {

@@ -1,4 +1,4 @@
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
@@ -17,8 +17,14 @@ function prepareDatabase(path: string) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
     }
   }
-  const info = lstatSync(path)
-  requireThat(info.isFile() && info.nlink === 1, 'unsafe_database_file')
+  const info = (() => {
+    try {
+      return statSync(path)
+    } catch {
+      throw new TreesError('unsafe_database_file')
+    }
+  })()
+  requireThat(info.isFile(), 'unsafe_database_file')
 }
 export function openDatabase(path: string) {
   // CLI help and version checks do not need to load the experimental SQLite module.
@@ -32,10 +38,10 @@ export function openDatabase(path: string) {
 export function branchReader() {
   const cache = new Map<string, { stamp: string; branches: BranchSummary[] }>()
   function location(directory: string) {
-    requireThat(lstatSync(directory).isDirectory(), 'unsafe_session_directory')
+    requireThat(statSync(directory).isDirectory(), 'unsafe_session_directory')
     const path = join(directory, 'state.db')
-    const stat = lstatSync(path, { bigint: true })
-    requireThat(stat.isFile() && stat.nlink === 1n, 'unsafe_database_file')
+    const stat = statSync(path, { bigint: true })
+    requireThat(stat.isFile(), 'unsafe_database_file')
     const wal = existsSync(path + '-wal')
     const stamp = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
     return { directory, path, wal, stamp }
@@ -118,7 +124,7 @@ export function branchReader() {
 // Keep the ownership transaction out of the database holding user data.
 export function openSessionStore(directory: string) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  requireThat(lstatSync(directory).isDirectory(), 'unsafe_session_directory')
+  requireThat(statSync(directory).isDirectory(), 'unsafe_session_directory')
   checkDatabases(directory, ['state.db', 'owner.db'])
   const owner = openDatabase(join(directory, 'owner.db'))
   try {
@@ -244,7 +250,15 @@ export type SessionStore = ReturnType<typeof openSessionStore>
 export function checkDatabases(directory: string, names: readonly string[]) {
   for (const name of names)
     for (const suffix of ['', '-wal', '-shm', '-journal']) {
-      const info = lstatSync(join(directory, name + suffix), { throwIfNoEntry: false })
-      requireThat(!info || (info.isFile() && info.nlink === 1), 'unsafe_database_file')
+      const path = join(directory, name + suffix)
+      if (!lstatSync(path, { throwIfNoEntry: false })) continue
+      const info = (() => {
+        try {
+          return statSync(path)
+        } catch {
+          throw new TreesError('unsafe_database_file')
+        }
+      })()
+      requireThat(info.isFile(), 'unsafe_database_file')
     }
 }

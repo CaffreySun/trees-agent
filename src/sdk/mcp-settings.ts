@@ -1,4 +1,4 @@
-import { lstatSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { id, requireThat, TreesError } from '../core/ledger.ts'
@@ -55,8 +55,10 @@ function definitions(path: string, check: () => void) {
   function read() {
     check()
     try {
-      return lstatSync(path, { throwIfNoEntry: false })
-        ? new TextDecoder('utf-8', { fatal: true }).decode(readRegular(path, 2 * maxBytes + 128))
+      return statSync(path, { throwIfNoEntry: false })
+        ? new TextDecoder('utf-8', { fatal: true }).decode(
+            readRegular(path, 2 * maxBytes + 128, undefined, true),
+          )
         : '[]'
     } catch {
       throw new TreesError('invalid_mcp_config')

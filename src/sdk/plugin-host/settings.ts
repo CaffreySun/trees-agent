@@ -1,4 +1,4 @@
-import { existsSync, lstatSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { fingerprint, id, requireThat, TreesError } from '../../core/ledger.ts'
@@ -125,16 +125,16 @@ export function activeSettings(location: Location) {
   location.checkData()
   checkDatabases(location.data, [filename])
   const path = join(location.data, filename)
-  const original = lstatSync(path)
+  const original = statSync(path)
   const db = openDatabase(path)
   const stamp = db.prepare('PRAGMA data_version')
   let cached: State | undefined
   let revision: unknown
   return {
     read() {
-      const file = lstatSync(path)
+      const file = statSync(path, { throwIfNoEntry: false })
       requireThat(
-        file.isFile() && file.nlink === 1 && file.dev === original.dev && file.ino === original.ino,
+        file?.isFile() && file.dev === original.dev && file.ino === original.ino,
         'invalid_plugin_settings',
       )
       const version = stamp.get()?.data_version
@@ -250,7 +250,7 @@ export async function changePackage(
   action: PackageChange,
   verify: (state: State) => void,
   signal: AbortSignal,
-  context?: { owner: string; root: string },
+  context?: { owner: string },
 ) {
   const check = (state: State) => {
     verify(state)
@@ -275,7 +275,7 @@ export async function changePackage(
   }
 
   check(readState(location))
-  const version = await install(location, action.source, signal, context?.root)
+  const version = await install(location, action.source, signal)
   let previous: string | undefined
   try {
     await commit(location, (state) => {

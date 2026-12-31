@@ -1,21 +1,14 @@
 import { type ChildProcessByStdio, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import {
-  accessSync,
-  constants,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  statSync,
-} from 'node:fs'
-import { readdir, rm } from 'node:fs/promises'
+import { accessSync, constants, mkdirSync, mkdtempSync, realpathSync, statSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import type { JSONRPCMessage } from '@modelcontextprotocol/client'
 import { requireThat, TreesError } from '../core/ledger.ts'
 import { mcpCwd, mcpEnvKey, mcpNpx, mcpNpxPackage, mcpRecord } from '../policy/mcp.ts'
+import { warnLoosePermissions } from './data-permissions.ts'
 import type { McpStdioOptions } from './mcp-runtime.ts'
 import { decode, encode, invalid, McpTransport, maxMessageBytes } from './mcp-transport.ts'
 import { readRegular } from './regular-file.ts'
@@ -132,35 +125,31 @@ function packageEntry(temp: string, name: string) {
 
 // The SDK alone supplies this private child of its verified data directory.
 // Never reuse node_modules, executable files or npm configuration from it.
-async function downloadCache(path: string, cwd: string | undefined, signal: AbortSignal) {
-  requireThat(
-    isAbsolute(path) && dirname(path) !== path && realpathSync(dirname(path)) === dirname(path),
-    failed,
-  )
-  if (cwd) {
-    const root = realpathSync(cwd)
-    requireThat(outside(root, path) && outside(path, root), failed)
-  }
+const cacheRoots = new Map<string, { folder: string; dev: number; ino: number }>()
+async function downloadCache(path: string, signal: AbortSignal) {
+  requireThat(isAbsolute(path) && dirname(path) !== path, failed)
+  signal.throwIfAborted()
   mkdirSync(path, { recursive: true, mode: 0o700 })
-  const root = lstatSync(path)
-  requireThat(root.isDirectory() && !root.isSymbolicLink() && realpathSync(path) === path, failed)
-  if (!windows) requireThat(root.uid === process.getuid?.() && (root.mode & 0o022) === 0, failed)
-  // Reject links below the root as well. Keep cancellation responsive when
-  // npm has cached a large number of packages.
-  const pending = [path]
-  for (const dir of pending) {
-    signal.throwIfAborted()
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      requireThat(!entry.isSymbolicLink(), failed)
-      if (entry.isDirectory()) pending.push(join(dir, entry.name))
-    }
-  }
-  const current = lstatSync(path)
+  const folder = realpathSync.native(path)
+  const root = statSync(folder)
+  requireThat(root.isDirectory(), failed)
+  const known = cacheRoots.get(path)
+  if (known) {
+    requireThat(
+      known.folder === folder &&
+        known.dev === root.dev &&
+        known.ino === root.ino &&
+        realpathSync.native(path) === folder,
+      failed,
+    )
+  } else cacheRoots.set(path, { folder, dev: root.dev, ino: root.ino })
+  warnLoosePermissions(folder, root.mode, root.uid)
+  const current = statSync(folder)
   requireThat(
-    current.dev === root.dev && current.ino === root.ino && realpathSync(path) === path,
+    current.dev === root.dev && current.ino === root.ino && realpathSync.native(path) === folder,
     failed,
   )
-  return path
+  return folder
 }
 
 export async function preparePackage(
@@ -181,9 +170,7 @@ export async function preparePackage(
     '--prefix',
     dir,
     '--cache',
-    options.npmCache === undefined
-      ? join(dir, 'cache')
-      : await downloadCache(options.npmCache, options.cwd, signal),
+    options.npmCache === undefined ? join(dir, 'cache') : await downloadCache(options.npmCache, signal),
     '--logs-dir',
     join(dir, 'logs'),
     ...(/@\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(spec) ? ['--prefer-offline'] : []),

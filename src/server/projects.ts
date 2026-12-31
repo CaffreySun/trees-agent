@@ -2,9 +2,7 @@ import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
-import { permitsPath } from '../policy/files.ts'
 import { type Access, approvalQueue } from '../policy/project-access.ts'
-import { checkDataSeparation } from '../sdk/configuration.ts'
 import type { createWorkspaceOpener } from '../sdk/index.ts'
 import { readRegular } from '../sdk/regular-file.ts'
 import { projectIdentity } from '../sdk/workspace-tools.ts'
@@ -27,7 +25,6 @@ export function projectPath(path: string): ProjectPath {
   try {
     const directory = realpathSync.native(path)
     requireThat(directoryName.safeParse(directory).success, 'invalid_workspace')
-    requireThat(permitsPath(path) && permitsPath(directory), 'protected_path')
     const file = statSync(directory, { bigint: true })
     requireThat(file.isDirectory(), 'invalid_workspace')
     return {
@@ -60,7 +57,7 @@ export function recentProjects(data: string, check: () => void) {
     const file = lstatSync(path, { throwIfNoEntry: false })
     if (!file) return { file, entries: [], pathsOnly: true }
     try {
-      const content = readRegular(path, 512 * 1024, file)
+      const content = readRegular(path, 512 * 1024, file, true)
       const entries = recentEntries.parse(JSON.parse(content.toString('utf8')))
       // Legacy path-only lists do not grant access to a project.
       return { file, entries, pathsOnly: entries.every((item) => typeof item === 'string') }
@@ -116,7 +113,7 @@ export function workbenchState(data: string, check: () => void) {
       const file = lstatSync(path, { throwIfNoEntry: false })
       if (!file) return { projects: [] }
       checkPrivateFile(path, file, 'invalid_workbench')
-      return workbenchSchema.parse(JSON.parse(readRegular(path, limit, file).toString('utf8')))
+      return workbenchSchema.parse(JSON.parse(readRegular(path, limit, file, true).toString('utf8')))
     },
     save(state: Workbench) {
       check()
@@ -175,9 +172,7 @@ export async function managedProjects(
       locations && (input === '~' || input.startsWith('~/'))
         ? join(locations.home, input.slice(2))
         : input
-    const preview = projectPath(path)
-    if (locations) checkDataSeparation(preview.directory, locations.data)
-    return preview
+    return projectPath(path)
   }
   async function create(path: ProjectPath, mode: Access) {
     locations?.verify()

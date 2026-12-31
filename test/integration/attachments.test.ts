@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { openTrees } from '../../src/sdk/index.ts'
 import { serve } from '../../src/server/http.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
+import { linkDirectory } from '../support/links.ts'
 
 async function boot(provider: ReturnType<typeof capture>, home: string, workspace: string) {
   const app = await openTrees({
@@ -324,4 +325,33 @@ test('用户直接投递只带附件，拒绝伪造元数据，重复提交只�
   })
   assert.equal((await s.delivery(messageId)).state, 'cancelled')
   assert.equal(provider.packets.length, 0)
+})
+
+test('数据目录的 attachments 子目录可以是符号链接', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-attach-link-'))
+  const workspace = join(home, 'workspace')
+  const dataDir = join(home, 'data')
+  const target = join(home, 'external-attachments')
+  mkdirSync(workspace)
+  mkdirSync(dataDir)
+  mkdirSync(target)
+  linkDirectory(target, join(dataDir, 'attachments'))
+  const provider = capture(() => frames('收到'))
+  const app = await openTrees({
+    workspace,
+    home,
+    dataDir,
+    trusted: true,
+    connections: [{ id: 'A', ...fixture }],
+    fetch: provider.fetch,
+  })
+  t.after(async () => {
+    await app.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  const file = app.attachments.create({ name: 'note.txt', data: Buffer.from('linked') })
+  assert.equal(app.attachments.content(file.id).data.toString(), 'linked')
+  const view = await app.workspace()
+  assert.deepEqual(readdirSync(target), [view.id])
+  assert.ok(readdirSync(join(target, view.id)).includes(file.id + '.bin'))
 })

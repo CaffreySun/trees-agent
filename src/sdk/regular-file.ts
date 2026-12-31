@@ -20,14 +20,15 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { id, requireThat } from '../core/ledger.ts'
 import { maxFileBytes } from '../policy/files.ts'
 
 const flags = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
-function checkSameFile(before: Stats, after: Stats | undefined, code: string) {
+function checkSameFile(before: Stats, after: Stats | undefined, code: string, allowLinks = false) {
   requireThat(
     after?.isFile() &&
-      after.nlink === 1 &&
+      (allowLinks || after.nlink === 1) &&
       after.dev === before.dev &&
       after.ino === before.ino &&
       after.size === before.size &&
@@ -39,10 +40,15 @@ function checkSameFile(before: Stats, after: Stats | undefined, code: string) {
   )
 }
 
-export function checkUnchanged(path: string, before: Stats | undefined, code = 'file_changed') {
+export function checkUnchanged(
+  path: string,
+  before: Stats | undefined,
+  code = 'file_changed',
+  allowLinks = false,
+) {
   const after = lstatSync(path, { throwIfNoEntry: false })
   if (!before) return requireThat(!after, code)
-  checkSameFile(before, after, code)
+  checkSameFile(before, after, code, allowLinks)
 }
 
 function createPrivateFile(path: string, text: string) {
@@ -71,20 +77,20 @@ export const digest = (content: Buffer | string) => createHash('sha256').update(
 
 // Callers pass canonical paths. Validate the opened file as well as the path,
 // without truncating it on open. Bound reads even if the file grows afterwards.
-function verify(fd: number, path: string, limit: number, multipleLinks = false) {
+function verify(fd: number, path: string, limit: number, allowLinks = false) {
   const file = fstatSync(fd)
   const named = lstatSync(path)
   requireThat(file.isFile() && file.size <= limit, 'unsupported_file')
-  requireThat(multipleLinks || file.nlink === 1, 'linked_file')
+  requireThat(allowLinks || file.nlink === 1, 'linked_file')
   requireThat(
     file.dev === named.dev && file.ino === named.ino && realpathSync(path) === path,
     'file_changed',
   )
   return file
 }
-function bytes(fd: number, path: string, limit: number, expected?: Stats, multipleLinks = false) {
-  const file = verify(fd, path, limit, multipleLinks)
-  if (expected) checkSameFile(expected, file, 'file_changed')
+function bytes(fd: number, path: string, limit: number, expected?: Stats, allowLinks = false) {
+  const file = verify(fd, path, limit, allowLinks)
+  if (expected) checkSameFile(expected, file, 'file_changed', allowLinks)
   const contents = Buffer.alloc(file.size)
   let offset = 0
   while (offset < contents.length) {
@@ -92,23 +98,61 @@ function bytes(fd: number, path: string, limit: number, expected?: Stats, multip
     requireThat(size, 'file_changed')
     offset += size
   }
-  const after = verify(fd, path, limit, multipleLinks)
+  const after = verify(fd, path, limit, allowLinks)
   requireThat(after.size === file.size && after.ctimeMs === file.ctimeMs, 'file_changed')
   return contents
 }
-export function readRegular(
+export function readRegular(path: string, limit = maxFileBytes, expected?: Stats, allowLinks = false) {
+  requireThat(lstatSync(path).isFile(), 'unsupported_file')
+  const fd = openSync(path, flags | constants.O_RDONLY)
+  try {
+    return bytes(fd, path, limit, expected, allowLinks)
+  } finally {
+    closeSync(fd)
+  }
+}
+// Stream content in fixed-size chunks so large files never need to fit in memory.
+// Returns the SHA-256 digest used for version checks.
+export function readRegularStream(
   path: string,
-  limit = maxFileBytes,
+  limit: number,
+  onText?: (text: string) => void,
   expected?: Stats,
-  multipleLinks = false,
+  allowLinks = false,
 ) {
   requireThat(lstatSync(path).isFile(), 'unsupported_file')
   const fd = openSync(path, flags | constants.O_RDONLY)
   try {
-    return bytes(fd, path, limit, expected, multipleLinks)
+    const file = verify(fd, path, limit, allowLinks)
+    if (expected) checkSameFile(expected, file, 'file_changed', allowLinks)
+    const hash = createHash('sha256')
+    const decoder = onText ? new StringDecoder('utf8') : undefined
+    const chunk = Buffer.allocUnsafe(64 * 1024)
+    let offset = 0
+    while (offset < file.size) {
+      const size = readSync(fd, chunk, 0, Math.min(chunk.length, file.size - offset), offset)
+      requireThat(size, 'file_changed')
+      const piece = chunk.subarray(0, size)
+      hash.update(piece)
+      if (onText && decoder) {
+        const text = decoder.write(piece)
+        if (text) onText(text)
+      }
+      offset += size
+    }
+    if (onText && decoder) {
+      const tail = decoder.end()
+      if (tail) onText(tail)
+    }
+    const after = verify(fd, path, limit, allowLinks)
+    requireThat(after.size === file.size && after.ctimeMs === file.ctimeMs, 'file_changed')
+    return hash.digest('hex')
   } finally {
     closeSync(fd)
   }
+}
+export function digestRegular(path: string, limit = maxFileBytes, expected?: Stats, allowLinks = false) {
+  return readRegularStream(path, limit, undefined, expected, allowLinks)
 }
 function removeOwned(path: string, file: Stats) {
   const named = lstatSync(path, { throwIfNoEntry: false })
@@ -180,10 +224,11 @@ export function writeRegular(path: string, content: string, before: string | nul
   try {
     const fd = openSync(path, flags | constants.O_RDWR)
     try {
-      const original = verify(fd, path, maxFileBytes)
+      const original = verify(fd, path, maxFileBytes, true)
       staged = createFile(temp, content, { fd, stat: original })
       requireThat(
-        digest(bytes(fd, path, maxFileBytes)) === before && fstatSync(fd).ctimeMs === original.ctimeMs,
+        digest(bytes(fd, path, maxFileBytes, undefined, true)) === before &&
+          fstatSync(fd).ctimeMs === original.ctimeMs,
         'file_changed',
       )
       checkUnchanged(temp, staged)

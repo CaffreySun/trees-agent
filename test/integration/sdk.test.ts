@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, type TestContext, test } from 'node:test'
@@ -7,7 +16,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { TreesError } from '../../src/core/index.ts'
 import { openTrees } from '../../src/sdk/index.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
-import { type FileLink, linkDirectory, linkFile } from '../support/links.ts'
+import { linkDirectory, linkFile } from '../support/links.ts'
 
 test('网关前缀后的完整模型名可以提示参考窗口，不改动实际请求预算', async (t) => {
   const options = env(t)
@@ -1326,21 +1335,67 @@ test('只读工作区只提供读取工具，拒绝变更项目默认值，不�
   assert.doesNotMatch(f.packets[0].messages[0].content, /command -v/)
 })
 
-test('会话目录库及附属日志不能链接到其他文件', (t) => checkCatalogLinks(t, 'hard'))
-test('会话目录库及附属日志拒绝文件符号链接', (t) => checkCatalogLinks(t, 'symbolic'))
-
-async function checkCatalogLinks(t: TestContext, kind: FileLink) {
-  const { unlinkSync } = await import('node:fs')
-  const o = env(t)
-  mkdirSync(o.dataDir)
-  for (const suffix of ['', '-wal', '-shm', '-journal']) {
-    const p = join(o.dataDir, 'catalog.db' + suffix)
-    if (!linkFile(t, kind, join(o.workspace, 'AGENTS.md'), p)) return
-    await assert.rejects(openTrees(o), /unsafe_database_file/)
-    unlinkSync(p)
+test('会话目录库及附属日志跟随符号链接和硬链接，断链或非文件仍拒绝', async (t) => {
+  const seedOptions = env(t)
+  const seed = await openTrees(seedOptions)
+  await seed.close()
+  for (const kind of ['hard', 'symbolic'] as const) {
+    const o = env(t)
+    mkdirSync(o.dataDir)
+    if (!linkFile(t, kind, join(seedOptions.dataDir, 'catalog.db'), join(o.dataDir, 'catalog.db')))
+      return
+    const app = await openTrees(o)
+    try {
+      assert.deepEqual((await app.sessions.list()).items, [])
+    } finally {
+      await app.close()
+    }
   }
-  assert.equal(readFileSync(join(o.workspace, 'AGENTS.md'), 'utf8'), '约定测试')
-}
+  const folder = env(t)
+  mkdirSync(folder.dataDir)
+  mkdirSync(join(folder.dataDir, 'catalog.db'))
+  await assert.rejects(openTrees(folder), /unsafe_database_file/)
+  const dangling = env(t)
+  mkdirSync(dangling.dataDir)
+  symlinkSync(join(dangling.dataDir, 'missing.db'), join(dangling.dataDir, 'catalog.db'))
+  await assert.rejects(openTrees(dangling), /unsafe_database_file/)
+})
+
+test('会话子目录和数据库可为符号链接或硬链接，重开仍可读写', async (t) => {
+  const options = env(t)
+  const provider = capture(() => frames('完成'))
+  let app = await openTrees({ ...options, fetch: provider.fetch })
+  const session = await app.sessions.create({ name: '链接会话' })
+  const opened = await app.sessions.open(session.id)
+  await opened.send({ to: opened.initialBranchId, text: '你好' })
+  await opened.idle()
+  await app.close()
+  const sessions = join(options.dataDir, 'sessions')
+  const original = join(sessions, 'original-' + session.id)
+  const { renameSync, unlinkSync } = await import('node:fs')
+  renameSync(join(sessions, session.id), original)
+  linkDirectory(original, join(sessions, session.id))
+  const db = join(original, 'state.db')
+  renameSync(db, db + '.real')
+  linkFile(t, 'symbolic', db + '.real', db)
+  app = await openTrees({ ...options, fetch: provider.fetch })
+  try {
+    assert.deepEqual(
+      (await app.sessions.list()).items.map((x) => x.id),
+      [session.id],
+    )
+    const reopened = await app.sessions.open(session.id)
+    await reopened.send({ to: reopened.initialBranchId, text: '继续' })
+    await reopened.idle()
+    assert.equal(provider.packets.length, 2)
+  } finally {
+    await app.close()
+    unlinkSync(db)
+    renameSync(db + '.real', db)
+    unlinkSync(join(sessions, session.id))
+    renameSync(original, join(sessions, session.id))
+  }
+})
 
 test('新会话原子选定首轮模型与思考等级，重复创建不改变原选择，不支持的参数不占用目录', async (t) => {
   const options = env(t)
@@ -1697,4 +1752,54 @@ test('重开后同名连接指向新目标，旧分支与继承分支须重新�
   assert.equal(provider.packets.length, 3)
   assert.equal((await next.delivery(message.messageId)).state, 'written')
   assert.match(JSON.stringify(provider.packets.at(-1)), /旧项目内的材料/)
+})
+
+test('数据子目录权限放宽时提示并继续创建会话和附件', async (t) => {
+  if (process.platform === 'win32') return t.skip('Windows 不使用 POSIX 目录权限')
+  const options = env(t)
+  const sessions = join(options.dataDir, 'sessions')
+  mkdirSync(sessions, { recursive: true })
+  chmodSync(sessions, 0o777)
+  const warnings: string[] = []
+  const warn = t.mock.method(console, 'warn', (text: unknown) => warnings.push(String(text)))
+  const app = await openTrees(options)
+  try {
+    const view = await app.workspace()
+    const session = await app.sessions.create({ name: '宽松权限' })
+    assert.ok(session.id)
+    const folder = join(options.dataDir, 'attachments', view.id)
+    mkdirSync(folder, { recursive: true })
+    chmodSync(folder, 0o777)
+    const file = app.attachments.create({ name: 'note.txt', data: Buffer.from('ok') })
+    assert.equal(app.attachments.content(file.id).data.toString(), 'ok')
+    assert.ok(warnings.some((text) => /chmod 700/.test(text)))
+    assert.ok(warn.mock.callCount() >= 2)
+  } finally {
+    t.mock.restoreAll()
+    await app.close()
+  }
+})
+
+test('数据目录的 sessions 子目录可以是符号链接', async (t) => {
+  const options = env(t)
+  const target = join(options.home, 'external-sessions')
+  mkdirSync(target)
+  mkdirSync(options.dataDir)
+  linkDirectory(target, join(options.dataDir, 'sessions'))
+  const provider = capture(() => frames('完成'))
+  let app = await openTrees({ ...options, fetch: provider.fetch })
+  t.after(() => app.close())
+  const session = await app.sessions.create({ name: '链接目录' })
+  const opened = await app.sessions.open(session.id)
+  await opened.send({ to: opened.initialBranchId, text: '你好' })
+  await opened.idle()
+  assert.equal(provider.packets.length, 1)
+  assert.ok(existsSync(join(target, session.id, 'state.db')))
+  await app.close()
+  app = await openTrees({ ...options, fetch: provider.fetch })
+  const list = await app.sessions.list()
+  assert.deepEqual(
+    list.items.map((x) => x.id),
+    [session.id],
+  )
 })

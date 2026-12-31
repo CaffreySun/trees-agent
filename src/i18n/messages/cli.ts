@@ -95,12 +95,11 @@ const en = {
   'cli.hint.unsafe_control_socket':
     'The local control endpoint is unsafe. Check run/control.sock in the data directory.',
   'cli.hint.unsafe_control_directory':
-    'Check the run folder in the data directory; it must be a real folder reserved for the current user.',
+    'Check the run folder in the data directory; it must be a real folder available to the current user.',
   'cli.hint.unsafe_browser_logins':
-    'Check run/browser.json; it must be a separate file readable and writable only by the current user.',
+    'Check run/browser.json; it must be a regular file readable and writable only by the current user, not a symbolic link.',
   'cli.hint.invalid_browser_logins':
     'Couldn’t read browser sign-in records. Move run/browser.json out of the data directory and start again; existing sign-ins will end.',
-  'cli.hint.protected_path': 'A protected directory can’t be opened.',
   'cli.hint.terminal_required':
     'A terminal locked this directory as read-only. Open that project from the terminal or change its permission explicitly.',
   'cli.hint.workspace_busy':
@@ -115,11 +114,11 @@ const en = {
   'cli.hint.control_failed':
     'No complete reply from the background service. Check the service and projects with --status.',
   'cli.hint.multiple_workspaces': 'Only one project directory can be given at a time.',
-  'cli.hint.data_in_workspace':
-    'The project and the Trees data directory can’t contain each other. Run trees on its own and add a project subfolder in the browser.',
-  'cli.hint.unsafe_data_permissions':
-    'Use a separate data directory that only the current user can access.',
   'cli.hint.incomplete_environment': 'Check TREES_MODEL, TREES_BASE_URL and the key settings.',
+  'cli.warning.dataPermissions':
+    'Directory {path} isn’t writable only by the current user. Restrict it with: chmod 700 {path}',
+  'cli.warning.privatePermissions':
+    'File {path} isn’t readable only by the current user. Restrict it with: chmod 600 {path}',
   'cli.provider.default': 'OpenAI compatible',
   'cli.upgrade.noTerminal':
     'The Trees background service is running. Retry in an interactive terminal with --foreground-scripts, or run trees-agent --stop after tasks finish and install again.',
@@ -210,11 +209,11 @@ const zhCN: Record<CliKey, Message> = {
   'cli.hint.invalid_permissions': '只能选择 --read-only、--write、--allow-shell 中的一项。',
   'cli.hint.invalid_command': '请检查命令组合。--status 和 --stop 仅可另加 --data-dir。',
   'cli.hint.unsafe_control_socket': '本地控制入口异常，请检查数据目录的 run/control.sock。',
-  'cli.hint.unsafe_control_directory': '请核对数据目录下的 run 目录，它应为当前用户独占的真实目录。',
-  'cli.hint.unsafe_browser_logins': '请核对 run/browser.json，它应为仅当前用户可读写的独立文件。',
+  'cli.hint.unsafe_control_directory': '请核对数据目录下的 run 目录，它应为当前用户可用的真实目录。',
+  'cli.hint.unsafe_browser_logins':
+    '请核对 run/browser.json，它应为仅当前用户可读写的普通文件，不能是符号链接。',
   'cli.hint.invalid_browser_logins':
     '无法读取浏览器登录记录。移走数据目录中的 run/browser.json 后重新启动，原登录将失效。',
-  'cli.hint.protected_path': '不能打开受保护的目录。',
   'cli.hint.terminal_required': '该目录存在终端只读锁定，请在终端打开该项目或明确调整权限。',
   'cli.hint.workspace_busy': '后台正在完成升级或其他变更，请稍后再试。',
   'cli.hint.workspace_changed': '项目目录已被替换。请先关闭旧项目，核对路径后重新打开。',
@@ -225,10 +224,11 @@ const zhCN: Record<CliKey, Message> = {
   'cli.hint.unsupported_platform': '此平台请使用 --single-workspace 在前台运行。',
   'cli.hint.control_failed': '未收到完整的后台响应，请用 --status 核对服务和项目状态。',
   'cli.hint.multiple_workspaces': '一次只能指定一个项目目录。',
-  'cli.hint.data_in_workspace':
-    '项目与 Trees 数据目录不能互相包含。可单独运行 trees，在网页添加具体的项目子目录。',
-  'cli.hint.unsafe_data_permissions': '请使用仅当前用户能访问的独立数据目录。',
   'cli.hint.incomplete_environment': '请检查 TREES_MODEL、TREES_BASE_URL 和密钥设置。',
+  'cli.warning.dataPermissions':
+    '目录 {path} 不是仅当前用户可写。请限制为仅当前用户可访问：chmod 700 {path}',
+  'cli.warning.privatePermissions':
+    '文件 {path} 不是仅当前用户可读。请限制为仅当前用户可访问：chmod 600 {path}',
   'cli.provider.default': 'OpenAI 兼容',
   'cli.upgrade.noTerminal':
     'Trees 后台正在运行。请在交互终端加 --foreground-scripts 重试，或确认任务结束后运行 trees-agent --stop 再安装。',

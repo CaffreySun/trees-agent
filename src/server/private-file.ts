@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { lstatSync, type Stats } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { requireThat } from '../core/ledger.ts'
+import { warnLoosePermissions } from '../sdk/data-permissions.ts'
 import { checkUnchanged, replacePrivateFile as replace } from '../sdk/regular-file.ts'
 
 // Windows mode bits cannot express an owner-only file. Never interpolate paths
@@ -58,10 +59,10 @@ function windowsAccess(path: string | undefined, code: string, write?: { temp: s
 }
 
 export function checkPrivateFile(path: string, file: Stats, code: string) {
-  requireThat(file.isFile() && file.nlink === 1, code)
-  if (process.platform === 'win32') windowsAccess(path, code)
-  else requireThat(file.uid === process.getuid?.() && !(file.mode & 0o077), code)
-  checkUnchanged(path, file, code)
+  requireThat(file.isFile(), code)
+  if (process.platform !== 'win32')
+    warnLoosePermissions(path, file.mode, file.uid, 0o077, 'cli.warning.privatePermissions')
+  checkUnchanged(path, file, code, true)
 }
 
 // Retain the identity from a read-modify-write, including an absent file.
@@ -74,17 +75,15 @@ export function replacePrivateFile(
   read?: { file: Stats | undefined; pathsOnly: boolean },
 ) {
   const before = read ? read.file : lstatSync(path, { throwIfNoEntry: false })
-  if (before) requireThat(before.isFile() && before.nlink === 1, code)
+  if (before) requireThat(before.isFile(), code)
   const inspect = before && !read?.pathsOnly
   const verify = () => {
     check()
-    checkUnchanged(path, before)
+    checkUnchanged(path, before, undefined, true)
   }
   if (process.platform !== 'win32') {
     if (inspect) checkPrivateFile(path, before, code)
     return replace(path, content, verify)
   }
-  replace(path, content, verify, (temp, text) =>
-    windowsAccess(inspect ? path : undefined, code, { temp, text }),
-  )
+  replace(path, content, verify, (temp, text) => windowsAccess(undefined, code, { temp, text }))
 }

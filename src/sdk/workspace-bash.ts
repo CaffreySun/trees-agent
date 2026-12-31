@@ -37,16 +37,14 @@ interface BashOptions {
   maxOutputBytes?: number
 }
 
-// Commands and the shared service inherit the user's regular environment so
-// SSH agents, proxies and language toolchains work. Trees' own model keys never
-// enter a child process. Names are compared like Windows environment variables.
+// Commands and the shared service inherit the user's full environment so SSH
+// agents, proxies, language toolchains and the user's own model keys work as
+// they do in a shell. Names are compared like Windows environment variables.
 export function commandEnvironment(omit: readonly string[] = []): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
   const skipped = new Set(omit.map((name) => name.toUpperCase()))
   for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue
-    const name = key.toUpperCase()
-    if (skipped.has(name) || name === 'TREES_API_KEY' || name.startsWith('TREES_KEY_')) continue
+    if (value === undefined || skipped.has(key.toUpperCase())) continue
     env[key] = value
   }
   return env

@@ -487,7 +487,7 @@ test('正式命令行复用配对网页，项目指令、工具与草稿相互�
   assert.equal(readFileSync(join(second, 'approved.txt'), 'utf8'), 'local\ncargo\ngo\n')
   assert.equal(
     readFileSync(join(second, 'env.txt'), 'utf8'),
-    join(home, 'agent.sock') + '|fixture-profile||',
+    join(home, 'agent.sock') + '|fixture-profile|' + token + '|' + token,
   )
   const search = readFileSync(join(second, 'search.txt'), 'utf8')
   assert.ok(!search.includes(first), '命令环境不能继承首个项目的私有工具路径')

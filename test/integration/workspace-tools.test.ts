@@ -347,7 +347,7 @@ test('读写和浏览均限制在实际工作区，不跟随越界目录链接',
   assert.throws(() => tools.browse('outside'), /outside_workspace/)
 })
 
-test('命令从工作区启动且继承用户环境，只过滤 Trees 模型密钥，超长输出标记截断，取消会收到进程退出', async (t) => {
+test('命令从工作区启动且继承完整用户环境，包括模型密钥变量，超长输出标记截断，取消会收到进程退出', async (t) => {
   const { root, tools } = sandbox(t)
   const saved = [
     ['TREES_TOOL_TEST_KEY', process.env.TREES_TOOL_TEST_KEY],
@@ -355,8 +355,8 @@ test('命令从工作区启动且继承用户环境，只过滤 Trees 模型密�
     ['TREES_KEY_TEST', process.env.TREES_KEY_TEST],
   ] as const
   process.env.TREES_TOOL_TEST_KEY = 'for-tests-only'
-  process.env.TREES_API_KEY = 'hidden-model-key'
-  process.env.TREES_KEY_TEST = 'hidden-model-key'
+  process.env.TREES_API_KEY = 'model-key-visible'
+  process.env.TREES_KEY_TEST = 'model-key-visible'
   t.after(() => {
     for (const [name, value] of saved) {
       if (value === undefined) delete process.env[name]
@@ -372,8 +372,8 @@ test('命令从工作区启动且继承用户环境，只过滤 Trees 模型密�
   assert.equal(result.details.exitCode, 3)
   const text = result.content[0].text
   assert.equal(realpathSync.native(text.split('\n')[0]), tools.root)
-  assert.match(text, /for-tests-only\|\|/)
-  assert.doesNotMatch(text, /hidden-model-key/)
+  assert.equal(text.split('\n')[1], 'for-tests-only|model-key-visible|model-key-visible')
+  assert.match(text, /\[退出码 3\]/)
   const controller = new AbortController()
   const running = run.execute(
     'cancel',

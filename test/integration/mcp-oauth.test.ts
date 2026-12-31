@@ -16,7 +16,9 @@ const signal = () => new AbortController().signal
 const fails =
   (code = 'mcp_oauth_failed') =>
   (error: unknown) =>
-    error instanceof TreesError && error.code === code && error.message === code
+    error instanceof TreesError &&
+    error.code === code &&
+    (error.message === code || error.message.startsWith(code + ': '))
 async function setup(t: TestContext) {
   const data = realpathSync(mkdtempSync(join(tmpdir(), 'trees-oauth-')))
   const api = await provider()

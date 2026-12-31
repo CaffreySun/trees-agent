@@ -12,12 +12,25 @@ import { mcpEndpoint } from '../policy/mcp.ts'
 import { httpAuth } from './mcp-http-auth.ts'
 import { requestOnce } from './mcp-http-request.ts'
 import type { McpHttpOptions } from './mcp-runtime.ts'
-import { decode, encode, invalid, McpTransport, maxMessageBytes } from './mcp-transport.ts'
+import {
+  decode,
+  encode,
+  failureDetail,
+  httpDetail,
+  invalid,
+  McpTransport,
+  maxMessageBytes,
+} from './mcp-transport.ts'
 
 function headerValue(name: string) {
   requireThat(name.isWellFormed(), 'mcp_call_failed')
   if (/^[ -~]+$/.test(name) && name.trim() === name && !/^=\?base64\?.*\?=$/.test(name)) return name
   return '=?base64?' + Buffer.from(name).toString('base64') + '?='
+}
+
+function responseLocation(response: IncomingMessage) {
+  const value = response.headers.location
+  return Array.isArray(value) ? value[0] : value
 }
 
 // A POST stream may stay open after the final reply.
@@ -127,23 +140,38 @@ export class HttpTransport extends McpTransport {
       this.auth.verify(signal)
       response = await requestOnce(this.url, 'POST', { ...fields, ...headers }, signal, body)
       const status = response.statusCode ?? 0
+      const location = responseLocation(response)
+      const detail = httpDetail(status, location)
       if (status === 404 && this.session) {
-        this.lost()
-        throw new TreesError('mcp_disconnected')
+        this.lost('mcp_disconnected', detail)
+        throw new TreesError('mcp_disconnected', detail)
       }
       if (status < 200 || status >= 300) {
-        if (status < 400 || status === 429) throw new TreesError('mcp_connection_failed')
+        if (status < 400 || status === 429) throw new TreesError('mcp_connection_failed', detail)
         // Only the SDK's discovery probe can negotiate a legacy handshake.
-        if (method === 'server/discover')
-          throw new SdkHttpError(SdkErrorCode.EraNegotiationFailed, 'mcp_connection_failed', { status })
-        if (status === 401 || status === 403) throw new TreesError('mcp_auth_failed')
-        throw new TreesError(method === 'tools/call' ? 'mcp_call_failed' : 'mcp_connection_failed')
+        if (method === 'server/discover') {
+          // The SDK rewraps probe failures from status, statusText and body;
+          // carry the Location in statusText so it survives the report.
+          throw new SdkHttpError(SdkErrorCode.EraNegotiationFailed, 'mcp_connection_failed', {
+            status,
+            ...(location && { statusText: 'Location: ' + location }),
+          })
+        }
+        if (status === 401 || status === 403) throw new TreesError('mcp_auth_failed', detail)
+        throw new TreesError(
+          method === 'tools/call' ? 'mcp_call_failed' : 'mcp_connection_failed',
+          detail,
+        )
       }
       if (id == null) return
       if (method === 'initialize') {
         const session = response.headers['mcp-session-id']
         if (session !== undefined) {
-          requireThat(typeof session === 'string' && /^[!-~]{1,512}$/.test(session), invalid)
+          requireThat(
+            typeof session === 'string' && session.length <= 1024 && /^[ -~\x80-\xff]+$/.test(session),
+            invalid,
+            'Invalid Mcp-Session-Id header',
+          )
           this.session = session
           this.auth.secret(session)
         }
@@ -157,7 +185,10 @@ export class HttpTransport extends McpTransport {
       if (!signal.aborted) this.deliver(reply, method)
     } catch (error) {
       if (error instanceof SdkHttpError || error instanceof TreesError) throw error
-      throw new TreesError(this.version ? 'mcp_disconnected' : 'mcp_connection_failed')
+      throw new TreesError(
+        this.version ? 'mcp_disconnected' : 'mcp_connection_failed',
+        failureDetail(error),
+      )
     } finally {
       if (id != null) this.pending.delete(id)
       response?.destroy()

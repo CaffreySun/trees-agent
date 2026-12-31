@@ -83,12 +83,13 @@ export function ConfirmServer({
     ([, value]) => value.kind === 'secret',
   )
   const [title, submit, hint] = prompts[kind]
+  const blockedConnect = connect && (space.readOnly || (local && !space.allowShell))
   return (
     <Modal
       title={tr(title)}
       submit={tr(submit)}
       danger={kind === 'remove' || kind === 'forget' || kind === 'logout'}
-      disabled={!online || !space.trusted || space.readOnly || (connect && local && !space.allowShell)}
+      disabled={!online || !space.trusted || blockedConnect}
       onSubmit={async () => {
         const target = changeTarget(server)
         if (kind === 'remove') return save({ kind, ...target })
@@ -120,6 +121,8 @@ export function ConfirmServer({
       <strong>{sourceOf(server)}</strong>
       <Target server={server} />
       <p>{tr(hint)}</p>
+      {connect && space.readOnly && <p className="negative">{tr('mcp.readOnly')}</p>}
+      {connect && local && !space.allowShell && <p>{tr('mcp.noShell')}</p>}
       {kind === 'unlock' && <Passphrase input={passphrase} />}
       {connect && (
         <>

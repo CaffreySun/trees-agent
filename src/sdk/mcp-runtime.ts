@@ -1,3 +1,4 @@
+import type { TreesError } from '../core/ledger.ts'
 import type {
   McpAuthView,
   McpConfig,
@@ -17,13 +18,13 @@ export type McpRuntime = {
 }
 export type McpConnectOptions = {
   signal: AbortSignal
-  onDisconnect: () => void
+  onDisconnect: (error?: TreesError) => void
   token?: string
 }
 export type McpStdioOptions = Pick<McpRuntime, 'env' | 'checkEcho'> & {
   cwd?: string
-  /** Host-owned download cache only. Never use it as the install or execution directory. */
-  npmCache?: string
+  /** Project root used when no cwd is configured. */
+  root?: string
   verify?: () => void
 }
 export type McpHttpOptions = Omit<McpRuntime, 'env'> & {

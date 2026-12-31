@@ -114,7 +114,6 @@ function ImportServers({
 }) {
   const tr = useT()
   const { online, scope } = target
-  const allowStdio = target.scope === 'global' || target.allowStdio
   const input = useRef<HTMLTextAreaElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const [format, setFormat] = useState<McpFormat>()
@@ -125,10 +124,7 @@ function ImportServers({
   const operation = useRef<AbortController | null>(null)
   useEffect(() => () => operation.current?.abort(), [])
   const items = rows.flatMap(({ selected, config, conflictId, otherScopeId }) =>
-    selected &&
-    config &&
-    (config.transport !== 'stdio' || allowStdio) &&
-    !existing(config.name)?.invalidDefinition
+    selected && config && !existing(config.name)?.invalidDefinition
       ? [{ config, replaceId: conflictId, otherScopeId }]
       : [],
   )
@@ -184,7 +180,6 @@ function ImportServers({
           selected:
             !!item.config &&
             !existing(item.config.name)?.invalidDefinition &&
-            (item.config.transport !== 'stdio' || allowStdio) &&
             !item.conflictId &&
             !item.otherScopeId &&
             !item.issues.length,
@@ -242,6 +237,9 @@ function ImportServers({
       {!format ? (
         <>
           {scope === 'global' && <p className="muted">{tr('mcp.globalHint')}</p>}
+          {target.scope === 'project' && target.readOnly && (
+            <p className="muted">{tr('mcp.readOnly')}</p>
+          )}
           <p className="muted">{tr('mcp.formats')}</p>
           <label className="field">
             {tr('mcp.paste')}
@@ -289,7 +287,6 @@ function ImportServers({
           </strong>
           <p className="muted">{tr('mcp.reviewImport')}</p>
           {rows.map((row, index) => {
-            const denied = row.config?.transport === 'stdio' && !allowStdio
             const other = row.config && counterpart(servers, row.config.name, scope)
             const conflict = row.config && existing(row.config.name)
             const blocked = conflict?.invalidDefinition
@@ -301,7 +298,7 @@ function ImportServers({
                     <input
                       type="checkbox"
                       checked={row.selected}
-                      disabled={!row.config || denied || blocked}
+                      disabled={!row.config || blocked}
                       onChange={(e) => update(row, { selected: e.target.checked })}
                     />
                     {tr(
@@ -331,7 +328,6 @@ function ImportServers({
                   </button>
                 </div>
                 {row.config && <Target server={row.config} />}
-                {denied && <small role="alert">{tr('mcp.noShell')}</small>}
                 {row.issues.map(({ code, field }) => (
                   <p key={code + '/' + field} className="mcp-warning">
                     {tr(`mcp.issue.${code}`)}

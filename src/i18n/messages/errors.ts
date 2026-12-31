@@ -42,6 +42,8 @@ const en = {
   'error.protected_path': 'This path is protected and can’t be accessed by file tools.',
   'error.linked_file': 'This file has multiple hard links, so its scope can’t be verified.',
   'error.read_only': 'The project is read-only. Files and project settings can’t be changed.',
+  'error.shell_disabled':
+    'Local MCP servers need command permission for this project. Enable commands in project permissions, then enable the server.',
   'error.unsafe_control_file':
     'Settings and global instructions in the Trees data directory, and global skills in your home directory, must be separate files. Check the path and links.',
   'error.unsafe_data_directory':
@@ -254,6 +256,8 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.protected_path': '此路径受保护，无法通过文件工具访问。',
   'error.linked_file': '该文件有多个硬链接，无法确认访问范围。',
   'error.read_only': '项目为只读模式，无法修改文件或项目设置。',
+  'error.shell_disabled':
+    '启动本地 MCP 服务需要本项目的命令执行权限。请先在项目权限中开启命令，再启用服务。',
   'error.unsafe_control_file':
     'Trees 数据目录中的设置与全局指令，以及主目录的全局技能，必须使用独立文件，请核对目录和链接。',
   'error.unsafe_data_directory': '数据目录已变更或包含链接，请核对实际路径并重启。',

@@ -8,8 +8,6 @@ import {
   mcpHeaderName,
   mcpName,
   mcpNameKey,
-  mcpNpx,
-  mcpNpxPackage,
   sensitiveArgument,
   sensitiveMcpField,
 } from '../policy/mcp.ts'
@@ -165,7 +163,8 @@ export function ServerEditor({
 }) {
   const tr = useT()
   const { scope, online } = target
-  const allowStdio = target.scope === 'global' || target.allowStdio
+  const shellAllowed = target.scope === 'project' ? target.allowShell : true
+  const readOnly = target.scope === 'project' ? target.readOnly : false
   const isolated = server?.invalidDefinition
   const initial = isolated ? undefined : (server ?? repair?.config)
   const stdio = initial?.transport === 'stdio' ? initial : undefined
@@ -235,7 +234,6 @@ export function ServerEditor({
         !online ||
         !validName ||
         duplicate ||
-        (local && !allowStdio) ||
         invalidDirectory ||
         !validTarget ||
         invalidFields ||
@@ -247,6 +245,7 @@ export function ServerEditor({
     >
       {(server || repair) && <McpName name={server?.name ?? repair?.name ?? name} />}
       {scope === 'global' && <p className="muted">{tr('mcp.globalHint')}</p>}
+      {readOnly && <p className="muted">{tr('mcp.readOnly')}</p>}
       {isolated && <p className="mcp-warning">{tr('mcp.isolated')}</p>}
       <label className="field">
         {tr('mcp.name')}
@@ -271,13 +270,11 @@ export function ServerEditor({
         {tr('mcp.transport')}
         <select value={kind} onChange={(e) => setKind(e.target.value)}>
           <option value="http">{tr('mcp.http')}</option>
-          <option value="stdio" disabled={!allowStdio}>
-            {tr('mcp.local')}
-          </option>
+          <option value="stdio">{tr('mcp.local')}</option>
           <option value="sse">{tr('mcp.sse')}</option>
         </select>
       </label>
-      {!allowStdio && <small>{tr('mcp.noShell')}</small>}
+      {local && !shellAllowed && <small>{tr('mcp.noShell')}</small>}
       {local ? (
         <>
           <label className="field">
@@ -301,13 +298,7 @@ export function ServerEditor({
             />
           </label>
           <small className={!validTarget && command ? 'negative' : undefined}>
-            {tr(
-              unsafe
-                ? 'mcp.unsafe'
-                : mcpNpx(command) && !mcpNpxPackage(args)
-                  ? 'mcp.npxArgs'
-                  : 'mcp.argHint',
-            )}
+            {tr(unsafe ? 'mcp.unsafe' : 'mcp.argHint')}
           </small>
         </>
       ) : (

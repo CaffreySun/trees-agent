@@ -281,7 +281,7 @@ test('本地命令预览列出参数、目录、变量来源和 npx 下载风险
   await submit(p, '添加 MCP 服务', '添加服务')
   await click(p, '测试连接')
   const box = dialog(p, '测试连接')
-  await box.getByText(/npx 可能从网络下载依赖/).waitFor()
+  await box.getByText(/npx 会沿用你的 npm 配置和缓存/).waitFor()
   await box.getByText(/来自环境变量 PROJECT_DOCUMENTS/).waitFor()
   assert.equal(await box.locator('input[type=password]').count(), 1)
   await p.keyboard.press('Escape')

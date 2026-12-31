@@ -1,23 +1,20 @@
 import assert from 'node:assert/strict'
-import childProcess, { type SpawnOptions } from 'node:child_process'
 import {
-  existsSync,
+  chmodSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { TreesError } from '../../src/core/ledger.ts'
 import type { McpStdioOptions } from '../../src/sdk/mcp-runtime.ts'
-import { isMcpNpx, prepareMcpStdio, StdioTransport } from '../../src/sdk/mcp-transport-stdio.ts'
+import { StdioTransport } from '../../src/sdk/mcp-transport-stdio.ts'
 
 const args = [
   '',
@@ -40,13 +37,21 @@ const request = {
 const service = `
 import {createInterface} from 'node:readline'
 import {appendFileSync} from 'node:fs'
-const {SAMPLE_MODE,DOC_TOKEN,TEMP}=process.env
-const info={cwd:process.cwd(),temp:TEMP,argv:process.argv.slice(2),mode:SAMPLE_MODE,tokenPresent:!!DOC_TOKEN}
+const info={
+  cwd: process.cwd(),
+  argv: process.argv.slice(2),
+  mode: process.env.SAMPLE_MODE,
+  tokenPresent: !!process.env.DOC_TOKEN,
+  inherited: process.env.TREES_STDIO_PARENT,
+  ssh: process.env.SSH_AUTH_SOCK,
+  home: process.env.HOME ?? process.env.USERPROFILE,
+  nodeEnv: process.env.NODE_ENV,
+}
 createInterface({input:process.stdin}).on('line',line=>{
  const {id}=JSON.parse(line)
  appendFileSync('calls.log',id+'\\n')
  const result={resultType:'complete',content:[{type:'text',text:JSON.stringify(info)}]}
- if(id===2)result.structuredContent={[DOC_TOKEN]:true}
+ if(id===2)result.structuredContent={[process.env.DOC_TOKEN]:true}
  console.log(JSON.stringify({id,jsonrpc:'2.0',result}))
 })
 `
@@ -58,7 +63,7 @@ function workspace(t: TestContext) {
   return dir
 }
 
-async function inspect(transport: StdioTransport, cwd: string) {
+async function inspect(transport: StdioTransport) {
   const reply = Promise.withResolvers<unknown>()
   transport.onmessage = (m) => reply.resolve(m)
   transport.onclose = () => reply.reject(new Error('unexpected close'))
@@ -70,36 +75,66 @@ async function inspect(transport: StdioTransport, cwd: string) {
       content: [{ text }],
     },
   } = JSON.parse(JSON.stringify(response))
-  const info = JSON.parse(text)
-  assert.notEqual(info.temp, cwd)
-  assert.ok(existsSync(info.temp))
-  assert.deepEqual(info, { cwd, temp: info.temp, argv: args, mode: env.SAMPLE_MODE, tokenPresent: true })
-  return info.temp as string
+  return JSON.parse(text)
 }
 
-test('stdio 只清理临时目录，保留指定 cwd、原始参数和环境，撤权后不再发送', async (t) => {
-  const cwd = workspace(t)
+test('stdio 继承用户完整环境、默认项目根目录、保留参数和环境覆盖，撤权后不再发送', async (t) => {
+  const root = workspace(t)
+  const sub = join(root, 'sub')
+  mkdirSync(sub)
+  const parent = process.env.TREES_STDIO_PARENT
+  const ssh = process.env.SSH_AUTH_SOCK
+  const home = process.env.HOME ?? process.env.USERPROFILE
+  process.env.TREES_STDIO_PARENT = 'parent-value'
+  process.env.SSH_AUTH_SOCK = 'synthetic-agent-socket'
+  t.after(() => {
+    if (parent === undefined) delete process.env.TREES_STDIO_PARENT
+    else process.env.TREES_STDIO_PARENT = parent
+    if (ssh === undefined) delete process.env.SSH_AUTH_SOCK
+    else process.env.SSH_AUTH_SOCK = ssh
+  })
   let valid = true
   const verify = () => {
     if (!valid) throw new TreesError('stale_mcp')
   }
-  const transport = new StdioTransport('node', ['info.mjs', ...args], { cwd, env, verify })
+  const transport = new StdioTransport('node', ['info.mjs', ...args], {
+    root,
+    env: { ...env, NODE_ENV: 'test' },
+    verify,
+  })
   t.after(() => transport.close())
-  const temp = await inspect(transport, cwd)
+  const info = await inspect(transport)
+  assert.equal(info.cwd, root)
+  assert.deepEqual(info.argv, args)
+  assert.equal(info.mode, env.SAMPLE_MODE)
+  assert.equal(info.tokenPresent, true)
+  assert.equal(info.inherited, 'parent-value')
+  assert.equal(info.ssh, 'synthetic-agent-socket')
+  assert.equal(info.home, home)
+  assert.equal(info.nodeEnv, 'test')
   valid = false
   await assert.rejects(transport.send({ ...request, id: 3 }), { code: 'stale_mcp' })
   await transport.close()
-  assert.equal(existsSync(temp), false)
-  assert.equal(readFileSync(join(cwd, 'calls.log'), 'utf8'), '1\n')
-  const stale = new StdioTransport('node', ['info.mjs'], { cwd, verify })
+  assert.equal(readFileSync(join(root, 'calls.log'), 'utf8'), '1\n')
+  const stale = new StdioTransport('node', ['info.mjs'], { root, verify })
   await assert.rejects(stale.start(), { code: 'stale_mcp' })
   assert.equal(stale.pid, undefined)
+
+  const explicit = new StdioTransport(process.execPath, [join(root, 'info.mjs')], {
+    root,
+    cwd: sub,
+    env,
+  })
+  t.after(() => explicit.close())
+  const inSub = await inspect(explicit)
+  assert.equal(inSub.cwd, sub)
+  await explicit.close()
 })
 
 test('stdio 返回值包含秘密时先断开，原始消息和错误均不带回显', async (t) => {
-  const cwd = workspace(t)
+  const root = workspace(t)
   const transport = new StdioTransport(process.execPath, ['info.mjs'], {
-    cwd,
+    root,
     env,
     checkEcho(message) {
       if (JSON.stringify(message).includes(env.DOC_TOKEN)) throw new TreesError('mcp_invalid_response')
@@ -117,225 +152,113 @@ test('stdio 返回值包含秘密时先断开，原始消息和错误均不带�
   assert.deepEqual(received, [])
   assert.equal(transport.failure?.message, 'mcp_invalid_response')
   assert.ok(!JSON.stringify(transport.failure).includes(env.DOC_TOKEN))
-  assert.equal(readFileSync(join(cwd, 'calls.log'), 'utf8'), '2\n')
+  assert.equal(readFileSync(join(root, 'calls.log'), 'utf8'), '2\n')
 })
 
-test('运行时再次拒绝加载钩子、重复环境键和工作目录中的同名程序', async (t) => {
-  const cwd = workspace(t)
-  const path = process.env.PATH
-  const bin = join(cwd, 'node_modules', '.bin')
-  mkdirSync(bin, { recursive: true })
-  for (const dir of [bin, cwd])
-    writeFileSync(
-      join(dir, process.platform === 'win32' ? 'trees-shadow.exe' : 'trees-shadow'),
-      'fake',
-      { mode: 0o755 },
-    )
-  process.env.PATH = [cwd, bin, path].join(delimiter)
-  const spawn = t.mock.method(childProcess, 'spawn', () => assert.fail('unsafe launch'))
-  syncBuiltinESMExports()
-  try {
-    const rejected: McpStdioOptions[] = [
-      { env: { Path: cwd } },
-      { env: { NODE_OPTIONS: '--eval' } },
-      { env: { a: '1', A: '2' } },
-      { cwd: './relative' },
-      { cwd: join(cwd, 'missing') },
-    ]
-    for (const options of rejected) {
-      await assert.rejects(new StdioTransport('node', [], options).start(), failed)
-    }
-    await assert.rejects(new StdioTransport('trees-shadow', [], { cwd }).start(), failed)
-    await assert.rejects(new StdioTransport('npx.cmd', ['fixture'], { cwd }).start(), failed)
-    assert.equal(spawn.mock.callCount(), 0)
-  } finally {
-    if (path === undefined) delete process.env.PATH
-    else process.env.PATH = path
-    t.mock.restoreAll()
-    syncBuiltinESMExports()
+test('运行时拒绝无效环境键、重复键和无效工作目录，命令缺失时给出原因', async (t) => {
+  const root = workspace(t)
+  const rejected: McpStdioOptions[] = [
+    { env: { Path: root } },
+    { env: { NODE_OPTIONS: '--eval' } },
+    { env: { a: '1', A: '2' } },
+    { cwd: './relative' },
+    { cwd: join(root, 'missing') },
+    { root: './relative' },
+  ]
+  for (const options of rejected) {
+    await assert.rejects(new StdioTransport('node', [], options).start(), failed)
   }
-})
-
-// Simulate only the registry installation. All permission checks, temporary
-// directories, manifest selection, service processes and pipes remain real.
-function installer(t: TestContext, mode: 'normal' | 'pause' | 'escape' = 'normal') {
-  const original = childProcess.spawn
-  const started = Promise.withResolvers<void>()
-  const installs: { file: string; args: string[]; options: SpawnOptions; dir: string }[] = []
-  t.mock.method(childProcess, 'spawn', (file: string, args: string[], options: SpawnOptions) => {
-    if (args[0] === '--') return original(file, args, options)
-    const dir = String(options.cwd)
-    installs.push({ file, args, options, dir })
-    const root = join(dir, 'node_modules', '@playwright', 'mcp')
-    mkdirSync(root, { recursive: true })
-    const bin = mode === 'escape' ? '../../../outside.mjs' : 'server.mjs'
-    writeFileSync(
-      join(root, 'package.json'),
-      JSON.stringify({ name: '@playwright/mcp', bin: { 'playwright-mcp': bin } }),
-    )
-    writeFileSync(join(root, bin), service)
-    const child = original(
-      process.execPath,
-      ['-e', mode === 'pause' ? 'setInterval(()=>{},1000)' : 'process.exit(0)'],
-      options,
-    )
-    child.once('spawn', () => started.resolve())
-    return child
-  })
-  syncBuiltinESMExports()
-  t.after(() => {
-    t.mock.restoreAll()
-    syncBuiltinESMExports()
-  })
-  return { installs, started: started.promise }
-}
-
-test('npx 和 npx.cmd 隔离安装，服务参数和秘密仅交给已核对的 Node 入口', async (t) => {
-  const cwd = workspace(t)
-  const { installs } = installer(t)
-  writeFileSync(join(cwd, 'npx.cmd'), 'not executable')
-  writeFileSync(join(cwd, '.npmrc'), 'registry=http://127.0.0.1:1/')
-  for (const command of ['npx', 'npx.cmd']) {
-    assert.ok(isMcpNpx(command))
-    const spec = '@playwright/mcp@latest'
-    const target = await prepareMcpStdio(
-      command,
-      [...(command === 'npx' ? [] : ['-y']), spec, ...args],
-      { cwd, env },
-      AbortSignal.timeout(5000),
-    )
-    t.after(() => target.close())
-    assert.equal(target.pid, undefined)
-    const install = installs.at(-1)
-    assert.ok(install)
-    assert.notEqual(install.dir, cwd)
-    assert.equal(install.file, process.execPath)
-    assert.match(install.args[0], /[\\/]npm[\\/]bin[\\/]npm-cli\.js$/)
-    assert.equal(install.args[1], 'install')
-    assert.ok(
-      install.args.includes('--ignore-scripts') &&
-        install.args.includes('--registry=https://registry.npmjs.org/'),
-    )
-    assert.deepEqual(install.args.slice(-2), ['--', spec])
-    assert.equal(install.options.shell, false)
-    assert.equal(install.options.env?.DOC_TOKEN, undefined)
-    assert.equal(install.options.env?.SAMPLE_MODE, undefined)
-    assert.equal(install.options.env?.HOME, install.dir)
-    assert.ok(!install.args.includes(args[3]))
-    const temp = await inspect(target, cwd)
-    assert.equal(temp, install.dir)
-    await target.close()
-    assert.equal(existsSync(temp), false)
-  }
-  assert.equal(installs.length, 2)
-  assert.equal(readFileSync(join(cwd, 'calls.log'), 'utf8'), '1\n1\n')
-})
-
-test('npx 取消准备、准备后撤权及尚未启动时关闭均回收目录', async (t) => {
-  for (const mode of ['pause', 'closed', 'revoked', 'escape']) {
-    await t.test(mode, async (t) => {
-      const cwd = workspace(t)
-      const { installs, started } = installer(t, mode === 'pause' || mode === 'escape' ? mode : 'normal')
-      const controller = new AbortController()
-      let valid = true
-      const verify = () => {
-        if (!valid) throw new TreesError('stale_mcp')
-      }
-      const preparing = prepareMcpStdio(
-        'npx.cmd',
-        ['@playwright/mcp@latest'],
-        { cwd, env, verify },
-        controller.signal,
-      )
-      if (mode === 'pause') {
-        await started
-        controller.abort('private reason')
-        await assert.rejects(preparing, { code: 'mcp_cancelled', message: 'mcp_cancelled' })
-      } else if (mode === 'escape') await assert.rejects(preparing, failed)
-      else {
-        const transport = await preparing
-        valid = false
-        if (mode === 'revoked') await assert.rejects(transport.start(), { code: 'stale_mcp' })
-        await transport.close()
-        assert.equal(transport.pid, undefined)
-      }
-      assert.equal(installs.length, 1)
-      assert.ok(!existsSync(installs[0].dir))
-      assert.deepEqual(readdirSync(cwd), ['info.mjs'])
-    })
-  }
-})
-
-test('准备前已过期或参数试图注入 npm 选项时零启动', async (t) => {
-  const { installs } = installer(t)
-  const args = ['@playwright/mcp@latest']
-  await assert.rejects(prepareMcpStdio('npx', args, {}, AbortSignal.abort()), { code: 'mcp_cancelled' })
   await assert.rejects(
-    prepareMcpStdio(
-      'npx',
-      args,
-      {
-        verify: () => {
-          throw new TreesError('shell_disabled')
-        },
-      },
-      new AbortController().signal,
-    ),
-    { code: 'shell_disabled' },
+    new StdioTransport('missing-trees-stdio-command', [], { root }).start(),
+    (error) => {
+      assert.ok(error instanceof TreesError)
+      assert.equal(error.code, 'mcp_connection_failed')
+      assert.match(error.message, /Command not found: missing-trees-stdio-command/)
+      return true
+    },
   )
-  for (const spec of [
-    '--script-shell=cmd.exe',
-    './package',
-    'file:workspace',
-    '@playwright/mcp@latest & x',
-  ])
-    await assert.rejects(prepareMcpStdio('npx', [spec], {}, AbortSignal.timeout(2000)), failed)
-  assert.deepEqual(installs, [])
 })
 
-test('下载缓存由宿主指定，固定版本可复用，安装区和运行目录彼此独立', async (t) => {
-  const cwd = workspace(t)
-  const npmCache = join(workspace(t), 'mcp-npm-cache')
-  const { installs } = installer(t)
-  for (const spec of ['@playwright/mcp@0.0.88', '@playwright/mcp@0.0.88', '@playwright/mcp@latest']) {
-    const transport = await prepareMcpStdio('npx', [spec], { cwd, npmCache }, AbortSignal.timeout(5000))
-    const install = installs.at(-1)
-    assert.ok(install)
-    assert.equal(install.args[install.args.indexOf('--cache') + 1], npmCache)
-    assert.equal(install.args.includes('--prefer-offline'), !spec.endsWith('@latest'))
-    assert.notEqual(install.dir, npmCache)
-    assert.notEqual(install.dir, cwd)
-    assert.equal(install.args[install.args.indexOf('--prefix') + 1], install.dir)
-    await transport.close()
-    assert.ok(!existsSync(install.dir))
-    assert.ok(existsSync(npmCache))
-  }
-  assert.equal(new Set(installs.map((x) => x.dir)).size, 3)
+test('启动失败和进程退出报错带标准错误摘要与退出原因', async (t) => {
+  const root = workspace(t)
+  writeFileSync(
+    join(root, 'fail.mjs'),
+    "process.stderr.write('synthetic startup failure\\nsecond line\\n'); process.exit(3)\n",
+  )
+  const transport = new StdioTransport(process.execPath, ['fail.mjs'], { root })
+  const closed = Promise.withResolvers<void>()
+  transport.onclose = () => closed.resolve()
+  await transport.start()
+  await closed.promise
+  assert.equal(transport.failure?.code, 'mcp_disconnected')
+  assert.match(transport.failure?.detail ?? '', /Process exited with code 3/)
+  assert.match(
+    transport.failure?.detail ?? '',
+    /stderr:[\s\S]*synthetic startup failure[\s\S]*second line/,
+  )
+  await transport.close()
 })
 
-test('下载缓存拒绝指向其他目录的链接、非目录及与运行目录重叠的路径', async (t) => {
-  const cwd = workspace(t)
-  const data = workspace(t)
-  const root = join(data, 'mcp-npm-cache')
-  const link = join(data, 'redirected')
-  const type = process.platform === 'win32' ? 'junction' : 'dir'
-  symlinkSync(cwd, link, type)
-  mkdirSync(root, { mode: 0o700 })
-  symlinkSync(cwd, join(root, '_cacache'), type)
-  const { installs } = installer(t)
-  for (const npmCache of [
-    link,
-    root,
-    join(data, 'info.mjs'),
-    join(link, 'subdir'),
-    join(cwd, 'cache'),
-    './relative',
-  ]) {
-    await assert.rejects(
-      prepareMcpStdio('npx', ['@playwright/mcp@latest'], { cwd, npmCache }, AbortSignal.timeout(5000)),
-      failed,
+test('npx 直接运行用户的 npx 与参数，不在临时目录安装包', { skip: false }, async (t) => {
+  const root = workspace(t)
+  const bin = join(root, 'fake-bin')
+  mkdirSync(bin)
+  const oldPath = process.env.PATH
+  const oldPathext = process.env.PATHEXT
+  t.after(() => {
+    if (oldPath === undefined) delete process.env.PATH
+    else process.env.PATH = oldPath
+    if (oldPathext === undefined) delete process.env.PATHEXT
+    else process.env.PATHEXT = oldPathext
+  })
+  const npxArgs = ['--registry=https://my.mirror', '-y', '@acme/mcp-server', '--flag', 'one two']
+  if (process.platform === 'win32') {
+    writeFileSync(
+      join(bin, 'npx.cmd'),
+      `@echo off\r\n"${process.execPath}" "${join(root, 'info.mjs')}" %*\r\n`,
     )
+    process.env.PATH = [bin, oldPath].filter(Boolean).join(delimiter)
+    process.env.PATHEXT = '.COM;.EXE;.BAT;.CMD'
+  } else {
+    const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
+    const fake = join(bin, 'npx')
+    writeFileSync(
+      fake,
+      `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(join(root, 'info.mjs'))} "$@"\n`,
+    )
+    chmodSync(fake, 0o755)
+    process.env.PATH = [bin, oldPath].filter(Boolean).join(delimiter)
   }
-  assert.deepEqual(installs, [])
-  assert.deepEqual(readdirSync(cwd), ['info.mjs'])
+  const transport = new StdioTransport('npx', npxArgs, { root, env })
+  t.after(() => transport.close())
+  const info = await inspect(transport)
+  assert.equal(info.cwd, root)
+  assert.deepEqual(info.argv, npxArgs)
+  await transport.close()
+})
+
+test('相对命令按工作目录解析', { skip: process.platform === 'win32' }, async (t) => {
+  const root = workspace(t)
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  symlinkSync(process.execPath, join(bin, 'node'))
+  const transport = new StdioTransport('bin/node', ['info.mjs'], { root })
+  t.after(() => transport.close())
+  const info = await inspect(transport)
+  assert.equal(info.cwd, root)
+  await transport.close()
+})
+
+test('Windows 显式配置的 .cmd 通过 cmd.exe 启动', { skip: process.platform !== 'win32' }, async (t) => {
+  const root = workspace(t)
+  writeFileSync(
+    join(root, 'local.cmd'),
+    `@echo off\r\n"${process.execPath}" "${join(root, 'info.mjs')}" %*\r\n`,
+  )
+  const transport = new StdioTransport('./local.cmd', ['alpha'], { root })
+  t.after(() => transport.close())
+  const info = await inspect(transport)
+  assert.equal(info.cwd, root)
+  assert.deepEqual(info.argv, ['alpha'])
+  await transport.close()
 })

@@ -99,7 +99,7 @@ export function transport(config: McpConfig) {
 // Editors receive the fixed destination and its current availability, never a request client.
 export type DefinitionTarget = { online: boolean } & (
   | { scope: 'global' }
-  | { scope: 'project'; directory: string; allowStdio: boolean }
+  | { scope: 'project'; directory: string; readOnly: boolean; allowShell: boolean }
 )
 export type DefinitionForm = (target: DefinitionTarget) => ReactNode
 

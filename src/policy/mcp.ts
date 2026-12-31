@@ -84,6 +84,14 @@ function absolute(path: string) {
   return /^(?:\/(?![\\/])|[a-z]:[\\/])/i.test(path)
 }
 
+function relativeCommand(command: string) {
+  if (!command || command.startsWith('-') || /^[\\/]/.test(command)) return false
+  // Drive-relative paths such as C:foo depend on the current drive.
+  if (/^[a-z]:/i.test(command)) return false
+  if (/[\\/]/.test(command)) return true
+  return /^[\w][\w.+-]*$/.test(command)
+}
+
 export function mcpCwd(value: unknown): value is string {
   return plain(value, 2048) && value.trim() === value && absolute(value)
 }
@@ -155,8 +163,8 @@ export function mcpNpx(command: string) {
   return /(?:^|[\\/])npx(?:\.cmd)?$/i.test(command)
 }
 
-// Accept a single public registry package with an optional tag or version.
-// All arguments after it belong to the server, even if they look like npm flags.
+// Parse a public registry package and optional version for plugin packages.
+// MCP definitions pass their command and arguments directly to the server.
 export function mcpNpxPackage(args: string[]) {
   let index = args[0] === '-y' || args[0] === '--yes' ? 1 : 0
   if (args[index] === '--') index++
@@ -185,11 +193,10 @@ export function isMcpConfig(value: unknown): value is McpConfig {
     only(value, ['name', 'transport', 'command', 'args', 'cwd', 'env']) &&
     plain(command, 1024) &&
     command.trim() === command &&
-    (absolute(command) || /^[\w][\w.+-]*$/.test(command)) &&
+    (absolute(command) || relativeCommand(command)) &&
     Array.isArray(args) &&
     args.length <= 64 &&
     Array.from(args).every((arg) => plain(arg, 2048)) &&
-    (!mcpNpx(command) || !!mcpNpxPackage(args)) &&
     (cwd === undefined || mcpCwd(cwd)) &&
     fields(env, false)
   )

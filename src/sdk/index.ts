@@ -169,6 +169,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const mcp = projectMcp({
     data,
     identity: files.identity,
+    root: config.root,
     checkBranch(session, branch) {
       requireThat(
         catalog.get(session).phase === 'live' && branches(session)?.some((row) => row.id === branch),
@@ -177,6 +178,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     },
     // An embedder's file/command allow-list does not grant access to new external effects.
     readOnly: config.readOnly || !!options.allowEffect,
+    restricted: !!options.allowEffect,
     allowShell: config.allowShell,
     locale: hostLocale,
     verify,

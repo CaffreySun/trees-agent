@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { TreesError } from '../../src/core/ledger.ts'
 import { connectMcp } from '../../src/sdk/mcp-client.ts'
+import { requestOnce } from '../../src/sdk/mcp-http-request.ts'
 import { endpoint, json, type Request, rejected, reply, tool } from '../support/mcp-client-server.ts'
 
 const token = 'fixture-BEARER.0287'
@@ -17,7 +20,7 @@ function fails(code: string) {
   return (error: unknown) => {
     assert.ok(error instanceof TreesError)
     assert.equal(error.code, code)
-    assert.equal(error.message, code)
+    assert.ok(error.message === code || error.message.startsWith(code + ': '))
     assert.ok(!JSON.stringify(error).includes(token))
     return true
   }
@@ -40,7 +43,7 @@ function processFixture(t: TestContext, mode = 'modern') {
   return { target, requests }
 }
 
-test('stdio 旧版握手只发现工具，隔离环境和目录，传入原样参数，正常关闭回收进程', async (t) => {
+test('stdio 旧版握手只发现工具，继承用户环境和项目目录，传入原样参数，正常关闭回收进程', async (t) => {
   const { target, requests } = processFixture(t, 'legacy')
   const controller = new AbortController()
   const before = process.env.TREES_FIXTURE_TOKEN
@@ -61,17 +64,13 @@ test('stdio 旧版握手只发现工具，隔离环境和目录，传入原样�
   await assert.rejects(client.call('readDoc', {}, AbortSignal.abort(token)), fails('mcp_cancelled'))
   assert.equal(requests().length, 4)
   const info = JSON.parse((await client.call('readDoc', { doc: 'env' }, signal())).text)
-  assert.notEqual(info.cwd, process.cwd())
+  assert.equal(info.cwd, process.cwd())
   assert.ok(existsSync(info.cwd))
   assert.deepEqual(info.args, ['literal & (arg)'])
-  assert.equal(info.profileIsolated, true)
-  assert.ok(
-    !info.keys.some((key: string) =>
-      /TOKEN|NODE_OPTIONS|^HOME|USERDOMAIN|USERNAME|LOGONSERVER/i.test(key),
-    ),
-  )
+  assert.ok(info.keys.includes('TREES_FIXTURE_TOKEN'))
+  assert.ok(info.keys.some((key: string) => /^(?:HOME|USERPROFILE)$/i.test(key)))
   await client.close()
-  assert.equal(existsSync(info.cwd), false)
+  assert.equal(existsSync(info.cwd), true)
   await assert.rejects(client.call('readDoc', {}, signal()), fails('mcp_disconnected'))
   assert.equal(requests().length, 5)
 })
@@ -289,7 +288,144 @@ test('HTTP 取消单个请求只关闭对应流，独立调用成功，服务收
   assert.deepEqual(methods(), ['server/discover', 'tools/list', 'tools/call', 'tools/call'])
 })
 
-test('HTTP 禁止非本机明文、网址凭据、跳转和凭据泄露，认证失败不协商旧版', async (t) => {
+test('HTTP 跟随同源 308 重定向并保留方法、正文与授权', async (t) => {
+  let redirected = false
+  const { target, log, methods } = await endpoint(t, (_r, res) => {
+    if (redirected) return false
+    redirected = true
+    res.writeHead(308, { Location: '/mcp/v2' }).end()
+    return true
+  })
+  const client = await connectMcp(target, { ...options(), token })
+  t.after(() => client.close())
+  assert.deepEqual(client.tools, [tool])
+  assert.deepEqual(methods(), ['server/discover', 'server/discover', 'tools/list'])
+  assert.equal(log[0].headers.authorization, 'Bearer ' + token)
+  assert.equal(log[1].headers.authorization, 'Bearer ' + token)
+})
+
+test('HTTP 重定向限同主机和次数，跨源不转发授权，失败带状态码与位置', async (t) => {
+  type Seen = {
+    path: string
+    method: string
+    authorization?: string
+    contentType?: string
+    body: string
+  }
+  const backendSeen: Seen[] = []
+  const backend = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    backendSeen.push({
+      path: req.url ?? '',
+      method: req.method ?? '',
+      authorization: req.headers.authorization,
+      contentType: req.headers['content-type'],
+      body,
+    })
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}')
+  })
+  backend.listen(0, '127.0.0.1')
+  await once(backend, 'listening')
+  t.after(() => {
+    backend.close()
+    backend.closeAllConnections()
+  })
+  const backendAddress = backend.address()
+  assert.ok(backendAddress && typeof backendAddress !== 'string')
+  const backendPort = backendAddress.port
+  const seen: Seen[] = []
+  const front = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const entry = {
+      path: req.url ?? '',
+      method: req.method ?? '',
+      authorization: req.headers.authorization,
+      contentType: req.headers['content-type'],
+      body,
+    }
+    seen.push(entry)
+    switch (entry.path) {
+      case '/same-redirect':
+        res.writeHead(307, { Location: '/target' }).end()
+        return
+      case '/other-origin':
+        res.writeHead(307, { Location: `http://127.0.0.1:${backendPort}/target` }).end()
+        return
+      case '/cross-host':
+        res.writeHead(307, { Location: `http://localhost:${backendPort}/target` }).end()
+        return
+      case '/loop':
+        res.writeHead(307, { Location: '/loop' }).end()
+        return
+      case '/post-rewrite':
+        res.writeHead(302, { Location: '/target' }).end()
+        return
+      default:
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}')
+    }
+  })
+  front.listen(0, '127.0.0.1')
+  await once(front, 'listening')
+  t.after(() => {
+    front.close()
+    front.closeAllConnections()
+  })
+  const address = front.address()
+  assert.ok(address && typeof address !== 'string')
+  const base = `http://127.0.0.1:${address.port}`
+  const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }
+  const reply = await requestOnce(
+    new URL(base + '/same-redirect'),
+    'POST',
+    headers,
+    signal(),
+    '{"id":1}',
+  )
+  assert.equal(reply.statusCode, 200)
+  assert.equal(reply.finalUrl.pathname, '/target')
+  assert.equal(seen[1].method, 'POST')
+  assert.equal(seen[1].body, '{"id":1}')
+  assert.equal(seen[1].authorization, 'Bearer ' + token)
+  reply.destroy()
+  const other = await requestOnce(new URL(base + '/other-origin'), 'POST', headers, signal(), '{"id":1}')
+  assert.equal(other.statusCode, 200)
+  other.destroy()
+  assert.equal(backendSeen.length, 1)
+  assert.equal(backendSeen[0].authorization, undefined)
+  assert.equal(backendSeen[0].body, '{"id":1}')
+  const rewrite = await requestOnce(
+    new URL(base + '/post-rewrite'),
+    'POST',
+    headers,
+    signal(),
+    '{"id":1}',
+  )
+  rewrite.destroy()
+  const rewritten = seen.at(-1)
+  assert.equal(rewritten?.method, 'GET')
+  assert.equal(rewritten?.body, '')
+  assert.equal(rewritten?.contentType, undefined)
+  assert.equal(rewritten?.authorization, 'Bearer ' + token)
+  await assert.rejects(requestOnce(new URL(base + '/cross-host'), 'GET', headers, signal()), (error) => {
+    assert.ok(error instanceof TreesError)
+    assert.equal(error.code, 'mcp_connection_failed')
+    assert.match(error.message, /HTTP 307 → http:\/\/localhost:/)
+    return true
+  })
+  assert.equal(backendSeen.length, 1)
+  const beforeLoop = seen.length
+  await assert.rejects(requestOnce(new URL(base + '/loop'), 'GET', headers, signal()), (error) => {
+    assert.ok(error instanceof TreesError)
+    assert.equal(error.code, 'mcp_connection_failed')
+    assert.match(error.message, /HTTP 307 → \/loop.*too many redirects/)
+    return true
+  })
+  assert.equal(seen.length - beforeLoop, 11)
+})
+
+test('HTTP 禁止非本机明文、网址凭据和凭据泄露，认证失败不协商旧版，失败信息保留状态码和位置', async (t) => {
   for (const url of [
     'http://example.invalid/mcp',
     'https://user:pass@example.invalid',
@@ -300,17 +436,33 @@ test('HTTP 禁止非本机明文、网址凭据、跳转和凭据泄露，认证
       fails('mcp_connection_failed'),
     )
   }
-  for (const status of [302, 401, 403, 500]) {
+  for (const status of [401, 403, 500]) {
     const { target, methods } = await endpoint(t, (_r, res) => {
       res.writeHead(status, { Location: '/other' }).end(token)
       return true
     })
-    await assert.rejects(
-      connectMcp(target, { ...options(), token }),
-      fails(status === 401 || status === 403 ? 'mcp_auth_failed' : 'mcp_connection_failed'),
-    )
+    await assert.rejects(connectMcp(target, { ...options(), token }), (error) => {
+      assert.ok(error instanceof TreesError)
+      const code = status === 401 || status === 403 ? 'mcp_auth_failed' : 'mcp_connection_failed'
+      assert.equal(error.code, code)
+      assert.match(error.message, new RegExp(`HTTP ${status} → /other`))
+      assert.ok(!JSON.stringify(error).includes(token))
+      return true
+    })
     assert.deepEqual(methods(), ['server/discover'])
   }
+  const { target, methods } = await endpoint(t, (_r, res) => {
+    res.writeHead(302, { Location: '/other' }).end(token)
+    return true
+  })
+  await assert.rejects(connectMcp(target, { ...options(), token }), (error) => {
+    assert.ok(error instanceof TreesError)
+    assert.equal(error.code, 'mcp_connection_failed')
+    assert.match(error.message, /HTTP 302 → \/other.*too many redirects/)
+    assert.ok(!JSON.stringify(error).includes(token))
+    return true
+  })
+  assert.equal(methods().length, 11)
 })
 
 test('HTTP 工具清单拒绝重复游标、重复工具及描述或参数结构中的凭据', async (t) => {

@@ -2,6 +2,12 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Local stdio MCP servers now inherit the user's complete environment, run the configured command and arguments directly (including relative commands and `npx` with the user's npm configuration and cache), use the project root by default, allow explicit `.cmd`/`.bat` files on Windows, and report exit status and stderr summaries. MCP definitions are no longer restricted to one public registry package for `npx`. 本地 stdio MCP 服务继承用户完整环境，直接按配置的命令和参数启动（含相对命令和沿用用户 npm 配置与缓存的 `npx`），未配置工作目录时默认项目根，Windows 允许显式 `.cmd`/`.bat`，失败时显示退出码和标准错误摘要；MCP 定义不再要求 `npx` 只能对应一个公共仓库包。
+- MCP HTTP and legacy SSE transports follow up to 10 same-host redirects, forward `Authorization` only to the same origin, accept any same-origin HTTP(S) POST endpoint for legacy SSE, and include HTTP status and `Location` in failures; session ID validation is relaxed. 旧式 SSE 接受任意同源 HTTP(S) POST 端点与查询串，HTTP 与 SSE 传输最多跟随 10 次同主机重定向，`Authorization` 只向同源转发，失败信息带上状态码与位置，会话号限制也相应放宽。
+- Trusted projects can save and edit stdio MCP definitions without command permission and view, edit, disable or remove definitions in read-only projects; testing and enabling still require write access and, for stdio, command permission. MCP call tool prompts no longer prohibit sending credentials. 已信任项目未开命令时可保存和编辑本地 MCP 定义，只读项目也可查看、编辑、停用或移除定义；测试与启用仍需要可写权限（本地服务还需要命令权限）。调用 MCP 工具的提示不再禁止发送凭据。
+
 ## 0.4.13-preview.18 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.18`

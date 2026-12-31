@@ -503,13 +503,24 @@ test('项目自带的 MCP 配置不执行，服务管理要有当前授权，取
   const space = await server.terminal(projectPath(b), 'trusted')
   const add = { kind: 'add', config, confirmed: true }
   assert.deepEqual(await (await call('mcp', undefined, space)).json(), { servers: [] })
-  assert.deepEqual(await (await call('mcp', add, locked)).json(), { code: 'read_only' })
+  assert.deepEqual(await (await call('mcp', undefined, locked)).json(), { servers: [] })
+  const lockedSaved = await (await call('mcp', add, locked)).json()
+  const lockedLocal = lockedSaved.servers.find(
+    (row: { name: string; status: string }) => row.name === 'library',
+  )
+  assert.ok(lockedLocal)
+  assert.equal(lockedLocal.status, 'disabled')
+  assert.equal(existsSync(marker), false)
+  assert.deepEqual(
+    await (await call('mcp', { kind: 'remove', id: lockedLocal.id, confirmed: true }, locked)).json(),
+    { servers: [] },
+  )
   assert.equal((await call('mcp', undefined, { id: space.id })).status, 409)
   assert.equal((await call('mcp', add, { ...space, grant: locked.grant })).status, 409)
   for (const invalid of [
     { ...add, confirmed: false },
     { ...add, token: 'do-not-store' },
-    { ...add, config: { ...config, command: './from-project' } },
+    { ...add, config: { ...config, cwd: 'relative' } },
     ...[
       'http://example.invalid',
       'https://user:secret@example.invalid',
@@ -685,7 +696,8 @@ test('MCP 审批绑定项目、会话和分支，项目降权撤销正在等待�
   const revoked = await server.terminal(projectPath(b), 'read')
   assert.equal((await call('approvals', allow, target)).status, 409)
   assert.equal((await call('approvals', allow, revoked)).status, 409)
-  assert.deepEqual(await (await call('mcp', undefined, revoked)).json(), { code: 'read_only' })
+  const readOnlyView = await (await call('mcp', undefined, revoked)).json()
+  assert.equal(readOnlyView.servers[0].status, 'disabled')
   const restored = await server.terminal(projectPath(b), 'write')
   assert.equal((await (await call('mcp', undefined, restored)).json()).servers[0].status, 'disabled')
   assert.deepEqual(api.calls, [])

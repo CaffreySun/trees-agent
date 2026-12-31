@@ -356,13 +356,19 @@ test('保存全局本地命令需要确认且不执行，项目侧只读和命�
   const start = { kind: 'enable', id: local.id, confirmed: true }
   assert.deepEqual(await (await call('mcp', start, locked)).json(), { code: 'read_only' })
   const write = await server.terminal(projectPath(root), 'write')
-  assert.deepEqual(await (await call('mcp', { kind: 'add', config, confirmed: true }, write)).json(), {
-    code: 'shell_disabled',
-  })
+  const written = await (
+    await call('mcp', { kind: 'add', config, otherScopeId: local.id, confirmed: true }, write)
+  ).json()
+  const projectLocal = written.servers?.find(
+    (row: { scope?: string; name: string }) => row.scope === 'project' && row.name === 'local',
+  )
+  assert.ok(projectLocal)
+  assert.equal(projectLocal.status, 'disabled')
   for (const kind of ['enable', 'test'])
-    assert.deepEqual(await (await call('mcp', { ...start, kind }, write)).json(), {
-      code: 'shell_disabled',
-    })
+    assert.deepEqual(
+      await (await call('mcp', { kind, id: projectLocal.id, confirmed: true }, write)).json(),
+      { code: 'shell_disabled' },
+    )
   assert.equal((await other('workspaces/close', { confirmed: true }, write)).status, 200)
   const reopened = await server.terminal(projectPath(root), 'trusted')
   assert.equal(reopened.id, write.id)
@@ -371,8 +377,15 @@ test('保存全局本地命令需要确认且不执行，项目侧只读和命�
   const old = { kind: 'add', config: { ...config, name: 'late' }, confirmed: true }
   assert.equal((await call('mcp', old, write)).status, 409)
   const now = await (await other('mcp', undefined, reopened)).json()
-  assert.equal(now.servers.length, 1)
-  assert.equal(now.servers[0].status, 'disabled')
+  assert.equal(now.servers.length, 2)
+  assert.equal(
+    now.servers.find((row: { scope?: string }) => row.scope === 'project')?.status,
+    'disabled',
+  )
+  assert.equal(
+    now.servers.find((row: { scope?: string }) => row.scope === 'global')?.shadowedBy,
+    projectLocal.id,
+  )
   assert.equal(existsSync(marker), false)
 })
 

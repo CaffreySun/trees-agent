@@ -6,8 +6,11 @@ import { httpAuth } from './mcp-http-auth.ts'
 import { requestOnce } from './mcp-http-request.ts'
 import type { McpHttpOptions } from './mcp-runtime.ts'
 import {
+  clipDetail,
   decode,
   encode,
+  failureDetail,
+  httpDetail,
   invalid,
   McpTransport,
   maxConcurrent,
@@ -17,25 +20,31 @@ import {
 const disconnected = 'mcp_disconnected'
 const failed = 'mcp_connection_failed'
 
-// Standard legacy servers advertise a sibling /messages POST endpoint.
-// Same origin alone would also permit unrelated administrative endpoints.
+// Legacy servers advertise an HTTP(S) POST endpoint on the same origin. Any
+// path and query string are allowed; credentials are never read from it.
 function postEndpoint(source: URL, value: string) {
-  requireThat(value.length <= 4096 && !/[\s\\#@]/.test(value) && !value.startsWith('//'), invalid)
-  const target = URL.parse(value, source)
-  requireThat(target && target.origin === source.origin && !target.username && !target.password, invalid)
-  const path = source.pathname.replace(/\/$/, '')
-  const prefix = path.replace(/\/sse$/, '')
-  const post = target.pathname.replace(/\/$/, '')
-  requireThat(post === path || post === prefix + '/messages' || post === prefix + '/message', invalid)
-  const entries = [...target.searchParams]
-  requireThat(entries.length <= 1, invalid)
-  const [key, session] = entries[0] ?? []
-  if (key !== undefined)
-    requireThat(
-      /^(session_?id|session|sid)$/i.test(key) && /^[\w.~+/-]{1,512}=*$/.test(session),
-      invalid,
-    )
-  return { target, session }
+  requireThat(
+    value.trim().length > 0 && value.length <= 4096 && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value),
+    invalid,
+    'Invalid endpoint event',
+  )
+  let target: URL | undefined
+  try {
+    target = new URL(value, source)
+  } catch {}
+  requireThat(
+    target &&
+      (target.protocol === 'http:' || target.protocol === 'https:') &&
+      target.origin === source.origin &&
+      !target.username &&
+      !target.password,
+    invalid,
+    `Endpoint must stay on ${source.origin}: ${clipDetail(value, 200)}`,
+  )
+  const sessionEntry = [...target.searchParams].find(([key]) =>
+    /^(?:session_?id|session|sid)$/i.test(key),
+  )
+  return { target, session: sessionEntry?.[1] }
 }
 
 type Pending = {
@@ -76,12 +85,14 @@ export class SseTransport extends McpTransport {
         signal,
       )
       try {
-        const status = response.statusCode
-        requireThat(status !== 401 && status !== 403, 'mcp_auth_failed')
+        const status = response.statusCode ?? 0
+        const detail = httpDetail(status, response.headers.location)
+        if (status === 401 || status === 403) throw new TreesError('mcp_auth_failed', detail)
         requireThat(
           status === 200 &&
             response.headers['content-type']?.split(';')[0].trim().toLowerCase() === 'text/event-stream',
           failed,
+          status === 200 ? `${detail} (unexpected content type)` : detail,
         )
         const parser = createParser({
           maxBufferSize: maxMessageBytes,
@@ -92,8 +103,7 @@ export class SseTransport extends McpTransport {
             if (signal.aborted) return
             if (event === 'endpoint') {
               requireThat(!this.post, invalid)
-              const { target, session } = postEndpoint(this.url, data)
-              this.auth.check({ endpoint: data, session })
+              const { target, session } = postEndpoint(response.finalUrl ?? this.url, data)
               this.auth.secret(session)
               this.post = target
               ready.resolve()
@@ -132,7 +142,7 @@ export class SseTransport extends McpTransport {
       const reason =
         error instanceof TreesError ? error : new TreesError(this.post ? disconnected : failed)
       ready.reject(reason)
-      this.lost(reason.code)
+      this.lost(reason.code, reason.detail)
     })
     try {
       await ready.promise
@@ -180,16 +190,26 @@ export class SseTransport extends McpTransport {
       this.auth.verify(signal)
       const response = await requestOnce(this.post, 'POST', headers, signal, body)
       const status = response.statusCode ?? 0
+      const detail = httpDetail(status, response.headers.location)
       response.destroy()
-      if (status === 401 || status === 403) throw new TreesError('mcp_auth_failed')
-      requireThat(status >= 200 && status < 300, method === 'tools/call' ? 'mcp_call_failed' : failed)
+      if (status === 401 || status === 403) throw new TreesError('mcp_auth_failed', detail)
+      requireThat(
+        status >= 200 && status < 300,
+        method === 'tools/call' ? 'mcp_call_failed' : failed,
+        detail,
+      )
       if (id != null) {
         pending.accepted = true
         this.complete(id, pending)
       }
     } catch (error) {
       if (id != null) this.pending.delete(id)
-      throw error instanceof TreesError ? error : new TreesError(disconnected)
+      if (error instanceof TreesError) {
+        if (error.code === failed && method === 'tools/call')
+          throw new TreesError('mcp_call_failed', error.detail)
+        throw error
+      }
+      throw new TreesError(disconnected, failureDetail(error))
     }
   }
 

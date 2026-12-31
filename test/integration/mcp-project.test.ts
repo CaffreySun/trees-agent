@@ -405,6 +405,7 @@ test('stdio 的相对工作目录按项目根目录解析，服务在对应目�
   const [call] = (await s.history({ current: branch })).flatMap((row) => row.calls ?? [])
   assert.equal(call.state, 'done')
   assert.equal(JSON.parse(call.text ?? '').cwd, realpathSync.native(folder))
+})
 
 test('未开命令和只读项目可保存、编辑、停用、删除定义，只拦截启动和外部操作', async (t) => {
   const { home, workspace, dataDir, provider, open } = setup(t, () => frames('从未调用'))

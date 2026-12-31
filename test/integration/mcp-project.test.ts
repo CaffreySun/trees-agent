@@ -1603,7 +1603,7 @@ test('隔离无效的旧 MCP 目标，其他定义照常使用，导入替换或
     config: {
       name: 'old-' + index,
       transport: 'stdio',
-      command: './old-private-path',
+      command: 'old private path',
       args: [flag, secret],
     },
   }))
@@ -1616,7 +1616,7 @@ test('隔离无效的旧 MCP 目标，其他定义照常使用，导入替换或
   const a = await open(workspace, true)
   const view = a.mcp.view()
   assert.equal(JSON.stringify(view).includes(secret), false)
-  assert.equal(JSON.stringify(view).includes('old-private-path'), false)
+  assert.equal(JSON.stringify(view).includes('old private path'), false)
   assert.equal(view.servers.length, 7)
   const hidden = view.servers.slice(1)
   assert.equal(hidden.at(-1)?.name, 'MCP ' + remote.id)

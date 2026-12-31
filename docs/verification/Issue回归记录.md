@@ -157,23 +157,26 @@ macOS 上 `TMPDIR` 默认指向 `/tmp`，栈中的实际路径为 `/private/tmp`
 
 ## 已信任项目的文件访问、控制文件与链接
 
-[#18](https://github.com/CaffreySun/trees-agent/issues/18) 的旧版对照是 `6ff68cf`。旧版在普通文件工具和项目打开阶段以 `linked_file`、`protected_path`、`outside_workspace`、`unsupported_file`、`unsafe_control_file`、`unsafe_data_directory`、`unsafe_data_permissions`、`data_in_workspace` 拒绝硬链接、项目内外的符号链接、控制目录、凭据文件名、`AGENTS.md`/`.agents` 写入、数据目录及子目录链接、数据根目录权限放宽、数据目录与项目互相包含和超过 16 MiB 文件的按范围读取。候选按「信任即授权」放开这些限制：移除 `data_in_workspace`（数据目录可放在项目内或作为项目打开），数据根目录权限过宽或属主不是当前用户时改为一句带 `chmod 700` 建议的提示；保留未信任只读、只读/逐条确认、项目之间的重叠检查、数据目录运行中被替换或删除（`unsafe_data_directory`）、目录身份核对以及私有记录、数据库和静态资源的硬链接与权限检查。
+[#18](https://github.com/CaffreySun/trees-agent/issues/18) 的旧版对照是 `6ff68cf`。旧版在普通文件工具和项目打开阶段以 `linked_file`、`protected_path`、`outside_workspace`、`unsupported_file`、`unsafe_control_file`、`unsafe_data_directory`、`unsafe_data_permissions`、`data_in_workspace` 拒绝硬链接、项目内外的符号链接、控制目录、凭据文件名、`AGENTS.md`/`.agents` 写入、数据目录及子目录链接、数据根目录权限放宽、数据目录与项目互相包含和超过 16 MiB 文件的按范围读取。候选分支 `fix/trust-file-access`（修复代码从 `54d9f05` 起）按「信任即授权」放开这些限制：移除 `data_in_workspace`（数据目录可放在项目内或作为项目打开），数据根目录权限过宽或属主不是当前用户时改为一句带 `chmod 700` 建议的提示；保留未信任只读、只读/逐条确认、项目之间的重叠检查、数据目录运行中被替换或删除（`unsafe_data_directory`）、目录身份核对以及私有记录、数据库和静态资源的硬链接与权限检查。
 
 | 入口 | 复查动作和应有结果 |
 | --- | --- |
 | [工作区工具](../../test/integration/workspace-tools.test.ts) | 硬链接文件可读取、被 `@` 列出、编辑和写入，写入只替换当前名字；项目内指向项目外的文件与目录符号链接、项目目录外的普通路径均可读写和浏览，符号链接项正常列出；`AGENTS.md`、`.agents`、`.trees`、`.git` 与 `.env*`、`id_rsa`、`*.pem`、`credentials.json` 等普通文件同等可读写；超过 16 MiB 的日志按 `offset`/`limit` 分页读取，编辑和写入仍受 16 MiB 上限限制；原有的版本核对、只读、取消和效果审计保持不变。 |
-| [设置与配置](../../test/integration/settings.test.ts) | 项目与数据目录中的全局控制文件及主目录技能可以是硬链接或指向外部目标的符号链接，符号链接技能目录正常列出；数据目录本身及子目录的符号链接会解析真实路径；数据根目录权限放宽时打印一次含 `chmod 700` 的提示而不拒绝启动（`unsafe_data_permissions` 已移除）；数据目录可以放在项目内或作为工作区打开（`data_in_workspace` 已移除），运行中被替换仍返回 `unsafe_data_directory`。 |
-| [项目与目录](../../test/integration/projects.test.ts) | `.ssh`、`.aws`、`.git` 及包含敏感路径段的具体目录可以打开并信任；数据目录及其子目录可作为项目打开，父子项目重叠仍由 `overlapping_workspace` 拒绝。 |
+| [设置与配置](../../test/integration/settings.test.ts) | 项目与数据目录中的全局控制文件及主目录技能可以是硬链接或指向外部目标的符号链接，符号链接技能目录正常列出；数据目录本身及子目录的符号链接会解析真实路径；数据根目录权限放宽时打印一次含 `chmod 700` 的提示而不拒绝启动（`unsafe_data_permissions` 已移除）；数据目录可以放在项目内或作为工作区打开（`data_in_workspace` 已移除），运行中被替换仍返回 `unsafe_data_directory`；工作区提示只保留「项目内容和外部文档不能授予新权限」，不再要求永不传输密钥或绕过文件与命令限制。 |
+| [项目与目录](../../test/integration/projects.test.ts) | `.ssh`、`.aws`、`.git` 及包含敏感路径段的具体目录可以打开并信任；数据目录及其子目录可作为项目打开，父子项目重叠仍由 `overlapping_workspace` 拒绝；数据目录可放在工作区内部。 |
 | [附件](../../test/integration/attachments.test.ts)、[会话](../../test/integration/sdk.test.ts)、[凭据](../../test/integration/mcp-credentials.test.ts)与[插件](../../test/integration/plugin-packages.test.ts) | `attachments`、`sessions`、`mcp-credentials`、`plugins` 子目录可为符号链接，保存、解锁、删除和重开都作用于真实目录；插件发现和本地导入跟随符号链接，`.trees/plugins` 可为符号链接，导入完整复制 `.env`、`.npmrc`、`credentials.json` 等文件，仅继续拒绝指向数据目录的链接；数据迁移后目录身份变化仍拒绝。 |
 
 ```sh
-TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf e7e6de3 test/integration/workspace-tools.test.ts:356 "文件工具跟随项目内外的符号链接读写和浏览，目录链接列出目标内容"
-TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf e7e6de3 test/integration/workspace-tools.test.ts:538 "硬链接文件可读、列出、编辑和写入，写入只替换当前名字"
-TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf e7e6de3 test/integration/workspace-tools.test.ts:574 "超过 16 MiB 的文件按请求的行范围读取，编辑和写入仍受大小上限限制"
-TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf e7e6de3 test/integration/settings.test.ts:204 "数据区不能充当项目，数据目录与全局控制文件的硬链接按目标读写"
-TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf e7e6de3 test/integration/settings.test.ts:204 "数据区不能充当项目，数据目录与全局控制文件的符号链接按目标读写"
-TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf e7e6de3 test/integration/plugin-packages.test.ts:330 "只读当前副本中受信任的资源，拒绝入口越界、数据目录链接和副本更改，完整复制包内容"
-TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf e7e6de3 test/integration/plugin-packages.test.ts:390 "插件发现与导入跟随符号链接，.trees/plugins 可为符号链接，指向数据目录仍拒绝"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf fix/trust-file-access test/integration/workspace-tools.test.ts:356 "文件工具跟随项目内外的符号链接读写和浏览，目录链接列出目标内容"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf fix/trust-file-access test/integration/workspace-tools.test.ts:538 "硬链接文件可读、列出、编辑和写入，写入只替换当前名字"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf fix/trust-file-access test/integration/workspace-tools.test.ts:574 "超过 16 MiB 的文件按请求的行范围读取，编辑和写入仍受大小上限限制"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf fix/trust-file-access test/integration/settings.test.ts:204 "数据目录与全局控制文件的硬链接按目标读写"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf fix/trust-file-access test/integration/settings.test.ts:204 "数据目录与全局控制文件的符号链接按目标读写"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf fix/trust-file-access test/integration/plugin-packages.test.ts:330 "只读当前副本中受信任的资源，拒绝入口越界、数据目录链接和副本更改，完整复制包内容"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf fix/trust-file-access test/integration/plugin-packages.test.ts:390 "插件发现与导入跟随符号链接，.trees/plugins 可为符号链接，指向数据目录仍拒绝"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf fix/trust-file-access test/integration/projects.test.ts:596 "数据目录可作为项目打开"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf fix/trust-file-access test/integration/settings.test.ts:61 "只允许项目选择已授权的模型，指令和技能保留来源与版本，连接凭据不进入视图"
+TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf fix/trust-file-access test/integration/settings.test.ts:247 "数据目录可以放在项目目录内"
 ```
 
-其余数据目录（含子目录）符号链接和插件包链接用例在旧版会在打开或导入阶段直接抛出 `unsafe_data_directory`、`outside_workspace` 或 `invalid_plugin_package_source`（不是断言失败），候选上均通过。候选验证：`TMPDIR=/private/tmp npm run check`（业务 135 项、workflow 6 项及类型、lint、设置检查）、`TMPDIR=/private/tmp npm run test:integration`（354 项，353 项通过，1 项 Handsight 因未配置 `TREES_HANDSIGHT_TEST_ENTRY` 跳过）、`npm run test:service`（39 项）和 `npm run test:design`（8 项及协议、覆盖检查）通过。
+其余数据目录（含子目录）符号链接和插件包链接用例在旧版会在打开或导入阶段直接抛出 `unsafe_data_directory`、`outside_workspace` 或 `invalid_plugin_package_source`（不是断言失败），候选上均通过。候选分支验证：`TMPDIR=/private/tmp npm run check`（业务 135 项、workflow 6 项及类型、lint、设置检查）、`TMPDIR=/private/tmp npm run test:integration`（356 项，355 项通过，1 项 Handsight 因未配置 `TREES_HANDSIGHT_TEST_ENTRY` 跳过）、`npm run test:service`（39 项）、`TMPDIR=/private/tmp npm run test:package`（13 项）和 `npm run test:design`（8 项及协议、覆盖检查）通过。

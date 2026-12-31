@@ -166,7 +166,7 @@ test('数据目录与全局控制文件的硬链接按目标读写', (t) => chec
 test('数据目录与全局控制文件的符号链接按目标读写', (t) => checkGlobalLinks(t, 'symbolic'))
 
 async function checkGlobalLinks(t: TestContext, kind: FileLink) {
-  const { lstatSync, realpathSync } = await import('node:fs')
+  const { lstatSync } = await import('node:fs')
   const home = mkdtempSync(join(tmpdir(), 'trees-global-controls-')),
     workspace = join(home, 'work'),
     dataDir = join(home, 'data'),
@@ -190,8 +190,6 @@ async function checkGlobalLinks(t: TestContext, kind: FileLink) {
       { id: 'two', ...fixture, model: 'small' },
     ],
   }
-  const nested = await openConfiguration({ ...config, workspace: join(dataDir, 'sessions') })
-  assert.equal(nested.root, realpathSync.native(join(dataDir, 'sessions')))
   const settingsTarget = join(outside, 'settings.json')
   writeFileSync(settingsTarget, JSON.stringify({ model: 'one', connections: [] }))
   writeFileSync(join(outside, 'AGENTS.md'), '# Global\nGLOBAL_RULE\n')
@@ -238,6 +236,25 @@ async function checkGlobalLinks(t: TestContext, kind: FileLink) {
   assert.equal(reopened.view().model, 'two')
   assert.match(reopened.instructions(), /GLOBAL_RULE/)
 }
+
+test('数据目录可以放在项目目录内', async (t) => {
+  const { realpathSync } = await import('node:fs')
+  const home = mkdtempSync(join(tmpdir(), 'trees-inside-data-')),
+    workspace = join(home, 'work')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(workspace)
+  let c: Awaited<ReturnType<typeof openConfiguration>> | undefined
+  await assert.doesNotReject(async () => {
+    c = await openConfiguration({
+      home,
+      workspace,
+      dataDir: join(workspace, '.trees'),
+      trusted: true,
+      readOnly: true,
+    })
+  })
+  assert.equal(c?.data, realpathSync.native(join(workspace, '.trees')))
+})
 
 test('全局与项目的符号链接技能目录都能列出并读取技能', async (t) => {
   const base = mkdtempSync(join(tmpdir(), 'trees-linked-skills-'))

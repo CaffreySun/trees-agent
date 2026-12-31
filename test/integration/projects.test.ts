@@ -14,7 +14,6 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
-import { dataDirectory } from '../../src/sdk/configuration.ts'
 import { createWorkspaceOpener } from '../../src/sdk/index.ts'
 import {
   managedProjects,
@@ -478,7 +477,7 @@ test('运行中拒绝升级，降级立即撤销待批命令，重开不会自�
   assert.equal(provider.packets.length, 2)
   assert.ok(!existsSync(join(b, 'should-never-exist')))
 })
-test('不区分大小写的卷不能用大小写变体重复打开项目或把数据目录藏在项目里', async (t) => {
+test('不区分大小写的卷不能用大小写变体重复打开项目', async (t) => {
   const { a, home, spaces } = await setup(t)
   const other = join(home, 'ALPHA')
   if (!existsSync(other)) {
@@ -488,8 +487,6 @@ test('不区分大小写的卷不能用大小写变体重复打开项目或把�
   assert.deepEqual(projectPath(other), projectPath(a))
   const actual = await spaces.terminal(projectPath(a), 'locked')
   assert.equal((await spaces.terminal(projectPath(other))).grant, actual.grant)
-  assert.throws(() => dataDirectory(join(other, 'data'), a), /data_in_workspace/)
-  assert.ok(!existsSync(join(a, 'data')))
 })
 test('项目按真实路径去重，独立授权，变更只使自己的旧请求失效', async (t) => {
   const { spaces, a, b, alias, c, home } = await setup(t)
@@ -576,8 +573,8 @@ test('路径确认后被替换不能打开或沿用授权，一个项目异常�
   assert.equal((await spaces.terminal(projectPath(b))).instructions.length, 1)
 })
 
-test('路径段不受保护名单限制，数据目录仍不能作为项目', async (t) => {
-  const { home, data, spaces } = await setup(t)
+test('路径段不受保护名单限制', async (t) => {
+  const { home, spaces } = await setup(t)
   for (const name of ['.ssh', '.aws', '.git']) {
     const path = join(home, name)
     mkdirSync(path)
@@ -591,8 +588,16 @@ test('路径段不受保护名单限制，数据目录仍不能作为项目', as
     trust: 'remember',
   })
   assert.equal(added.root, realpathSync.native(secret))
-  await assert.rejects(
-    spaces.add({ ...projectPath(data), confirmed: true, trust: 'remember' }),
-    /data_in_workspace/,
-  )
+})
+
+test('数据目录可作为项目打开', async (t) => {
+  const { data, spaces } = await setup(t)
+  let target: ReturnType<typeof projectPath> | undefined
+  await assert.doesNotReject(async () => {
+    target = projectPath(data)
+  })
+  assert.equal(target?.directory, data)
+  const opened = await spaces.add({ ...projectPath(data), confirmed: true, trust: 'remember' })
+  assert.equal(opened.root, data)
+  assert.equal(opened.access, 'trusted')
 })

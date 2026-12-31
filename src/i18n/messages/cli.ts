@@ -116,8 +116,6 @@ const en = {
   'cli.hint.control_failed':
     'No complete reply from the background service. Check the service and projects with --status.',
   'cli.hint.multiple_workspaces': 'Only one project directory can be given at a time.',
-  'cli.hint.data_in_workspace':
-    'The project and the Trees data directory can’t contain each other. Run trees on its own and add a project subfolder in the browser.',
   'cli.hint.incomplete_environment': 'Check TREES_MODEL, TREES_BASE_URL and the key settings.',
   'cli.warning.dataPermissions':
     'Data directory {path} isn’t writable only by the current user. Restrict it with: chmod 700 {path}',
@@ -226,8 +224,6 @@ const zhCN: Record<CliKey, Message> = {
   'cli.hint.unsupported_platform': '此平台请使用 --single-workspace 在前台运行。',
   'cli.hint.control_failed': '未收到完整的后台响应，请用 --status 核对服务和项目状态。',
   'cli.hint.multiple_workspaces': '一次只能指定一个项目目录。',
-  'cli.hint.data_in_workspace':
-    '项目与 Trees 数据目录不能互相包含。可单独运行 trees，在网页添加具体的项目子目录。',
   'cli.hint.incomplete_environment': '请检查 TREES_MODEL、TREES_BASE_URL 和密钥设置。',
   'cli.warning.dataPermissions':
     '数据目录 {path} 不是仅当前用户可写。请限制为仅当前用户可访问：chmod 700 {path}',

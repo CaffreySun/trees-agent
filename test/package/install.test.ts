@@ -204,7 +204,10 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     }
   })
   assert.match(run('--status'), /未运行/)
-  for (const args of [['.'], ['.', '--workspace', 'other'], ['.', '--read-only', '--allow-shell']]) {
+  for (const args of [
+    ['.', '--workspace', 'other'],
+    ['.', '--read-only', '--allow-shell'],
+  ]) {
     const invalid = spawnSync(bin, args, { cwd: home, env, timeout: 3000 })
     assert.equal(invalid.status, 1)
   }
@@ -422,7 +425,8 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
   assert.match(notice, /lucide-react@/)
   const project = join(home, '试用 项目')
   mkdirSync(project)
-  // Running at HOME must not opt the user's home directory into project access.
+  // Running `trees` at HOME without a path must not opt home into project access.
+  // Explicit `trees .` at HOME opens it, with data inside the project allowed.
   try {
     const output = run()
     assert.match(output, /^http:\/\/127\.0\.0\.1:\d+\/#pair=/m)
@@ -433,9 +437,14 @@ test('离线安装 trees 和 trees-agent 共用后台，卸载保留用户数据
     assert.match(again, /^http:\/\/127\.0\.0\.1:\d+\/#pair=/m)
     assert.equal(fullCommand('--status'), run('--status'))
     assert.match(fullCommand('--status'), /0 个项目/)
-    const blocked = spawnSync(bin, ['.'], { cwd: home, env, encoding: 'utf8', timeout: 5000 })
-    assert.equal(blocked.status, 1)
-    assert.match(blocked.stderr, /data_in_workspace/)
+    const homeData = join(home, 'home-data')
+    try {
+      const openedHome = run('.', '--data-dir', homeData, '--no-open')
+      assert.match(openedHome, /^http:\/\/127\.0\.0\.1:\d+\/\?space=[0-9a-f]{32}#pair=/m)
+      assert.match(run('--status', '--data-dir', homeData), /1 个项目/)
+    } finally {
+      run('--stop', '--data-dir', homeData)
+    }
   } finally {
     run('--stop')
   }

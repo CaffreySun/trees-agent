@@ -85,10 +85,7 @@ const socket = './control.sock'
 export function localDirectory(dir: string, launch?: Launch) {
   requireThat(process.platform !== 'win32', 'unsupported_platform')
   if (!launch && !existsSync(dir)) return
-  const { data, check } = dataDirectory(
-    dir,
-    launch?.kind === 'open' ? launch.target.directory : undefined,
-  )
+  const { data, check } = dataDirectory(dir)
   const run = join(data, 'run')
   if (!launch && !existsSync(run)) return
   mkdirSync(run, { recursive: true, mode: 0o700 })

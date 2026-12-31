@@ -43,8 +43,6 @@ const en = {
   'error.unsafe_data_directory': 'The data directory changed. Check the real path and restart.',
   'error.unsafe_database_file':
     'A data file or its journal has an unexpected link. Check the local data directory.',
-  'error.data_in_workspace':
-    'The project and the Trees data directory can’t contain each other. Choose a project folder such as ~/Projects/demo.',
   'error.access_denied': 'This browser isn’t signed in, or the sign-in expired.',
   'error.offline': 'Connection lost. You can only view what has already loaded.',
   'error.not_found': 'Record not found. Refresh and check again.',
@@ -248,8 +246,6 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.read_only': '项目为只读模式，无法修改文件或项目设置。',
   'error.unsafe_data_directory': '数据目录已变更，请核对实际路径并重启。',
   'error.unsafe_database_file': '数据文件或其日志有异常链接，请检查本机数据目录。',
-  'error.data_in_workspace':
-    '项目与 Trees 数据目录不能互相包含。请选择具体的项目文件夹，例如 ~/Projects/demo。',
   'error.access_denied': '当前浏览器还没有登录，或登录已过期。',
   'error.offline': '连接中断，只能查看已加载的内容。',
   'error.not_found': '没有找到对应记录，请刷新后核对。',

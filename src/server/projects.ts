@@ -3,7 +3,6 @@ import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { fingerprint, id, requireThat, TreesError } from '../core/ledger.ts'
 import { type Access, approvalQueue } from '../policy/project-access.ts'
-import { checkDataSeparation } from '../sdk/configuration.ts'
 import type { createWorkspaceOpener } from '../sdk/index.ts'
 import { readRegular } from '../sdk/regular-file.ts'
 import { projectIdentity } from '../sdk/workspace-tools.ts'
@@ -173,9 +172,7 @@ export async function managedProjects(
       locations && (input === '~' || input.startsWith('~/'))
         ? join(locations.home, input.slice(2))
         : input
-    const preview = projectPath(path)
-    if (locations) checkDataSeparation(preview.directory, locations.data)
-    return preview
+    return projectPath(path)
   }
   async function create(path: ProjectPath, mode: Access) {
     locations?.verify()

@@ -236,11 +236,8 @@ export function mcpSettings(
     for (const { config, replaceId, otherScopeId } of items) {
       const collision = conflicts(scope, config, rows)
       requireThat(collision.otherScopeId === otherScopeId, 'stale_mcp')
-      if (replaceId) {
-        requireThat(collision.conflictId === replaceId, 'stale_mcp')
-        requireThat(!rows.find((row) => row.id === replaceId)?.invalidDefinition, 'invalid_mcp_config')
-      } else
-        requireThat(!collision.conflictId || collision.conflictId === editId, 'duplicate_mcp_server')
+      if (replaceId) requireThat(collision.conflictId === replaceId, 'stale_mcp')
+      else requireThat(!collision.conflictId || collision.conflictId === editId, 'duplicate_mcp_server')
       const original = replaceId ?? editId
       const index = original ? next.findIndex((row) => row.id === original) : next.length
       requireThat(index >= 0, 'stale_mcp')

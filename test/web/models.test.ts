@@ -551,7 +551,7 @@ test('自定义列表逐模型配置，免密发现不授予连接权限，重�
   const astra = page.getByRole('checkbox', { name: 'org/gpt-6.3-astra' })
   await astra.check()
   assert.ok(await button(page, '添加 1 个模型').isDisabled())
-  await page.getByLabel('本机服务不需要密钥').check()
+  await page.getByLabel('本服务不需要密钥').check()
   assert.ok(await astra.isChecked())
   await page.getByRole('checkbox', { name: 'demogw' }).check()
   await click(page, '配置 org/gpt-6.3-astra')
@@ -695,7 +695,7 @@ test('本机服务可点选模型，无凭据请求只在主动获取和确认�
   assert.equal(await page.getByLabel('模型标识', { exact: true }).inputValue(), 'local-fast')
   await shot(page, 'local-select')
   await click(page, '确认连接')
-  await page.getByText('本机免密', { exact: true }).waitFor()
+  await page.getByText('免密', { exact: true }).waitFor()
   assert.equal(await button(page, '更新密钥').count(), 0)
   await click(page, '测试连接')
   assert.equal(requests.length, 1)
@@ -710,6 +710,23 @@ test('本机服务可点选模型，无凭据请求只在主动获取和确认�
   assert.equal(JSON.parse(requests[1].body ?? '{}').model, 'local-fast')
   assert.equal((await app.sessions.list()).items.length, 0)
   await shot(page, 'local-probe')
+})
+
+test('局域网自定义地址可勾选免密并保留查询参数', async (t) => {
+  const { app, window } = await bench(t, undefined, { connections: [] })
+  const page = await window()
+  await click(page, '配置模型')
+  await click(page, '自定义兼容服务')
+  await page.getByLabel('服务地址').fill('http://192.168.1.20:11434?tenant=demo')
+  await page.getByLabel('服务商', { exact: true }).fill('内网网关')
+  await page.getByLabel('本服务不需要密钥').check()
+  assert.equal(await page.getByLabel('API 密钥', { exact: true }).count(), 0)
+  await page.getByLabel('模型标识', { exact: true }).fill('lan-model')
+  await click(page, '确认连接')
+  await page.getByText('内网网关 / lan-model', { exact: true }).waitFor()
+  const [saved] = (await app.workspace()).connections
+  assert.equal(saved.baseUrl, 'http://192.168.1.20:11434/v1?tenant=demo')
+  assert.equal(saved.keyless, true)
 })
 
 test('全局和项目默认模型分别写入和清除，项目覆盖不改变全局选择', async (t) => {

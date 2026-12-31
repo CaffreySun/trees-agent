@@ -2,36 +2,18 @@ import { requireThat, TreesError } from '../core/ledger.ts'
 import { mcpHeaderName } from '../policy/mcp.ts'
 import type { McpHttpOptions } from './mcp-runtime.ts'
 
+// The token is a user-supplied Bearer token. Only reject what would break a
+// request header: control characters and lone surrogates.
 export function validToken(value: string) {
   requireThat(
-    typeof value === 'string' && value.length <= 8192 && /^[\w.~+/-]+=*$/.test(value),
+    typeof value === 'string' &&
+      value.length > 0 &&
+      value.length <= 8192 &&
+      value.isWellFormed() &&
+      !/[\p{Cc}\p{Cf}]/u.test(value),
     'mcp_auth_failed',
   )
   return value
-}
-
-// Reject rather than rewrite replies, including object keys, cursors and
-// references. A rewritten identifier could select a different resource.
-export function echoGuard() {
-  const values = new Set<string>()
-  return {
-    add(value?: string) {
-      if (!value) return
-      values.add(JSON.stringify(value).slice(1, -1))
-      values.add(encodeURIComponent(value))
-      values.add(Buffer.from(value).toString('base64'))
-      values.add(Buffer.from(value).toString('base64url'))
-      requireThat(values.size <= 2048, 'mcp_limit')
-    },
-    check(message: unknown) {
-      if (!values.size) return
-      const body = JSON.stringify(message)
-      for (const secret of values) requireThat(!body.includes(secret), 'mcp_invalid_response')
-    },
-    clear() {
-      values.clear()
-    },
-  }
 }
 
 export function validHeaders(fields: Record<string, string>) {
@@ -51,12 +33,11 @@ export function validHeaders(fields: Record<string, string>) {
   return fields
 }
 
-export function httpAuth(options: McpHttpOptions = {}) {
-  const { getToken, checkEcho, verify } = options
+export function httpAuth(options: McpHttpOptions = {}, basic?: string) {
+  const { getToken, verify } = options
   requireThat(!(getToken && options.token !== undefined), 'invalid_mcp_config')
   const fields = validHeaders({ ...options.headers })
-  const echo = echoGuard()
-  if (!checkEcho) for (const value of Object.values(fields)) echo.add(value)
+  const explicit = Object.keys(fields).some((key) => key.toLowerCase() === 'authorization')
   let token = options.token === undefined ? undefined : validToken(options.token)
   return {
     async headers(signal: AbortSignal) {
@@ -72,24 +53,22 @@ export function httpAuth(options: McpHttpOptions = {}) {
         signal.throwIfAborted()
         verify?.()
       }
-      if (token) echo.add(token)
+      // User headers are forwarded as written, including their own
+      // Authorization value. Bearer and URL credentials only fill the gap.
       const headers: Record<string, string> = { ...fields }
-      if (token) headers.Authorization = 'Bearer ' + token
+      if (!explicit) {
+        if (token) headers.Authorization = 'Bearer ' + token
+        else if (basic) headers.Authorization = basic
+      }
       return headers
     },
     verify(signal: AbortSignal) {
       signal.throwIfAborted()
       verify?.()
     },
-    secret: echo.add,
-    check(message: unknown) {
-      echo.check(message)
-      checkEcho?.(message)
-    },
     clear() {
       token = undefined
       for (const key of Object.keys(fields)) delete fields[key]
-      echo.clear()
     },
   }
 }

@@ -48,7 +48,7 @@ function setup(t: TestContext) {
   return { directory, data, open }
 }
 
-test('临时 Bearer 和请求头仅交给确认的 HTTP 目标，缺失引用、回显和协议头覆盖会被拒绝', async (t) => {
+test('临时 Bearer 和请求头仅交给确认的 HTTP 目标，缺失引用和协议头覆盖会被拒绝', async (t) => {
   const { data, open } = setup(t)
   const store = open()
   const { target, log } = await endpoint(t, (r, res) => {
@@ -61,10 +61,7 @@ test('临时 Bearer 和请求头仅交给确认的 HTTP 目标，缺失引用、
   assert.deepEqual({ ...runtime.headers }, { 'X-Service-Key': key, 'X-Scope': 'read' })
   const transport = new HttpTransport(target.url, runtime)
   t.after(() => transport.close())
-  await assert.rejects(
-    transport.send({ jsonrpc: '2.0', method: 'prompts/list', id: 1 }),
-    fails('mcp_invalid_response'),
-  )
+  await transport.send({ jsonrpc: '2.0', method: 'prompts/list', id: 1 })
   assert.equal(log[0].headers.authorization, 'Bearer ' + token)
   assert.equal(log[0].headers['x-service-key'], key)
   assert.equal(log[0].headers['x-scope'], 'read')
@@ -77,15 +74,12 @@ test('临时 Bearer 和请求头仅交给确认的 HTTP 目标，缺失引用、
   )
   for (const name of [
     'Host',
-    'authorization',
-    'Cookie',
     'McP-Name',
     'Mcp-Session-Id',
     'MCP-Param-Doc',
     'content-length',
-    'origin',
-    'Proxy-Authorization',
-    'X-Forwarded-For',
+    'Content-Type',
+    'Transfer-Encoding',
   ]) {
     assert.throws(
       () => new HttpTransport(target.url, { headers: { [name]: 'unexpected' } }),
@@ -101,6 +95,47 @@ test('临时 Bearer 和请求头仅交给确认的 HTTP 目标，缺失引用、
     fails('invalid_mcp_config'),
   )
   assert.equal(log.length, 1)
+})
+
+test('用户自写的认证和代理请求头原样转发，Bearer 令牌接受任意非控制字符', async (t) => {
+  const { target, log } = await endpoint(t, (r, res) => {
+    json(res, reply(r, { tools: [] }))
+    return true
+  })
+  const address = new URL(target.url)
+  address.username = 'url-user'
+  address.password = 'url-pass'
+  const client = new HttpTransport(address.href, {
+    token: 'ignored-when-header-is-set',
+    headers: {
+      Authorization: 'Basic dXNlcjpwYXNz',
+      Cookie: 'session=synthetic',
+      Origin: 'https://example.org',
+      'X-Forwarded-For': '203.0.113.9',
+    },
+  })
+  t.after(() => client.close())
+  const first = Promise.withResolvers<unknown>()
+  client.onmessage = (message) => first.resolve(message)
+  await client.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+  await first.promise
+  assert.equal(log[0].headers.authorization, 'Basic dXNlcjpwYXNz')
+  assert.equal(log[0].headers.cookie, 'session=synthetic')
+  assert.equal(log[0].headers.origin, 'https://example.org')
+  assert.equal(log[0].headers['x-forwarded-for'], '203.0.113.9')
+  const custom = 'tok:en!/with+chars='
+  const bearer = new HttpTransport(target.url, custom)
+  t.after(() => bearer.close())
+  const second = Promise.withResolvers<unknown>()
+  bearer.onmessage = (message) => second.resolve(message)
+  await bearer.send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+  await second.promise
+  assert.equal(log[1].headers.authorization, 'Bearer ' + custom)
+  assert.throws(() => new HttpTransport(target.url, { token: 'bad\r\ntoken' }), fails('mcp_auth_failed'))
+  assert.throws(
+    () => new HttpTransport(target.url, { token: 'bad\u0000token' }),
+    fails('mcp_auth_failed'),
+  )
 })
 
 test('只在确认后解析指定环境变量，检查 HTTP 和 stdio 的敏感值及嵌套键', async (t) => {
@@ -144,64 +179,42 @@ test('只在确认后解析指定环境变量，检查 HTTP 和 stdio 的敏感�
   await assert.rejects(store.resolve(remote, { token: key }, signal()), fails('invalid_mcp_config'))
   const values = await store.resolve(local, { secrets: { OTHER: key } }, signal())
   assert.deepEqual({ ...values.env }, { LIBRARY_TOKEN: token, OTHER: key, MODE: 'fixture' })
-  for (const value of [key, token, Buffer.from(key).toString('base64')]) {
-    assert.throws(
-      () => values.checkEcho?.({ structuredContent: [{ [value]: 'echo' }] }),
-      fails('mcp_invalid_response'),
-    )
-  }
   assert.deepEqual(readdirSync(data), [])
 })
 
-test('普通开关和语言环境不误拦协议字段，短密钥的错误及嵌套键回显仍会被拒绝', async (t) => {
+test('明文、环境和秘密槽都解析为原值，明文 Bearer 与请求头可直接使用', async (t) => {
   const store = setup(t).open()
   const name = 'TREES_MCP_MODE_' + process.pid
-  const sensitive = name + '_API_KEY'
   t.after(() => {
     delete process.env[name]
-    delete process.env[sensitive]
   })
+  process.env[name] = 'plain-env-value'
   const config = { name: '资料', transport: 'stdio' as const, command: 'node', args: [] }
-  const ref = { kind: 'env' as const, name }
   function local(field: string, source: McpReference, secrets?: Record<string, string>) {
     const target = { id: 'local', config: { ...config, env: { [field]: source } } }
     return store.resolve(target, { secrets }, signal())
   }
+  assert.equal((await local('HEADLESS', { kind: 'literal', value: '1' })).env?.HEADLESS, '1')
+  assert.equal((await local('LANG', { kind: 'env', name })).env?.LANG, 'plain-env-value')
+  assert.equal(
+    (await local('API_KEY', { kind: 'secret' }, { API_KEY: 'entered-secret' })).env?.API_KEY,
+    'entered-secret',
+  )
   const remote = { name: '资料', transport: 'http' as const, url: 'https://example.invalid/mcp' }
-  const message = {
-    jsonrpc: '2.0',
-    id: 1,
-    result: {
-      tools: [{ name: 'read', description: 'Read document by id', inputSchema: { type: 'object' } }],
+  const runtime = await store.resolve(
+    {
+      id: 'plain',
+      config: {
+        ...remote,
+        bearer: { kind: 'literal', value: 'plain-token' },
+        headers: { 'X-Api-Key': { kind: 'literal', value: 'plain-key' } },
+      },
     },
-  }
-  for (const [field, value] of [
-    ['HEADLESS', '1'],
-    ['HEADLESS', '0'],
-    ['LANG', 'en'],
-  ]) {
-    process.env[name] = process.env[sensitive] = value
-    const ordinary = await local(field, ref)
-    assert.equal(ordinary.env?.[field], value)
-    assert.ok(ordinary.checkEcho)
-    assert.doesNotThrow(() => ordinary.checkEcho?.(message))
-    const confidential = [
-      await local('API_KEY', ref),
-      await local(field, { kind: 'env', name: sensitive }),
-      await local(field, { kind: 'secret' }, { [field]: value }),
-      await store.resolve({ id: 'pat', config: { ...remote, bearer: ref } }, {}, signal()),
-      await store.resolve(
-        { id: 'key', config: { ...remote, headers: { 'X-Api-Key': ref } } },
-        {},
-        signal(),
-      ),
-    ]
-    for (const runtime of confidential) {
-      const reject = fails('mcp_invalid_response')
-      assert.throws(() => runtime.checkEcho?.({ error: { message: 'bad ' + value + '!' } }), reject)
-      assert.throws(() => runtime.checkEcho?.({ result: { ['x-' + value + '-y']: true } }), reject)
-    }
-  }
+    {},
+    signal(),
+  )
+  assert.equal(runtime.token, 'plain-token')
+  assert.deepEqual({ ...runtime.headers }, { 'X-Api-Key': 'plain-key' })
 })
 
 test('记住的密钥在重启后锁定，拒绝错口令、篡改、同名服务或其他项目，忘记后删除', async (t) => {

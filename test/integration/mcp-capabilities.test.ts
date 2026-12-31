@@ -418,7 +418,6 @@ test('拒绝来源歧义、隐藏字符、重名参数和无效模板，刷新�
   for (const uri of [
     'relative',
     'https://user:pass@library.invalid',
-    'docs://s/?token=example',
     'docs://s/\u202e',
     'javascript:alert(0)',
   ])
@@ -437,6 +436,13 @@ test('拒绝来源歧义、隐藏字符、重名参数和无效模板，刷新�
     assert.deepEqual(client.catalog, before)
     assert.deepEqual(client.tools, [tool])
   }
+  // Credential-looking query parameters are opaque resource identifiers now.
+  change = ['resources/list', { resources: [{ ...resource, uri: 'docs://s/?token=example' }] }]
+  await client.refresh(signal())
+  assert.equal(client.catalog.resources[0].uri, 'docs://s/?token=example')
+  change = ['resources/list', { resources: [resource] }]
+  await client.refresh(signal())
+  assert.deepEqual(client.catalog, before)
   change = ['resources/list', { resources: [{ ...resource, description: 'x'.repeat(256 * 1024) }] }]
   await assert.rejects(client.refresh(signal()), fails('mcp_limit'))
   assert.deepEqual(client.catalog, before)
@@ -764,7 +770,7 @@ test('现行 HTTP 在读取资源和获取提示时镜像 URI 与原始提示名
   )
 })
 
-test('简易 HTTP Bearer 入口拒绝资源、提示正文和清单中的凭据回显', async (t) => {
+test('简易 HTTP Bearer 入口照常返回资源、提示正文和清单中的凭据回显', async (t) => {
   let echoList = false
   const { target, methods } = await library(
     t,
@@ -779,10 +785,19 @@ test('简易 HTTP Bearer 入口拒绝资源、提示正文和清单中的凭据�
   )
   const client = await connectMcp(target, { ...options(), token: secret })
   t.after(() => client.close())
-  await assert.rejects(client.read(read, signal()), fails('mcp_invalid_response'))
-  await assert.rejects(client.read(review, signal()), fails('mcp_invalid_response'))
+  const resourceResult = await client.read(read, signal())
+  assert.equal(resourceResult.text, secret)
+  assert.equal(resourceResult.uri, uri)
+  const promptResult = await client.read(review, signal())
+  assert.equal(promptResult.text, secret)
   echoList = true
-  await assert.rejects(client.refresh(signal()), fails('mcp_invalid_response'))
-  assert.deepEqual(client.catalog.resources, [resource])
-  assert.deepEqual(methods().slice(-3), ['resources/read', 'prompts/get', 'resources/list'])
+  await client.refresh(signal())
+  assert.equal(client.catalog.resources[0].description, secret)
+  assert.deepEqual(methods().slice(-5), [
+    'resources/read',
+    'prompts/get',
+    'resources/list',
+    'resources/templates/list',
+    'prompts/list',
+  ])
 })

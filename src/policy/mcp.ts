@@ -6,13 +6,12 @@ export function unsafeMcpKey(key: string) {
 }
 
 export function mcpEndpoint(value: string): boolean {
-  // Parsing a URL drops empty userinfo and normalizes extra slashes.
+  // Parsing a URL normalizes extra slashes, so reject them before parsing.
   return (
     value.length <= 2048 &&
-    /^https?:\/\/[^/@]+(?:\/|$)/i.test(value) &&
+    /^https?:\/\/[^/?#\s]+(?=[/?#]|$)/i.test(value) &&
     !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value) &&
     !value.includes('${') &&
-    !sensitiveArgument(value) &&
     !!modelEndpoint(value)
   )
 }
@@ -21,7 +20,6 @@ export function mcpName(value: string): boolean {
   return (
     value === value.trim() &&
     !unsafeMcpKey(value) &&
-    !sensitiveArgument(value) &&
     !/\p{Default_Ignorable_Code_Point}/u.test(value) &&
     /^[\p{L}\p{N}_. -]{1,48}$/u.test(value.normalize())
   )
@@ -34,7 +32,7 @@ export function mcpNameKey(value: string): string {
 // Match whole credential names or suffixes, not filenames or token counts.
 // Check the original spelling too so mixed case never hides a known name.
 const credentialName =
-  /(?:^|[.-])(?:auth|authorization|cookie|bearer|(?:access-?)?token|(?:client-?)?secret|(?:api|private|secret|(?:secret-?)?access)-?key|pass-?(?:word|phrase|wd)|pwd)$/i
+  /(?:^|[.-])(?:auth|authorization|cookie|bearer|(?:access-?)?token|(?:client-?)?secret|(?:api|private|secret|(?:secret-?)?access)-?key|key|pass-?(?:word|phrase|wd)|pwd)$/i
 
 function credentialOption(name: string) {
   const key = name.replaceAll('_', '-')
@@ -75,8 +73,7 @@ function plain(value: unknown, limit: number): value is string {
     typeof value === 'string' &&
     value.length <= limit &&
     !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) &&
-    !value.includes('${') &&
-    !sensitiveArgument(value)
+    !value.includes('${')
   )
 }
 
@@ -84,42 +81,32 @@ function absolute(path: string) {
   return /^(?:\/(?![\\/])|[a-z]:[\\/])/i.test(path)
 }
 
+// Relative directories resolve against the project root when the server starts.
 export function mcpCwd(value: unknown): value is string {
-  return plain(value, 2048) && value.trim() === value && absolute(value)
+  return plain(value, 2048) && value.trim() === value && value.length > 0
 }
 
 function variable(key: unknown): key is string {
   return typeof key === 'string' && /^[A-Za-z_][A-Za-z_0-9]{0,127}$/.test(key) && !unsafeMcpKey(key)
 }
 
-// The child can receive application data. It cannot change how Trees locates
-// programs, set loader hooks, or opt back into a user's profile and npm config.
+// The user chooses the child environment. Only require a plain variable name.
 export function mcpEnvKey(key: string) {
-  if (/^NODE_ENV$/i.test(key)) return true
-  return (
-    variable(key) &&
-    !/^(?:path|pathext|systemroot|windir|systemdrive|comspec|shell|home|userprofile|homedrive|homepath|logonserver|username|userdomain|appdata|localappdata|tmpdir|tmp|temp|bash_env|env|ifs|cdpath|psmodulepath|pythonpath|pythonhome|pythonstartup|rubyopt|rubylib|perl5opt|perl5lib|java_tool_options|jdk_java_options|_java_options)$/i.test(
-      key,
-    ) &&
-    !/^(?:node_|npm_|npx_|ld_|dyld_|electron_|xdg_)/i.test(key)
-  )
+  return variable(key)
 }
 
 export function mcpHeaderName(key: string): boolean {
   if (!/^[a-z0-9][a-z0-9_-]{0,126}$/i.test(key) || unsafeMcpKey(key)) return false
   // Keep the original spelling on the wire, but account for intermediaries
-  // that treat an underscore as a dash when checking reserved headers.
+  // that treat an underscore as a dash when checking reserved headers. Only
+  // framing headers that would break the request and MCP protocol headers
+  // Trees sets itself stay reserved; everything else, including
+  // Authorization, Cookie and Origin, is forwarded as written.
   const name = key.replaceAll('_', '-')
   return (
-    !/^(?:authorization|accept|accept-encoding|host|connection|content-length|content-type|cookie|transfer-encoding|upgrade|te|trailer|expect|keep-alive|origin|referer|forwarded|last-event-id|set-cookie|via)$/i.test(
+    !/^(?:host|connection|content-length|content-type|transfer-encoding|upgrade|te|trailer|expect|keep-alive)$/i.test(
       name,
-    ) && !/^(?:mcp-|proxy-|sec-|access-control-|x-forwarded-)/i.test(name)
-  )
-}
-
-export function sensitiveMcpField(key: string) {
-  return /token|secret|auth|password|passphrase|passwd|cookie|credential|signature|session|private[-_]?key|api[-_]?key|access[-_]?key|(?:^|[-_])(?:key|pat|pwd|pass)(?:$|[-_])/i.test(
-    key,
+    ) && !/^mcp-/i.test(name)
   )
 }
 
@@ -128,6 +115,27 @@ function reference(value: unknown): value is McpReference {
     mcpRecord(value) &&
     ((value.kind === 'secret' && only(value, ['kind'])) ||
       (value.kind === 'env' && only(value, ['kind', 'name']) && variable(value.name)))
+  )
+}
+
+function tokenText(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 8192 &&
+    value.isWellFormed() &&
+    !/[\p{Cc}\p{Cf}]/u.test(value) &&
+    !value.includes('${')
+  )
+}
+
+function bearerReference(value: unknown): value is McpReference {
+  return (
+    reference(value) ||
+    (mcpRecord(value) &&
+      only(value, ['kind', 'value']) &&
+      value.kind === 'literal' &&
+      tokenText(value.value))
   )
 }
 
@@ -144,7 +152,6 @@ function fields(input: unknown, http: boolean) {
       (mcpRecord(field) &&
         only(field, ['kind', 'value']) &&
         field.kind === 'literal' &&
-        !sensitiveMcpField(key) &&
         plain(field.value, 2048) &&
         (!http || (/^[ -~]+$/.test(field.value) && field.value.trim() === field.value)))
     )
@@ -175,7 +182,7 @@ export function isMcpConfig(value: unknown): value is McpConfig {
       typeof value.url === 'string' &&
       mcpEndpoint(value.url) &&
       (value.legacySse === undefined || value.legacySse === true) &&
-      (value.bearer === undefined || reference(value.bearer)) &&
+      (value.bearer === undefined || bearerReference(value.bearer)) &&
       fields(value.headers, true)
     )
   }

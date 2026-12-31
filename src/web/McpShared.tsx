@@ -216,7 +216,9 @@ export function Target({ server }: { server: McpConfig }) {
           {tr('mcp.bearer')} ·{' '}
           {server.bearer.kind === 'env'
             ? tr('mcp.reference', { name: server.bearer.name })
-            : tr('mcp.secret')}
+            : server.bearer.kind === 'literal'
+              ? server.bearer.value
+              : tr('mcp.secret')}
         </p>
       )}
     </div>

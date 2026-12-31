@@ -125,10 +125,7 @@ function ImportServers({
   const operation = useRef<AbortController | null>(null)
   useEffect(() => () => operation.current?.abort(), [])
   const items = rows.flatMap(({ selected, config, conflictId, otherScopeId }) =>
-    selected &&
-    config &&
-    (config.transport !== 'stdio' || allowStdio) &&
-    !existing(config.name)?.invalidDefinition
+    selected && config && (config.transport !== 'stdio' || allowStdio)
       ? [{ config, replaceId: conflictId, otherScopeId }]
       : [],
   )
@@ -170,7 +167,6 @@ function ImportServers({
       for (const { config, conflictId, otherScopeId } of result.items) {
         if (!config) continue
         if (!isMcpConfig(config)) throw new Fault('invalid_mcp_config')
-        if (existing(config.name)?.invalidDefinition) continue
         if (
           existing(config.name)?.id !== conflictId ||
           counterpart(servers, config.name, scope)?.id !== otherScopeId
@@ -183,7 +179,6 @@ function ImportServers({
           key: crypto.randomUUID(),
           selected:
             !!item.config &&
-            !existing(item.config.name)?.invalidDefinition &&
             (item.config.transport !== 'stdio' || allowStdio) &&
             !item.conflictId &&
             !item.otherScopeId &&
@@ -292,7 +287,6 @@ function ImportServers({
             const denied = row.config?.transport === 'stdio' && !allowStdio
             const other = row.config && counterpart(servers, row.config.name, scope)
             const conflict = row.config && existing(row.config.name)
-            const blocked = conflict?.invalidDefinition
             const name = row.config?.name ?? row.name ?? tr('mcp.item', { index: index + 1 })
             return (
               <div className="setting mcp-stack" key={row.key}>
@@ -301,16 +295,10 @@ function ImportServers({
                     <input
                       type="checkbox"
                       checked={row.selected}
-                      disabled={!row.config || denied || blocked}
+                      disabled={!row.config || denied}
                       onChange={(e) => update(row, { selected: e.target.checked })}
                     />
-                    {tr(
-                      !row.config || blocked
-                        ? 'mcp.fixFirst'
-                        : row.conflictId
-                          ? 'mcp.replace'
-                          : 'mcp.include',
-                    )}
+                    {tr(!row.config ? 'mcp.fixFirst' : row.conflictId ? 'mcp.replace' : 'mcp.include')}
                     <McpName name={name} />
                   </label>
                   <button
@@ -346,13 +334,7 @@ function ImportServers({
                 {conflict && (
                   <>
                     <p className="negative">
-                      {tr(
-                        blocked
-                          ? 'mcp.blockedReplace'
-                          : scope === 'global'
-                            ? 'mcp.changeGlobal'
-                            : 'mcp.changeProject',
-                      )}
+                      {tr(scope === 'global' ? 'mcp.changeGlobal' : 'mcp.changeProject')}
                     </p>
                     <Target server={conflict} />
                   </>

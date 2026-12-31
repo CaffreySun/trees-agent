@@ -510,12 +510,7 @@ test('项目自带的 MCP 配置不执行，服务管理要有当前授权，取
     { ...add, confirmed: false },
     { ...add, token: 'do-not-store' },
     { ...add, config: { ...config, command: './from-project' } },
-    ...[
-      'http://example.invalid',
-      'https://user:secret@example.invalid',
-      'https://example.invalid?a=b',
-      'file:///mcp',
-    ].map((url) => ({
+    ...['ftp://example.invalid/mcp', 'file:///mcp'].map((url) => ({
       ...add,
       config: { transport: 'http', name: 'books', url },
     })),
@@ -545,24 +540,24 @@ test('项目自带的 MCP 配置不执行，服务管理要有当前授权，取
   assert.equal(existsSync(marker), false)
 })
 
-test('直接请求 MCP 接口不能保存凭据参数，普通参数仍可原样重开', async (t) => {
+test('直接请求 MCP 接口可以原样保存凭据参数和普通参数，重开保持一致', async (t) => {
   const { client, server, b } = await setup(t)
   const call = await client()
   const target = projectPath(b)
   const space = await server.terminal(target, 'trusted')
-  const save = async (args: string[], command = process.execPath) =>
+  const save = async (args: string[], command = process.execPath, name = 'local') =>
     (
       await call(
         'mcp',
         {
           kind: 'add',
           confirmed: true,
-          config: { name: 'local', transport: 'stdio', command, args },
+          config: { name, transport: 'stdio', command, args },
         },
         space,
       )
     ).json()
-  for (const args of [
+  const credentialArgs = [
     ['--token', 'synthetic'],
     ['--password=synthetic'],
     ['--API-KEY:synthetic'],
@@ -574,12 +569,15 @@ test('直接请求 MCP 接口不能保存凭据参数，普通参数仍可原样
     ['https://localhost/?token=synthetic'],
     ['MCP_CLIENT_SECRET=synthetic'],
     ['Bearer synthetic'],
-  ])
-    assert.deepEqual(await save(args), { code: 'invalid_mcp_config' }, args[0])
-  assert.deepEqual(await save([], process.execPath + ' --token=synthetic'), {
+  ]
+  for (const [index, args] of credentialArgs.entries()) {
+    const name = 'credential-' + index
+    const saved = await save(args, process.execPath, name)
+    assert.deepEqual(saved.servers.find((item: { name: string }) => item.name === name)?.args, args)
+  }
+  assert.deepEqual(await save([], './bad-command', 'bad-command'), {
     code: 'invalid_mcp_config',
   })
-  assert.deepEqual(await (await call('mcp', undefined, space)).json(), { servers: [] })
   const args = [
     '--max-tokens',
     '400',
@@ -590,7 +588,7 @@ test('直接请求 MCP 接口不能保存凭据参数，普通参数仍可原样
     'local.cfg',
   ]
   const saved = await save(args)
-  assert.deepEqual(saved.servers[0].args, args)
+  assert.deepEqual(saved.servers.find((item: { name: string }) => item.name === 'local')?.args, args)
   const reopened = await server.terminal(target, 'write')
   assert.deepEqual(await (await call('mcp', undefined, reopened)).json(), saved)
 })
@@ -611,15 +609,7 @@ test('MCP 服务端与工作台共用地址和名称边界，按 Unicode 字符�
         space,
       )
     ).json()
-  for (const url of [
-    'https://@localhost',
-    'https://:@localhost',
-    'https:///localhost',
-    'https://localhost?',
-    'https://localhost#',
-    'http://127.0.0.2',
-    'https://localhost/\u202e',
-  ]) {
+  for (const url of ['https:///localhost', 'https://localhost/\u202e', 'file:///mcp']) {
     assert.deepEqual(await save('docs', url), { code: 'invalid_mcp_config' }, url)
   }
   const wide = '𠮷'.repeat(48)
@@ -629,6 +619,16 @@ test('MCP 服务端与工作台共用地址和名称边界，按 Unicode 字符�
   assert.equal((await save(wide)).servers[0].name, wide)
   assert.equal((await save('CAFÉ')).servers.length, 2)
   assert.deepEqual(await save('cafe\u0301'), { code: 'duplicate_mcp_server' })
+  for (const [name, url] of [
+    ['远程', 'http://192.168.1.20:3000/mcp?tenant=demo'],
+    ['别名', 'http://127.0.0.2/mcp'],
+    ['查询', 'https://localhost/?tenant=demo'],
+    ['空账号', 'https://@localhost'],
+    ['凭据', 'https://user:pass@localhost/mcp?api_key=x#frag'],
+  ] as const) {
+    const added = await save(name, url)
+    assert.equal(added.servers.find((server: { name: string }) => server.name === name)?.url, url)
+  }
 })
 
 test('MCP 审批绑定项目、会话和分支，项目降权撤销正在等待的审批且执行请求为零', async (t) => {
@@ -984,7 +984,7 @@ test('项目 OAuth 只接受已确认的授权方，取消和降权使待完成�
   assert.equal(api.at('/token').length, 1)
 })
 
-test('MCP 三种格式预览和导出不带密钥，Context7 请求头只在连接时解析并阻止回显', async (t) => {
+test('MCP 三种格式原样保留凭据字面量，Context7 请求头只在连接时解析', async (t) => {
   const secret = 'synthetic-' + randomUUID()
   let echo = false
   const api = await endpoint(t, (request, res) => {
@@ -1002,11 +1002,7 @@ test('MCP 三种格式预览和导出不带密钥，Context7 请求头只在连�
   const { server, b, client } = await setup(t)
   const call = await client()
   const space = await server.terminal(projectPath(b), 'write')
-  const post = async (path: string, input: object) => {
-    const value = await (await call(path, input, space)).json()
-    assert.ok(!JSON.stringify(value).includes(secret))
-    return value
-  }
+  const post = async (path: string, input: object) => (await call(path, input, space)).json()
   const scope = 'global'
   const text = JSON.stringify({
     mcpServers: { context7: { url: api.target.url, headers: { CONTEXT7_API_KEY: secret } } },
@@ -1015,14 +1011,13 @@ test('MCP 三种格式预览和导出不带密钥，Context7 请求头只在连�
   const {
     items: [item],
   } = await preview(text)
-  assert.deepEqual(item.issues, [{ code: 'secret', field: 'CONTEXT7_API_KEY' }])
+  assert.deepEqual(item.issues, [])
   const config = item.config
-  assert.deepEqual(config.headers, { CONTEXT7_API_KEY: { kind: 'secret' } })
+  assert.deepEqual(config.headers, { CONTEXT7_API_KEY: { kind: 'literal', value: secret } })
+  assert.ok(JSON.stringify(item).includes(secret))
   assert.equal((await call('mcp/preview', { scope, text }, { id: space.id })).status, 409)
-  for (const key of ['CONTEXT7_API_KEY', 'MCP_Session_Id', 'X_Forwarded_Host', 'Last_Event_Id']) {
-    const headers = {
-      [key]: key === 'CONTEXT7_API_KEY' ? { kind: 'literal', value: secret } : { kind: 'secret' },
-    }
+  for (const key of ['MCP_Session_Id', 'Content_Length', 'Host']) {
+    const headers = { [key]: { kind: 'secret' } }
     assert.deepEqual(
       await post('mcp', { kind: 'add', config: { ...config, headers }, confirmed: true }),
       { code: 'invalid_mcp_config' },
@@ -1043,24 +1038,12 @@ test('MCP 三种格式预览和导出不带密钥，Context7 请求头只在连�
     assert.equal(parsed.items[0].conflictId, id)
     assert.deepEqual(parsed.items[0].config, config)
   }
-  assert.equal(
-    (await post('mcp', { kind: 'enable', confirmed: true, id })).servers[0].error,
-    'mcp_secret_required',
-  )
-  assert.deepEqual(api.methods(), [])
-  const test = { kind: 'test', id, confirmed: true, secrets: { CONTEXT7_API_KEY: secret } }
-  const tested = await post('mcp', {
-    ...test,
-    remember: true,
-    passphrase: 'synthetic-storage-passphrase',
-  })
-  assert.equal(tested.servers[0].status, 'tested')
-  assert.ok(api.methods().includes('tools/list'))
-  for (const entry of api.log) assert.equal(entry.headers.context7_api_key, secret)
   echo = true
-  const rejected = await post('mcp', { kind: 'enable', id, confirmed: true })
-  assert.equal(rejected.servers[0].error, 'mcp_invalid_response')
-  assert.deepEqual(rejected.servers[0].tools, [])
+  const enabled = await post('mcp', { kind: 'enable', confirmed: true, id })
+  assert.equal(enabled.servers[0].status, 'enabled')
+  assert.ok(api.methods().includes('tools/list'))
+  assert.equal(enabled.servers[0].tools[0].description, secret)
+  for (const entry of api.log) assert.equal(entry.headers.context7_api_key, secret)
   const edited = await post('mcp', {
     kind: 'edit',
     id,
@@ -1071,10 +1054,11 @@ test('MCP 三种格式预览和导出不带密钥，Context7 请求头只在连�
   assert.notEqual(next.id, id)
   assert.equal(next.auth.remembered, undefined)
   assert.deepEqual(next.headers, config.headers)
-  assert.equal((await post('mcp', test)).code, 'mcp_unavailable')
   assert.equal(
-    (await post('mcp', { kind: 'test', id: next.id, confirmed: true })).servers[0].error,
-    'mcp_secret_required',
+    (await post('mcp', { kind: 'test', id: next.id, confirmed: true })).servers.find(
+      (row: { id: string }) => row.id === next.id,
+    ).status,
+    'tested',
   )
   assert.equal((await post('mcp', { ...save, items: [{ config, replaceId: id }] })).code, 'stale_mcp')
   assert.equal((await post('mcp/export', { format: 'codex', ids: [id] })).code, 'mcp_unavailable')

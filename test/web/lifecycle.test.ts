@@ -182,7 +182,7 @@ test('关掉全部窗口不终止任务，服务重启只恢复现场，重新�
   }
 })
 
-test('从空设置添加连接，已授权工作区共享本次密钥，重启后须明确更新凭据', async (t) => {
+test('从空设置添加连接，已授权工作区共享密钥，重启后仍可直接续用', async (t) => {
   const { server, window, home, boot, provider } = await bench(t, undefined, { connections: [] })
   const page = await window()
   const second = join(home, 'Atlas API')
@@ -217,25 +217,19 @@ test('从空设置添加连接，已授权工作区共享本次密钥，重启�
     await click(page, '连接')
     await editor(page).fill('重启后续用')
     await editor(page).press('Enter')
-    await click(page, '管理连接')
-    await page
-      .getByText(/缺少密钥/)
-      .first()
-      .waitFor()
-    assert.equal(provider.packets.length, 1)
-    await click(page, '更新密钥')
-    await page.getByLabel('API 密钥').fill('temporary-revised')
-    await click(page, '确认更新')
+    await page.getByText('收到，已完成复核。').nth(1).waitFor()
+    assert.equal(provider.packets.length, 2)
+    assert.equal(provider.packets[1].model, 'demo/atlas')
+    await click(page, '设置')
+    await click(page, '模型')
     await page
       .getByText(/已配置密钥/)
       .first()
       .waitFor()
+    assert.equal(await page.getByText(/缺少密钥/).count(), 0)
+    assert.doesNotMatch(await page.content(), /temporary-only/)
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
-    assert.equal(await editor(page).inputValue(), '重启后续用')
-    await editor(page).press('Enter')
-    await page.getByText('收到，已完成复核。').nth(1).waitFor()
-    assert.equal(provider.packets.length, 2)
   } finally {
     await restarted.close()
   }

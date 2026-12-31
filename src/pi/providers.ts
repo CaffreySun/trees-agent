@@ -17,6 +17,7 @@ import { zaiCodingCnProvider } from '@earendil-works/pi-ai/providers/zai-coding-
 import type { Thinking } from '../core/index.ts'
 import { requireThat } from '../core/ledger.ts'
 import { type Connection, endpoint } from '../policy/connections.ts'
+import { endpointPath } from '../policy/local-models.ts'
 import { customLevels, matchReasoning } from '../policy/reasoning.ts'
 import type { ChatModel } from './transcript.ts'
 
@@ -138,13 +139,16 @@ export function providerCatalog() {
 export function requestURL(model: ChatModel) {
   switch (model.api) {
     case 'openai-completions':
-      return model.baseUrl + '/chat/completions'
+      return endpointPath(model.baseUrl, '/chat/completions')
     case 'openai-responses':
-      return model.baseUrl + '/responses'
+      return endpointPath(model.baseUrl, '/responses')
     case 'anthropic-messages':
-      return model.baseUrl + '/v1/messages?beta=true'
+      return endpointPath(model.baseUrl, '/v1/messages?beta=true')
     case 'google-generative-ai':
-      return model.baseUrl + '/models/' + encodeURIComponent(model.id) + ':streamGenerateContent?alt=sse'
+      return endpointPath(
+        model.baseUrl,
+        '/models/' + encodeURIComponent(model.id) + ':streamGenerateContent?alt=sse',
+      )
   }
 }
 function supportedLevels(model: ChatModel): Thinking[] {

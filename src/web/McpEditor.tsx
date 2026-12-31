@@ -10,8 +10,6 @@ import {
   mcpNameKey,
   mcpNpx,
   mcpNpxPackage,
-  sensitiveArgument,
-  sensitiveMcpField,
 } from '../policy/mcp.ts'
 import type {
   McpConfig,
@@ -42,9 +40,7 @@ function Variables({
 }) {
   const tr = useT()
   function change(row: Field, patch: Partial<Field>) {
-    const next = { ...row, ...patch }
-    if (next.source.kind === 'literal' && sensitiveMcpField(next.name)) next.source = { kind: 'secret' }
-    set(rows.map((x) => (x === row ? next : x)))
+    set(rows.map((x) => (x === row ? { ...row, ...patch } : x)))
   }
   return (
     <div className="mcp-stack">
@@ -104,9 +100,7 @@ function Variables({
               >
                 <option value="secret">{tr('mcp.secret')}</option>
                 <option value="env">{tr('mcp.fromEnv')}</option>
-                <option value="literal" disabled={sensitiveMcpField(row.name)}>
-                  {tr('mcp.literal')}
-                </option>
+                <option value="literal">{tr('mcp.literal')}</option>
               </select>
             </label>
             {row.source.kind !== 'secret' && (
@@ -129,6 +123,7 @@ function Variables({
               </label>
             )}
           </div>
+          {row.source.kind === 'literal' && <small className="muted">{tr('mcp.literalHint')}</small>}
         </div>
       ))}
     </div>
@@ -215,7 +210,6 @@ export function ServerEditor({
         ...(rows.length && { headers: values }),
         ...(bearer && { bearer }),
       }
-  const unsafe = local && [command, ...args, cwd].some(sensitiveArgument)
   const validTarget = local
     ? isMcpConfig({ name: 'server', transport: 'stdio', command, args })
     : mcpEndpoint(url)
@@ -301,13 +295,7 @@ export function ServerEditor({
             />
           </label>
           <small className={!validTarget && command ? 'negative' : undefined}>
-            {tr(
-              unsafe
-                ? 'mcp.unsafe'
-                : mcpNpx(command) && !mcpNpxPackage(args)
-                  ? 'mcp.npxArgs'
-                  : 'mcp.argHint',
-            )}
+            {tr(mcpNpx(command) && !mcpNpxPackage(args) ? 'mcp.npxArgs' : 'mcp.argHint')}
           </small>
         </>
       ) : (
@@ -358,15 +346,18 @@ export function ServerEditor({
                     setBearer(
                       e.target.value === 'env'
                         ? { kind: 'env', name: '' }
-                        : e.target.value === 'secret'
-                          ? { kind: 'secret' }
-                          : undefined,
+                        : e.target.value === 'literal'
+                          ? { kind: 'literal', value: '' }
+                          : e.target.value === 'secret'
+                            ? { kind: 'secret' }
+                            : undefined,
                     )
                   }
                 >
                   <option value="">{tr('mcp.optional')}</option>
                   <option value="secret">{tr('mcp.secret')}</option>
                   <option value="env">{tr('mcp.fromEnv')}</option>
+                  <option value="literal">{tr('mcp.literal')}</option>
                 </select>
               </label>
               {bearer?.kind === 'env' && (
@@ -379,6 +370,21 @@ export function ServerEditor({
                     onChange={(e) => setBearer({ kind: 'env', name: e.target.value })}
                   />
                 </label>
+              )}
+              {bearer?.kind === 'literal' && (
+                <>
+                  <label className="field">
+                    {tr('mcp.value')}
+                    <input
+                      dir="ltr"
+                      value={bearer.value}
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={(e) => setBearer({ kind: 'literal', value: e.target.value })}
+                    />
+                  </label>
+                  <small className="muted">{tr('mcp.literalHint')}</small>
+                </>
               )}
             </>
           )}

@@ -92,10 +92,10 @@ test('Claude 和 VS Code 配置预览只返回定义，既不执行程序也不�
       ...remote,
       name: 'docs',
       bearer: env('MCP_IMPORT_SAMPLE'),
-      headers: { 'X-Key': secret, 'X-Mode': literal('internal') },
+      headers: { 'X-Key': literal(privateValue), 'X-Mode': literal('internal') },
     })
     assert.ok(items[1].issues.some((i) => i.code === 'variable'))
-    assert.ok(items[1].issues.some((i) => i.code === 'secret'))
+    assert.ok(!items[1].issues.some((i) => i.code === 'secret'))
     assert.deepEqual(items[2].config, {
       name: 'legacy',
       transport: 'http',
@@ -114,7 +114,8 @@ test('Claude 和 VS Code 配置预览只返回定义，既不执行程序也不�
       env: { MODE: literal('  safe  '), TOKEN: env('MCP_IMPORT_SAMPLE'), API_KEY: secret },
     })
     assert.ok(code.items[0].issues.some((i) => i.code === 'unsupported' && i.field === 'envFile'))
-    assert.ok(!JSON.stringify([items, code]).includes(privateValue))
+    assert.ok(JSON.stringify(items).includes(privateValue))
+    assert.ok(!JSON.stringify(code).includes(privateValue))
     assert.equal(spawn.mock.callCount(), 0)
     assert.equal(network.mock.callCount(), 0)
   } finally {
@@ -146,7 +147,7 @@ bearer_token_env_var = "PERSONAL_TOKEN"
 http_headers_helper = { command = "ignored", args = ["${privateValue}"] }
 `)
   assert.equal(preview.format, 'codex')
-  assert.ok(!JSON.stringify(preview).includes(privateValue))
+  assert.ok(JSON.stringify(preview).includes(privateValue))
   const [a, b] = structuredClone(preview.items)
   assert.deepEqual(a.config, {
     name: local.name,
@@ -154,11 +155,20 @@ http_headers_helper = { command = "ignored", args = ["${privateValue}"] }
     command: 'npx.cmd',
     args: ['-y', '@playwright/mcp@latest', '  a & b  ', ''],
     cwd: 'C:\\临时 资料',
-    env: { API_KEY: secret, MODE: literal('test'), DOC_ID: env('DOC_ID'), SAMPLE: env('SAMPLE') },
+    env: {
+      API_KEY: literal(privateValue),
+      MODE: literal('test'),
+      DOC_ID: env('DOC_ID'),
+      SAMPLE: env('SAMPLE'),
+    },
   })
   assert.deepEqual(b.config, {
     ...remote,
-    headers: { 'X-Space': literal('Team B'), 'X-Api-Key': secret, 'X-Token': env('DOC_TOKEN') },
+    headers: {
+      'X-Space': literal('Team B'),
+      'X-Api-Key': literal(privateValue),
+      'X-Token': env('DOC_TOKEN'),
+    },
     bearer: env('PERSONAL_TOKEN'),
   })
   assert.ok(a.issues.some((i) => i.code === 'unsupported' && i.field === 'enabled_tools'))
@@ -198,36 +208,39 @@ test('三种格式脱敏导出后再导入，保留远程秘密槽和变量名',
   })
 })
 
-test('命令行凭据值不进导入预览，直接保存、批量导入和三种导出均拒绝', () => {
+test('命令行凭据值照常导入、保存与导出，不再改写成占位符', () => {
   const args = ['service.mjs', '--secret-access-key', privateValue]
   const item = only({ command: local.command, args })
-  assert.ok(!JSON.stringify(item).includes(privateValue))
-  assert.equal(item.config, undefined)
-  assert.deepEqual(item.issues, [{ code: 'invalid' }])
-  const config = { ...local, args }
-  assert.throws(() => checkedAction({ kind: 'add', confirmed: true, config }), invalid)
-  assert.throws(
-    () => checkedAction({ kind: 'import', confirmed: true, scope: 'project', items: [{ config }] }),
-    invalid,
+  assert.deepEqual(structuredClone(item.config), {
+    name: 'demo',
+    transport: 'stdio',
+    command: 'node',
+    args,
+  })
+  assert.deepEqual(item.issues, [])
+  const config = item.config
+  assert.ok(config)
+  assert.deepEqual(checkedAction({ kind: 'add', confirmed: true, config }), {
+    kind: 'add',
+    confirmed: true,
+    config,
+  })
+  assert.deepEqual(
+    checkedAction({ kind: 'import', confirmed: true, scope: 'project', items: [{ config }] }),
+    { kind: 'import', confirmed: true, scope: 'project', items: [{ config }] },
   )
   for (const format of ['claude', 'vscode', 'codex'] as const) {
-    assert.throws(() => exportMcpConfigs([config], format), invalid)
+    const text = exportMcpConfigs([config], format)
+    assert.ok(text.includes(privateValue))
+    assert.deepEqual(structuredClone(parseMcpImport(text).items[0].config), config)
   }
 })
 
-test('原始凭据和损坏的配置不能通过预览、报错或导出泄漏', () => {
+test('无效字段和未解析变量不进入预览，凭据字面量照常导入和导出', () => {
   for (const row of [
-    { command: 'node', args: ['--token', privateValue] },
-    { command: 'node', args: ['--api-key=' + privateValue] },
-    { command: 'node', args: ['--header', 'Cookie: ' + privateValue] },
-    { command: 'node', args: ['--key', privateValue] },
-    { command: 'node', args: ['--set={"password":"' + privateValue + '"}'] },
     { command: 'node', args: [`\${workspaceFolder}/server.js`] },
     { command: 'node', cwd: `\${HOME}/${privateValue}` },
     { command: 'node', env: { NORMAL: '${ID:-' + privateValue + '}' } },
-    { url: 'https://' + privateValue + '@example.org' },
-    { url: 'https://example.org?token=' + privateValue },
-    { url: remote.url, headers: { Authorization: 'Basic ' + privateValue } },
     { url: remote.url, headers: { 'X-Space': 'safe\r\nX-Token: ' + privateValue } },
     { url: remote.url, headers: { 'X-A': '1', 'x-a': '2' } },
     { url: remote.url, command: 'node' },
@@ -238,17 +251,53 @@ test('原始凭据和损坏的配置不能通过预览、报错或导出泄漏',
     assert.ok(item.issues.length)
     assert.ok(!JSON.stringify(item).includes(privateValue))
   }
-  const saved = only({
+  const preserved = only({
+    command: 'node',
+    args: ['--token', privateValue, '--header', 'Cookie: ' + privateValue],
+    cwd: `/tmp/${privateValue}`,
+  })
+  assert.deepEqual(structuredClone(preserved.config), {
+    name: 'demo',
+    transport: 'stdio',
+    command: 'node',
+    args: ['--token', privateValue, '--header', 'Cookie: ' + privateValue],
+    cwd: `/tmp/${privateValue}`,
+  })
+  const custom = only({
     url: remote.url,
+    headers: { Authorization: 'Basic ' + privateValue, 'X-Custom': 'Token ' + privateValue },
+  })
+  assert.deepEqual(structuredClone(custom.config), {
+    name: 'demo',
+    transport: 'http',
+    url: remote.url,
+    headers: {
+      Authorization: literal('Basic ' + privateValue),
+      'X-Custom': literal('Token ' + privateValue),
+    },
+  })
+  assert.deepEqual(custom.issues, [])
+  const saved = only({
+    url: 'https://' + privateValue + '@example.org/mcp?token=' + privateValue,
     headers: { Authorization: 'Bearer ' + privateValue, 'X-Token': privateValue },
   })
   assert.ok(saved.config)
-  assert.ok(!JSON.stringify(saved).includes(privateValue))
+  assert.deepEqual(structuredClone(saved.config), {
+    name: 'demo',
+    transport: 'http',
+    url: 'https://' + privateValue + '@example.org/mcp?token=' + privateValue,
+    headers: {
+      Authorization: literal('Bearer ' + privateValue),
+      'X-Token': literal(privateValue),
+    },
+  })
+  assert.ok(JSON.stringify(saved).includes(privateValue))
   for (const format of ['claude', 'vscode', 'codex'] as const) {
-    assert.ok(!exportMcpConfigs([saved.config], format).includes(privateValue))
-    assert.throws(
-      () => exportMcpConfigs([{ ...remote, headers: { 'X-API-KEY': literal(privateValue) } }], format),
-      invalid,
+    const text = exportMcpConfigs([saved.config], format)
+    assert.ok(text.includes(privateValue))
+    assert.deepEqual(
+      structuredClone(parseMcpImport(text).items[0].config),
+      structuredClone(saved.config),
     )
   }
   for (const text of [
@@ -268,9 +317,9 @@ test('原始凭据和损坏的配置不能通过预览、报错或导出泄漏',
   }
 })
 
-test('Context7 下划线头只保留秘密槽或变量名，三种格式均可往返', () => {
+test('Context7 下划线头原样保留明文或变量名，三种格式均可往返', () => {
   for (const [input, expected] of [
-    [privateValue, secret],
+    [privateValue, literal(privateValue)],
     [`\${env:CONTEXT7_API_KEY}`, env('CONTEXT7_API_KEY')],
   ] as const) {
     const url = 'https://mcp.context7.com/mcp'
@@ -282,33 +331,52 @@ test('Context7 下划线头只保留秘密槽或变量名，三种格式均可�
       url,
       headers: { CONTEXT7_API_KEY: expected },
     })
-    assert.deepEqual(item.issues, [
-      { field: 'CONTEXT7_API_KEY', code: expected.kind === 'env' ? 'variable' : 'secret' },
-    ])
-    assert.ok(!JSON.stringify(item).includes(privateValue))
+    assert.deepEqual(
+      item.issues,
+      expected.kind === 'env' ? [{ field: 'CONTEXT7_API_KEY', code: 'variable' }] : [],
+    )
+    if (expected.kind === 'literal') assert.ok(JSON.stringify(item).includes(privateValue))
     for (const format of ['claude', 'vscode', 'codex'] as const) {
       const text = exportMcpConfigs([item.config], format)
-      assert.ok(!text.includes(privateValue))
+      if (expected.kind === 'literal') assert.ok(text.includes(privateValue))
       assert.deepEqual(parseMcpImport(text).items, [item])
     }
   }
 })
 
-test('保留 HTTP 头在预览时拒绝，不能作为秘密槽绕过校验', () => {
+test('传输保留头在预览时拒绝，用户自写的认证与代理头原样保留', () => {
   for (const name of [
-    'Cookie',
-    'vIa',
-    'Access-Control-Allow-Origin',
-    'access-control-request-headers',
+    'Host',
+    'Content-Length',
+    'Content-Type',
+    'Transfer-Encoding',
+    'Content_Length',
     'MCP-Param-ID',
-    'Last-Event-ID',
-    'Set-Cookie',
+    'Mcp-Session-Id',
+    'Mcp-Name',
   ]) {
     const item = only({ type: 'http', url: remote.url, headers: { [name]: privateValue } })
     assert.equal(item.config, undefined, name)
     assert.ok(item.issues.some((i) => i.code === 'invalid'))
     assert.ok(!JSON.stringify(item).includes(privateValue))
   }
+  const headers = {
+    Cookie: privateValue,
+    Authorization: 'Basic ' + privateValue,
+    Origin: 'https://example.org',
+    'X-Forwarded-For': privateValue,
+    'Sec-WebSocket-Protocol': 'mcp',
+    'Last-Event-ID': privateValue,
+  }
+  const item = only({ type: 'http', url: remote.url, headers })
+  assert.ok(item.config)
+  assert.deepEqual(structuredClone(item.config), {
+    name: 'demo',
+    transport: 'http',
+    url: remote.url,
+    headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, literal(v)])),
+  })
+  assert.deepEqual(item.issues, [])
 })
 
 test('输入内同名、规范等价和同键覆盖均不自动取最后一项', () => {

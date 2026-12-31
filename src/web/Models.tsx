@@ -10,7 +10,7 @@ import {
   Server,
 } from 'lucide-react'
 import { useState } from 'react'
-import { customBaseUrl, localServices, loopback } from '../policy/local-models.ts'
+import { customBaseUrl, localServices } from '../policy/local-models.ts'
 import { defaultRetry, maxInterval, maxRetries } from '../policy/retry.ts'
 import { LocalModels, Probe } from './ConnectionChecks.tsx'
 import { describe, Fault, globalRequest } from './client.ts'
@@ -79,7 +79,9 @@ function Privacy({
       </label>
       <p className="muted">
         <LockKeyhole />
-        {keyless ? tr('models.privacy.noKey') : tr('models.privacy.sessionKey')}
+        {keyless
+          ? tr('models.privacy.noKey')
+          : tr(remember ? 'models.privacy.savedKey' : 'models.privacy.sessionKey')}
         {tr('models.privacy.shared')}
       </p>
     </div>
@@ -353,8 +355,6 @@ function CustomForm({
     [manual, edit] = useState(() => draftModel(template?.model ?? '', template))
   const { model } = manual
   const [keyless, skip] = useState(!!service || !!template?.keyless)
-  const address = URL.parse(base.trim())
-  const local = address && loopback(address)
   const named = localServices.find((s) => s.baseUrl === base.trim())
   const [provider, label] = useState<string>(
     template?.provider ?? service?.name ?? tr('models.custom.defaultProvider'),
@@ -374,7 +374,7 @@ function CustomForm({
   const duplicate = space.connections.some((c) => c.id === connectionId)
   const valid =
     baseUrl &&
-    (keyless ? local : apiKey.trim()) &&
+    (keyless || apiKey.trim()) &&
     provider.trim() &&
     (gateway.models ? gateway.chosen.length && !gateway.conflict : !duplicate && model.trim())
   return (
@@ -447,20 +447,18 @@ function CustomForm({
           {tr('models.custom.invalidUrl')}
         </small>
       )}
-      {local && (
-        <label className="tick">
-          <input
-            type="checkbox"
-            checked={keyless}
-            onChange={(e) => {
-              if (!gateway.public || service) gateway.reset()
-              skip(e.target.checked)
-              key('')
-            }}
-          />
-          {tr('models.custom.keyless')}
-        </label>
-      )}
+      <label className="tick">
+        <input
+          type="checkbox"
+          checked={keyless}
+          onChange={(e) => {
+            if (!gateway.public || service) gateway.reset()
+            skip(e.target.checked)
+            key('')
+          }}
+        />
+        {tr('models.custom.keyless')}
+      </label>
       {!keyless && (
         <KeyField
           value={apiKey}
@@ -497,9 +495,7 @@ function CustomForm({
         </small>
       )}
       {gateway.public && !keyless && !apiKey.trim() && (
-        <small className="muted">
-          {local ? tr('models.custom.publicNeedKeyOrLocal') : tr('models.custom.publicNeedKey')}
-        </small>
+        <small className="muted">{tr('models.custom.publicNeedKey')}</small>
       )}
       {gateway.public && apiKey.trim() && !gateway.chosen.length && (
         <div className="row wrap">

@@ -8,6 +8,7 @@ import {
 } from '@modelcontextprotocol/client'
 import { createParser } from 'eventsource-parser'
 import { requireThat, TreesError } from '../core/ledger.ts'
+import { endpointCredentials } from '../policy/endpoint-credentials.ts'
 import { mcpEndpoint } from '../policy/mcp.ts'
 import { httpAuth } from './mcp-http-auth.ts'
 import { requestOnce } from './mcp-http-request.ts'
@@ -73,8 +74,10 @@ export class HttpTransport extends McpTransport {
   constructor(url: string, options?: string | McpHttpOptions) {
     super()
     requireThat(mcpEndpoint(url), 'mcp_connection_failed')
-    this.url = new URL(url)
-    this.auth = httpAuth(typeof options === 'string' ? { token: options } : options)
+    const target = new URL(url)
+    const basic = endpointCredentials(target)
+    this.url = target
+    this.auth = httpAuth(typeof options === 'string' ? { token: options } : options, basic)
   }
 
   async start() {}
@@ -125,7 +128,7 @@ export class HttpTransport extends McpTransport {
       const body = encode(message)
       const fields = await this.auth.headers(signal)
       this.auth.verify(signal)
-      response = await requestOnce(this.url, 'POST', { ...fields, ...headers }, signal, body)
+      response = await requestOnce(this.url, 'POST', { ...headers, ...fields }, signal, body)
       const status = response.statusCode ?? 0
       if (status === 404 && this.session) {
         this.lost()
@@ -145,15 +148,9 @@ export class HttpTransport extends McpTransport {
         if (session !== undefined) {
           requireThat(typeof session === 'string' && /^[!-~]{1,512}$/.test(session), invalid)
           this.session = session
-          this.auth.secret(session)
         }
       }
       const reply = await readReply(response, id)
-      try {
-        this.auth.check(reply)
-      } catch {
-        throw new TreesError('error' in reply && method === 'tools/call' ? 'mcp_call_failed' : invalid)
-      }
       if (!signal.aborted) this.deliver(reply, method)
     } catch (error) {
       if (error instanceof SdkHttpError || error instanceof TreesError) throw error
@@ -171,7 +168,7 @@ export class HttpTransport extends McpTransport {
         const signal = AbortSignal.timeout(1000)
         const fields = await this.auth.headers(signal)
         this.auth.verify(signal)
-        ;(await requestOnce(this.url, 'DELETE', { ...fields, ...this.headers() }, signal)).destroy()
+        ;(await requestOnce(this.url, 'DELETE', { ...this.headers(), ...fields }, signal)).destroy()
       }
     } finally {
       this.auth.clear()

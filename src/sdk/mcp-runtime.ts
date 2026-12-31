@@ -7,20 +7,19 @@ import type {
 } from '../protocol/mcp.ts'
 
 // In-process only. Resolve references after confirmation, never during import.
-// Check replies before caching them and recheck the grant after awaiting a token.
+// Recheck the grant after awaiting a token.
 export type McpRuntime = {
   env?: Record<string, string>
   headers?: Record<string, string>
   token?: string
   getToken?: (signal: AbortSignal) => Promise<string>
-  checkEcho?: (message: unknown) => void
 }
 export type McpConnectOptions = {
   signal: AbortSignal
   onDisconnect: () => void
   token?: string
 }
-export type McpStdioOptions = Pick<McpRuntime, 'env' | 'checkEcho'> & {
+export type McpStdioOptions = Pick<McpRuntime, 'env'> & {
   cwd?: string
   /** Host-owned download cache only. Never use it as the install or execution directory. */
   npmCache?: string

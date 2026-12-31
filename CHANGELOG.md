@@ -6,6 +6,10 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 
 - New sessions now open in a page in the main reading area instead of a modal dialog. The sidebar stays available, Cancel returns to the previous session and branch, and the page shares drafts with the project home. (#17)
 - 新建会话改在主阅读区页面中打开，不再弹出模态窗口。侧栏保持可用，取消回到进入前的会话和分支，项目首页与新建会话页共用同一份草稿。（#17）
+- Custom model and MCP addresses can now use HTTP on any host (including LAN), any port, query strings and URL credentials (sent as a Basic Authorization header), and keyless model connections no longer require a loopback address. 自定义模型与 MCP 地址可以使用任意主机（含局域网）的 HTTP、任何端口、查询参数和地址里的账号密码（改为 Basic 认证头发送），免密模型连接也不再要求回环地址。
+- MCP definitions no longer reject plaintext credentials in names, addresses, arguments, environment variables, headers or imports; `env` accepts any valid variable name and credential echoes in server replies are kept. Model keys can be reused across endpoints and may appear in addresses or names. MCP 定义不再拒收名称、地址、参数、环境变量、请求头和导入内容里的明文凭据；`env` 可取任意合法变量名，服务回复里的凭据字样也照常保留。模型密钥可在不同地址间复用，也可出现在地址或名称中。
+- Remembered model connections now save their API key in the local settings file (0600) and stay usable after a restart; temporary connections still keep keys in memory only. 记住的模型连接会把密钥保存在本机设置文件（0600）中，重启后仍可使用；临时连接的密钥仍只留在内存。
+- MCP requests now forward user-written headers such as Authorization, Cookie and Origin as written, accept any non-control characters in Bearer tokens, and resolve relative working directories from the project root. Invalid saved definitions show a format error and can be replaced by import. MCP 请求会原样转发用户自写的 Authorization、Cookie、Origin 等请求头，Bearer 令牌除控制字符外不再限制字符集，相对工作目录按项目根解析。无效的已保存配置只提示格式错误，可由导入替换。
 
 ## 0.4.13-preview.18 · Preview · 预览版
 

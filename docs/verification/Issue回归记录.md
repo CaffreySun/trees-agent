@@ -2,6 +2,8 @@
 
 这里按用户场景保留可重放的反例和复盘措施。新一轮分工和验收见 [Issue 协作流程](../standards/Issue协作流程.md)。GitHub 上是否关闭、当轮待办和临时日志分别由原 Issue 和项目经理会话跟踪。
 
+> 注：本文件保留各次交付当时的检查名称和结论。凭据筛查、MCP 请求头与旧配置隔离等规则后来按「信任是用户对 Trees 的授权」的原则放开，现行行为以[本机安全评估](./本机安全评估.md)和当前测试为准；历史条目不改写。
+
 ## 侧栏与分支附件
 
 2026 年 12 月 28 日复核。#8 的排序规则随 [preview.11](https://github.com/CaffreySun/trees-agent/releases/tag/v0.4.13-preview.11) 交付，#5、#6、#7、#9 随 [preview.12](https://github.com/CaffreySun/trees-agent/releases/tag/v0.4.13-preview.12) 交付。下述补强测试在 preview.12 发布后加入仓库。使用 Windows、Node.js 24.14.1、桌面 Edge、临时工作区、合成文件和受控模型响应，不能据此判断真实模型是否会主动选对工具。

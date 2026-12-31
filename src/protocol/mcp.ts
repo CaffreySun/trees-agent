@@ -1,9 +1,10 @@
 export type McpScope = 'project' | 'global'
-export type McpReference = { kind: 'env'; name: string } | { kind: 'secret' }
-export type McpFields = Record<string, McpReference | { kind: 'literal'; value: string }>
+export type McpReference =
+  { kind: 'env'; name: string } | { kind: 'secret' } | { kind: 'literal'; value: string }
+export type McpFields = Record<string, McpReference>
 
-// Saved definitions contain references only for sensitive fields. A secret slot
-// is identified by its field name within the project's binding to this target.
+// A secret slot holds no value and is identified by its field name within the
+// project's binding to this target. Other values are stored as written.
 export type McpTarget =
   | { transport: 'stdio'; command: string; args: string[]; cwd?: string; env?: McpFields }
   | { transport: 'http'; url: string; legacySse?: true; headers?: McpFields; bearer?: McpReference }

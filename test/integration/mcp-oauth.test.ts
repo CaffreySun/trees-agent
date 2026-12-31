@@ -102,9 +102,6 @@ test('OAuth 动态注册、PKCE、错误 state、单次换码、并发续期和�
       .map((r) => r.headers.authorization),
     Array(2).fill('Bearer ' + values.next),
   )
-  for (const secret of [values.token, values.next, values.refresh, values.rotated]) {
-    assert.throws(() => runtime.checkEcho?.({ [secret]: true }), fails('mcp_invalid_response'))
-  }
   await store.close()
   const directory = join(data, 'mcp-credentials')
   const disk = readdirSync(directory)
@@ -196,7 +193,6 @@ test('OAuth 预注册、根资源元数据和 OIDC 回退，密钥只交给确�
   assert.equal(api.at('/token')[0].body.includes(values.secret), false)
   const runtime = await store.resolve(target, {}, signal())
   assert.equal(await runtime.getToken?.(signal()), values.token)
-  assert.throws(() => runtime.checkEcho?.({ text: values.secret }), fails('mcp_invalid_response'))
   const client = new HttpTransport(api.url, runtime)
   t.after(() => client.close())
   api.options.status = 401

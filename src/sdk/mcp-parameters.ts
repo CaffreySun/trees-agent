@@ -1,5 +1,4 @@
 import { requireThat } from '../core/ledger.ts'
-import { sensitiveArgument } from '../policy/mcp.ts'
 import type { McpArgument } from '../protocol/mcp.ts'
 import { invalid } from './mcp-transport.ts'
 
@@ -56,10 +55,7 @@ export function checkResourceUri(uri: string, error = invalid) {
       !url.username &&
       !url.password &&
       !/^(?:data|javascript|vbscript):/i.test(uri) &&
-      !/[\s\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}<>"\\{}^|\x60]|%(?![\da-f]{2})/iu.test(
-        uri,
-      ) &&
-      !sensitiveArgument(uri),
+      !/[\s\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}<>"\\{}^|\x60]|%(?![\da-f]{2})/iu.test(uri),
     error,
   )
 }

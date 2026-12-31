@@ -34,7 +34,7 @@ test('网关前缀后的完整模型名可以提示参考窗口，不改动实�
   assert.equal(flash.contextWindow, undefined)
 })
 
-test('直接修改自定义模型，不影响同组密钥、默认模型、其他连接和原会话，重启后保留', async (t) => {
+test('直接修改自定义模型，不影响同组密钥、默认模型、其他连接和原会话，重启后保留连接和密钥', async (t) => {
   const options = { ...env(t), connections: [] }
   const open = () => openTrees(options)
   let app = await open()
@@ -46,7 +46,7 @@ test('直接修改自定义模型，不影响同组密钥、默认模型、其�
     baseUrl: 'http://127.0.0.1:1234/v1',
     version,
     remember: true,
-    apiKey: 'temporary-not-persisted',
+    apiKey: 'saved-for-edit',
     models: [
       { id: 'flash', model: flash, maxTokens: 4096 },
       { id: 'astra', model: 'org/gpt-6.3-astra', maxTokens: 4096 },
@@ -76,14 +76,12 @@ test('直接修改自定义模型，不影响同组密钥、默认模型、其�
     /invalid_limit/,
   )
   assert.equal((await app.workspace()).version, after.version)
-  assert.ok(
-    !readFileSync(join(options.dataDir, 'settings.json'), 'utf8').includes('temporary-not-persisted'),
-  )
+  assert.ok(readFileSync(join(options.dataDir, 'settings.json'), 'utf8').includes('saved-for-edit'))
   await app.close()
   app = await open()
   const reopened = await app.workspace()
   assert.deepEqual(reopened.connections[0].levels, [])
-  assert.equal(reopened.connections[0].available, false)
+  assert.equal(reopened.connections[0].available, true)
   assert.equal((await (await app.sessions.open(session.id)).snapshot()).branches[0].model, 'flash')
   await app.settings.editModel({ ...change, version: reopened.version, reasoning: undefined })
   assert.deepEqual((await app.workspace()).connections[0].levels, ['off', 'low', 'high', 'max'])
@@ -1314,7 +1312,7 @@ test('新会话原子选定首轮模型与思考等级，重复创建不改变�
   await assert.rejects(app.sessions.create({ ...request, thinking: 'high' }), /id_conflict/)
 })
 
-test('本机免密连接重开后能对话，没有授权头，也不允许混入凭据或在公开字段保存密钥', async (t) => {
+test('本机免密连接重开后能对话，没有授权头，也不允许混入凭据，密钥字符串可出现在公开字段', async (t) => {
   const options = env(t)
   const auth: (string | null)[] = []
   const config = {
@@ -1334,18 +1332,22 @@ test('本机免密连接重开后能对话，没有授权头，也不允许混�
     maxTokens: 4096,
   }
   await assert.rejects(app.settings.addConnection(target, true), /no_credentials/)
-  await assert.rejects(
-    app.settings.addConnection(
-      { ...target, apiKey: 'sk-test-secret', baseUrl: 'https://example.org/sk-test-secret/v1' },
-      true,
-    ),
-    /credential_in_profile/,
-  )
   const view = await app.settings.addConnection({ ...target, keyless: true }, true)
   assert.equal(view.connections[0].available, true)
   await assert.rejects(app.settings.supply(target.id, 'other-secret', view.version), /invalid_keyless/)
   const saved = readFileSync(join(options.dataDir, 'settings.json'), 'utf8')
   assert.doesNotMatch(saved, /apiKey|secret|credentialRef/)
+  const keyed = await app.settings.addConnection(
+    {
+      ...target,
+      id: 'sk-test-secret',
+      model: 'model-sk-test-secret',
+      baseUrl: 'https://example.org/sk-test-secret/v1',
+      apiKey: 'sk-test-secret',
+    },
+    false,
+  )
+  assert.ok(keyed.connections.some((c) => c.id === 'sk-test-secret'))
   await app.close()
   const other = await openTrees(config)
   t.after(() => other.close())
@@ -1417,35 +1419,49 @@ test('自定义模型列表只用本次提供的凭据，不自动添加连接�
   assert.equal((await app.workspace()).version, initial.version)
 })
 
-test('读取目录遵守自定义地址和凭据限制，回环与 HTTPS 根地址使用 /v1', async (t) => {
-  const requests: string[] = []
+test('读取目录校验地址和密钥格式，根地址使用 /v1 并保留查询参数，网址凭据改为 Basic 头', async (t) => {
+  const requests: { url: string; auth: string | null }[] = []
   const app = await openTrees({
     ...env(t),
-    fetch: async (url) => {
-      requests.push(String(url))
+    fetch: async (url, init) => {
+      requests.push({ url: String(url), auth: new Headers(init?.headers).get('authorization') })
       return Response.json({ data: [] })
     },
   })
   t.after(() => app.close())
   const read = app.settings.customModels
   for (const address of [
-    'http://relay.example',
-    'https://demo:password@relay.example',
-    'https://relay.example?query',
-    'https://relay.example#fragment',
+    'ftp://relay.example',
+    'file:///tmp/model',
+    'https://relay.example/\u0000',
+    'https://relay.example/' + 'a'.repeat(2048),
   ])
     await assert.rejects(read(address), /invalid_endpoint/)
   const base = 'https://relay.example'
   await assert.rejects(read(base, 'bad\nkey'), /invalid_credential/)
-  for (const path of ['private/key', 'private%2Fkey'])
-    await assert.rejects(read(base + '/' + path, 'private/key'), /credential_in_profile/)
   assert.deepEqual(requests, [])
   await read(base)
   await read('http://127.0.0.1:2345/')
-  assert.deepEqual(requests, ['https://relay.example/v1/models', 'http://127.0.0.1:2345/v1/models'])
+  await read('http://192.168.1.20:11434/v1?tenant=demo')
+  await read('https://gateway.example?tenant=demo')
+  await read('https://demo:password@relay.example')
+  await read(base + '/private/key', 'private/key')
+  await read(base + '/private%2Fkey', 'private/key')
+  assert.deepEqual(requests, [
+    { url: 'https://relay.example/v1/models', auth: null },
+    { url: 'http://127.0.0.1:2345/v1/models', auth: null },
+    { url: 'http://192.168.1.20:11434/v1/models?tenant=demo', auth: null },
+    { url: 'https://gateway.example/v1/models?tenant=demo', auth: null },
+    {
+      url: 'https://relay.example/v1/models',
+      auth: 'Basic ' + Buffer.from('demo:password').toString('base64'),
+    },
+    { url: 'https://relay.example/private/key/models', auth: 'Bearer private/key' },
+    { url: 'https://relay.example/private%2Fkey/models', auth: 'Bearer private/key' },
+  ])
 })
 
-test('自定义目录不回显密钥和上游诊断信息，并限制返回体与模型数', async (t) => {
+test('自定义目录保留含密钥字样的标识，不回显上游诊断信息，并限制返回体与模型数', async (t) => {
   const base = 'https://relay.example'
   let response = () =>
     Response.json({
@@ -1460,9 +1476,9 @@ test('自定义目录不回显密钥和上游诊断信息，并限制返回体�
   const app = await openTrees({ ...env(t), fetch: async () => response() })
   t.after(() => app.close())
   const read = () => app.settings.customModels(base, 'private/key')
-  assert.deepEqual(await read(), ['safe'])
+  assert.deepEqual(await read(), ['prefix-private/key', 'private%2Fkey', 'safe'])
   response = () => Response.json({ data: [{ id: 'x' }, { id: 'model-x' }] })
-  assert.deepEqual(await app.settings.customModels(base, 'x'), ['model-x'])
+  assert.deepEqual(await app.settings.customModels(base, 'x'), ['x', 'model-x'])
   response = () => Response.json({ data: Array.from({ length: 600 }, (_, i) => ({ id: 'm' + i })) })
   assert.equal((await read()).length, 512)
   response = () => Response.json({ data: [], metadata: 'x'.repeat(512 * 1024) })

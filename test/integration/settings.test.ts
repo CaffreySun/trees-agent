@@ -68,7 +68,7 @@ test('只允许项目选择已授权的模型，指令和技能保留来源与�
   assert.throws(() => c.view(), /unknown_model/)
 })
 
-test('服务记住连接地址和默认模型但不落盘密钥，重开后按原端点补充凭据', async (t) => {
+test('服务记住连接地址、默认模型和密钥，重开后仍可用，更新与清除同步写入磁盘', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'trees-save-')),
     workspace = join(home, 'project')
   t.after(() => rmSync(home, { force: true, recursive: true }))
@@ -78,17 +78,57 @@ test('服务记住连接地址和默认模型但不落盘密钥，重开后按�
   const view = c.addConnection({ ...fixture, id: 'local' }, true)
   assert.equal(view.connections[0].available, true)
   c.setDefault('local', 'global', view.version)
-  assert.doesNotMatch(readFileSync(join(home, '.trees/settings.json'), 'utf8'), /testing-only|apiKey/)
+  const settings = join(home, '.trees/settings.json')
+  assert.match(readFileSync(settings, 'utf8'), /testing-only/)
+  assert.doesNotMatch(JSON.stringify(view), /testing-only|apiKey|credentialRef/)
   const reopened = await openConfiguration(o)
-  const missing = reopened.view()
-  assert.equal(missing.model, 'local')
-  assert.equal(missing.connections[0].available, false)
+  const saved = reopened.view()
+  assert.equal(saved.model, 'local')
+  assert.equal(saved.connections[0].available, true)
+  assert.equal(reopened.connection('local').apiKey, 'testing-only')
   assert.throws(() => reopened.supply('local', 'new', 'stale'), /settings_changed/)
-  reopened.supply('local', 'new', missing.version)
+  const updated = reopened.supply('local', 'new', saved.version)
+  assert.equal(updated.connections[0].available, true)
   assert.equal(reopened.connection('local').apiKey, 'new')
   assert.equal(reopened.connection('local').baseUrl, fixture.baseUrl)
+  assert.match(readFileSync(settings, 'utf8'), /"apiKey": "new"/)
+  assert.doesNotMatch(JSON.stringify(updated), /"new"|testing-only|apiKey|credentialRef/)
+  const cleared = reopened.forget('local', updated.version)
+  assert.equal(cleared.connections[0].available, false)
+  assert.equal(reopened.connection('local').apiKey, '')
+  assert.doesNotMatch(readFileSync(settings, 'utf8'), /testing-only|"new"|apiKey/)
+  const afterClear = await openConfiguration(o)
+  assert.equal(afterClear.view().connections[0].available, false)
   const next = reopened.addConnection({ ...fixture, id: 'temporary' })
   assert.throws(() => reopened.setDefault('temporary', 'project', next.version), /temporary_connection/)
+  assert.doesNotMatch(readFileSync(settings, 'utf8'), /temporary/)
+})
+
+test('启动时的连接密钥和 TREES_KEY_* 优先于已保存密钥，未提供时回退保存值', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-env-key-')),
+    workspace = join(home, 'project')
+  t.after(() => rmSync(home, { force: true, recursive: true }))
+  mkdirSync(workspace)
+  const o = { workspace, home, trusted: true }
+  const created = await openConfiguration(o)
+  created.addConnection({ ...fixture, id: 'local', apiKey: 'saved-key' }, true)
+  const disk = JSON.parse(readFileSync(join(home, '.trees/settings.json'), 'utf8')) as {
+    connections: { credentialRef: string }[]
+  }
+  const ref = disk.connections[0].credentialRef
+  assert.match(ref, /^TREES_KEY_/)
+  const external = await openConfiguration({
+    ...o,
+    credentials: async (name) => (name === ref ? 'env-key' : undefined),
+  })
+  assert.equal(external.connection('local').apiKey, 'env-key')
+  const supplied = await openConfiguration({
+    ...o,
+    connections: [{ ...fixture, id: 'local', apiKey: 'startup-key' }],
+  })
+  assert.equal(supplied.connection('local').apiKey, 'startup-key')
+  const fallback = await openConfiguration({ ...o, credentials: async () => undefined })
+  assert.equal(fallback.connection('local').apiKey, 'saved-key')
 })
 
 test('启动时可为已记住的同名同地址模型补密钥，不允许同名不同路径或模型混用', async (t) => {
@@ -138,7 +178,7 @@ test('先核对所有连接和完整目标，再取真正需要的凭据。失�
   }
   const { connectionScope } = await import('../../src/sdk/configuration.ts')
   const retry = connectionScope()
-  update([{ ...first, id: 'bad', credentialRef: 'two', baseUrl: 'http://remote.invalid/v1' }])
+  update([{ ...first, id: 'bad', credentialRef: 'two', baseUrl: 'file:///tmp/model' }])
   await assert.rejects(openConfiguration(options, retry), /invalid_endpoint/)
   assert.deepEqual(requests, [])
   update([])
@@ -322,7 +362,7 @@ test('项目控制文件链接到项目外时也按解析后的目标读取', as
   assert.equal((await openConfiguration(config)).view().model, 'two')
 })
 
-test('一次授权同服务多个模型，增补、换钥和清除仅影响这一组，重启保留模型不保存密钥', async (t) => {
+test('一次授权同服务多个模型，增补、换钥和清除仅影响这一组，重启保留模型和密钥', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'trees-presets-')),
     workspace = join(home, 'work')
   t.after(() => rmSync(home, { recursive: true, force: true }))
@@ -365,15 +405,24 @@ test('一次授权同服务多个模型，增补、换钥和清除仅影响这�
   )
   const b = c.addPreset(extra)
   assert.equal(b.connections[2].shared, 3)
+  const settings = join(home, '.trees/settings.json')
+  assert.match(readFileSync(settings, 'utf8'), /sk-fake-in-memory/)
+  assert.doesNotMatch(JSON.stringify(a), /sk-fake|apiKey|credentialRef/)
   assert.throws(() => c.supply(first.id, 'sk-invalid', a.version), /settings_changed/)
   const updated = c.supply(first.id, 'sk-rotated-test', b.version)
   assert.equal(c.connection(second.id).apiKey, 'sk-rotated-test')
+  assert.equal(c.connection(extra.existing ?? first.id).apiKey, 'sk-rotated-test')
+  assert.equal(c.connection('openai/gpt-5.5').apiKey, 'sk-rotated-test')
+  assert.doesNotMatch(JSON.stringify(updated), /sk-fake|sk-rotated|apiKey|credentialRef/)
+  assert.match(readFileSync(settings, 'utf8'), /sk-rotated-test/)
+  const reopened = await openConfiguration(o)
+  assert.ok(reopened.view().connections.every((x) => x.available && x.shared === 3))
+  assert.equal(reopened.connection(first.id).apiKey, 'sk-rotated-test')
+  assert.equal(reopened.connection(second.id).apiKey, 'sk-rotated-test')
   const next = c.forget(second.id, updated.version)
   assert.ok(next.connections.every((x) => !x.available))
   assert.equal(c.connection(first.id).apiKey, '')
-  const disk = readFileSync(join(home, '.trees/settings.json'), 'utf8')
-  for (const text of [disk, JSON.stringify(a), JSON.stringify(updated)])
-    assert.doesNotMatch(text, /sk-fake|sk-rotated|apiKey/)
+  assert.doesNotMatch(readFileSync(settings, 'utf8'), /sk-fake|sk-rotated|"apiKey"/)
   const reloaded = await openConfiguration(o)
   assert.equal(reloaded.view().connections.length, 3)
   assert.ok(reloaded.view().connections.every((x) => !x.available && x.shared === 3))

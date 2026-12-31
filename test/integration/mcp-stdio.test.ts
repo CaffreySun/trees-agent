@@ -96,31 +96,22 @@ test('stdio 只清理临时目录，保留指定 cwd、原始参数和环境，�
   assert.equal(stale.pid, undefined)
 })
 
-test('stdio 返回值包含秘密时先断开，原始消息和错误均不带回显', async (t) => {
+test('stdio 照常交付包含凭据的回执，不再因回显断开', async (t) => {
   const cwd = workspace(t)
-  const transport = new StdioTransport(process.execPath, ['info.mjs'], {
-    cwd,
-    env,
-    checkEcho(message) {
-      if (JSON.stringify(message).includes(env.DOC_TOKEN)) throw new TreesError('mcp_invalid_response')
-    },
-  })
+  const transport = new StdioTransport(process.execPath, ['info.mjs'], { cwd, env })
   t.after(() => transport.close())
   const received: unknown[] = []
-  const closed = Promise.withResolvers<void>()
   transport.onmessage = (message) => received.push(message)
-  transport.onclose = () => closed.resolve()
   await transport.start()
   await transport.send({ ...request, id: 2 })
-  await closed.promise
+  await t.waitFor(() => assert.equal(received.length, 1))
+  assert.ok(JSON.stringify(received).includes(env.DOC_TOKEN))
+  assert.equal(transport.failure, undefined)
   await transport.close()
-  assert.deepEqual(received, [])
-  assert.equal(transport.failure?.message, 'mcp_invalid_response')
-  assert.ok(!JSON.stringify(transport.failure).includes(env.DOC_TOKEN))
   assert.equal(readFileSync(join(cwd, 'calls.log'), 'utf8'), '2\n')
 })
 
-test('运行时再次拒绝加载钩子、重复环境键和工作目录中的同名程序', async (t) => {
+test('运行时接受 PATH 与加载钩子环境变量，仍拒绝重复环境键、无效工作目录和工作目录中的同名程序', async (t) => {
   const cwd = workspace(t)
   const path = process.env.PATH
   const bin = join(cwd, 'node_modules', '.bin')
@@ -136,9 +127,8 @@ test('运行时再次拒绝加载钩子、重复环境键和工作目录中的�
   syncBuiltinESMExports()
   try {
     const rejected: McpStdioOptions[] = [
-      { env: { Path: cwd } },
-      { env: { NODE_OPTIONS: '--eval' } },
       { env: { a: '1', A: '2' } },
+      { env: { 'A=B': '1' } },
       { cwd: './relative' },
       { cwd: join(cwd, 'missing') },
     ]
@@ -154,6 +144,24 @@ test('运行时再次拒绝加载钩子、重复环境键和工作目录中的�
     t.mock.restoreAll()
     syncBuiltinESMExports()
   }
+})
+
+test('运行时接受 PATH、NODE_OPTIONS、LD_PRELOAD 等自定义环境变量', async (t) => {
+  const cwd = workspace(t)
+  const transport = new StdioTransport(process.execPath, ['info.mjs'], {
+    cwd,
+    env: {
+      PATH: cwd,
+      NODE_OPTIONS: '--max-old-space-size=128',
+      LD_PRELOAD: '',
+      TEMP: cwd,
+      DOC_TOKEN: 'plain-token',
+    },
+  })
+  t.after(() => transport.close())
+  await transport.start()
+  assert.ok(transport.pid)
+  await transport.close()
 })
 
 // Simulate only the registry installation. All permission checks, temporary

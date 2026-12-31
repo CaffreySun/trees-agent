@@ -1,6 +1,7 @@
 import type { JSONRPCMessage, TransportSendOptions } from '@modelcontextprotocol/client'
 import { createParser } from 'eventsource-parser'
 import { requireThat, TreesError } from '../core/ledger.ts'
+import { endpointCredentials } from '../policy/endpoint-credentials.ts'
 import { mcpEndpoint } from '../policy/mcp.ts'
 import { httpAuth } from './mcp-http-auth.ts'
 import { requestOnce } from './mcp-http-request.ts'
@@ -58,8 +59,10 @@ export class SseTransport extends McpTransport {
   constructor(url: string, options?: McpHttpOptions) {
     super()
     requireThat(mcpEndpoint(url), failed)
-    this.url = new URL(url)
-    this.auth = httpAuth(options)
+    const target = new URL(url)
+    const basic = endpointCredentials(target)
+    this.url = target
+    this.auth = httpAuth(options, basic)
   }
 
   async start() {
@@ -72,7 +75,7 @@ export class SseTransport extends McpTransport {
       const response = await requestOnce(
         this.url,
         'GET',
-        { ...fields, Accept: 'text/event-stream' },
+        { Accept: 'text/event-stream', ...fields },
         signal,
       )
       try {
@@ -92,9 +95,7 @@ export class SseTransport extends McpTransport {
             if (signal.aborted) return
             if (event === 'endpoint') {
               requireThat(!this.post, invalid)
-              const { target, session } = postEndpoint(this.url, data)
-              this.auth.check({ endpoint: data, session })
-              this.auth.secret(session)
+              const { target } = postEndpoint(this.url, data)
               this.post = target
               ready.resolve()
               return
@@ -104,7 +105,6 @@ export class SseTransport extends McpTransport {
               invalid,
             )
             const message = decode(data)
-            this.auth.check(message)
             if ('method' in message) {
               if ('id' in message) this.deliver(message, message.method)
               return
@@ -175,7 +175,7 @@ export class SseTransport extends McpTransport {
     ])
     try {
       const fields = await this.auth.headers(signal)
-      const headers: Record<string, string> = { ...fields, 'Content-Type': 'application/json' }
+      const headers: Record<string, string> = { 'Content-Type': 'application/json', ...fields }
       if (this.version) headers['MCP-Protocol-Version'] = this.version
       this.auth.verify(signal)
       const response = await requestOnce(this.post, 'POST', headers, signal, body)

@@ -58,21 +58,23 @@ test('同一网关一次保存多项，模型参数独立，重开后仍按组�
   assert.deepEqual(saved.connections[1].levels, ['low', 'medium', 'high'])
   await app.close()
   const disk = readFileSync(join(options.dataDir, 'settings.json'), 'utf8')
-  for (const value of [disk, JSON.stringify(saved)]) assert.doesNotMatch(value, /sk-custom|apiKey/)
+  assert.match(disk, /sk-custom-example/)
+  assert.doesNotMatch(JSON.stringify(saved), /sk-custom|apiKey|credentialRef/)
 
   const reopened = await reopen(t, options)
   const before = await reopened.workspace()
-  assert.deepEqual(
-    before.connections,
-    saved.connections.map((c) => ({ ...c, available: false })),
-  )
+  assert.deepEqual(before.connections, saved.connections)
+  assert.ok(before.connections.every((c) => c.available))
   const after = await reopened.settings.supply('analysis', 'sk-new-example', before.version)
   assert.ok(after.connections.every((c) => c.available))
+  const diskAfterUpdate = readFileSync(join(options.dataDir, 'settings.json'), 'utf8')
+  assert.match(diskAfterUpdate, /sk-new-example/)
+  assert.doesNotMatch(diskAfterUpdate, /sk-custom-example/)
   const cleared = await reopened.settings.forget('quick', after.version)
   assert.ok(cleared.connections.every((c) => !c.available))
 })
 
-test('本机免密可以同时保存多个模型，重开不读取凭据，也不能混传密钥', async (t) => {
+test('免密可以同时保存多个模型，重开不读取凭据，也不能混传密钥', async (t) => {
   const options = environment()
   const app = await openTrees(options)
   const { version } = await app.workspace()
@@ -85,11 +87,36 @@ test('本机免密可以同时保存多个模型，重开不读取凭据，也�
   }
   const add = app.settings.addConnections
   await assert.rejects(add({ ...request, apiKey: 'sk-unexpected' }), /invalid_keyless/)
-  await assert.rejects(add({ ...request, baseUrl: gateway.baseUrl }), /invalid_keyless/)
+  await assert.rejects(add({ ...request, baseUrl: 'file:///tmp/model' }), /invalid_endpoint/)
   const saved = await add(request)
   assert.equal(saved.connections.length, 2)
   assert.ok(saved.connections.every((c) => c.baseUrl === 'http://127.0.0.1:11434/v1'))
   assert.ok(saved.connections.every((c) => c.keyless && c.available && c.shared === 1))
+  await app.close()
+  const reopened = await reopen(t, {
+    ...options,
+    credentials: async () => assert.fail('免密连接不应查找密钥'),
+  })
+  assert.deepEqual((await reopened.workspace()).connections, saved.connections)
+})
+
+test('非回环地址也可以保存为免密连接，重开不读取凭据', async (t) => {
+  const options = environment()
+  const app = await openTrees(options)
+  const { version } = await app.workspace()
+  const request = {
+    ...gateway,
+    version,
+    baseUrl: 'http://192.168.1.20:11434',
+    keyless: true as const,
+    apiKey: undefined,
+  }
+  const saved = await app.settings.addConnections(request)
+  assert.ok(
+    saved.connections.every(
+      (c) => c.baseUrl === 'http://192.168.1.20:11434/v1' && c.keyless && c.available,
+    ),
+  )
   await app.close()
   const reopened = await reopen(t, {
     ...options,
@@ -132,18 +159,6 @@ test('单项不能覆盖网关、凭据或预设，任一项无效时整批不�
     add({ ...request, models: [second, { ...third, contextWindow: 20 }] }),
     /invalid_limit/,
   )
-  await assert.rejects(
-    add({ ...request, models: [second, { ...third, id: 'name-' + gateway.apiKey }] }),
-    /credential_in_profile/,
-  )
-  await assert.rejects(
-    add({
-      ...request,
-      baseUrl: 'https://SK-CUSTOM-EXAMPLE.example/v1',
-      models: [second, third],
-    }),
-    /credential_in_profile/,
-  )
   assert.deepEqual(await app.workspace(), original)
   await app.close()
   const reopened = await reopen(t, options)
@@ -151,6 +166,23 @@ test('单项不能覆盖网关、凭据或预设，任一项无效时整批不�
     (await reopened.workspace()).connections.map((c) => c.id),
     ['quick'],
   )
+})
+
+test('密钥字符串可以出现在连接名称、模型标识和地址中', async () => {
+  const options = environment()
+  const app = await openTrees(options)
+  const { version } = await app.workspace()
+  const key = gateway.apiKey
+  const saved = await app.settings.addConnections({
+    ...gateway,
+    version,
+    baseUrl: 'https://relay.example/v1/' + key,
+    models: [{ id: 'name-' + key, model: 'model-' + key, maxTokens: 512 }],
+  })
+  assert.equal(saved.connections[0].id, 'name-' + key)
+  assert.equal(saved.connections[0].model, 'model-' + key)
+  assert.equal(saved.connections[0].baseUrl, 'https://relay.example/v1/' + key)
+  await app.close()
 })
 
 test('每批须有 1 到 128 项，旧版本不得追加，临时批次不会跨重启保留', async (t) => {

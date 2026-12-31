@@ -2,7 +2,48 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.19 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.19`
+
+- test: cover Windows path errors and skip the POSIX permission warning check
+- test(web): align sidebar, MCP and timeout checks with the released limits
+- test(mcp): make the isolation checks use invalid commands now that relative commands are allowed
+- test(mcp): isolate the legacy entries by an invalid command after credential scanning ended
+- test(mcp): follow redirects in the HTTP auth check
+- test(mcp): align stdio client checks with inherited environment and error detail
+- style: format the merged MCP edits
+- test(mcp): import TreesError in the SSE transport checks
+- test(mcp): close the relative cwd test after the merge
+- fix(policy): drop the removed allowRemoteHttp argument from endpoint()
+- fix(mcp): 放开 stdio 运行环境、本地命令与 HTTP/SSE 传输限制
+- fix(sdk): follow links and relax permission checks in data and plugins
+- fix(sdk): allow editing custom connection addresses in the workbench
+- fix(sdk): allow editing preset service addresses in the workbench
+- fix(trust): 放开 MCP 请求头与认证方案、相对工作目录和旧配置限制 (#19)
+- fix(sdk): relax workspace nesting, permission upgrades and file/preset/sidebar limits
+- docs(standards): record the second-round release decisions
+- fix(trust): 放开端点与凭据限制并持久化模型密钥 (#19)
+- test(sdk): verify data directory placement from its own test
+- docs: document full environment inheritance for commands (#20)
+- fix(sdk): allow data directories inside projects and relax workspace prompt
+- fix(sdk): hand the user's full environment to commands and the service (#20)
+- docs(standards): pass TREES_API_KEY through; drop the never-transmit-secrets prompt line
+- docs(standards): keep data directory identity, drop data/workspace separation
+- docs(verification): record issue #18 file access regressions
+- fix(sdk): open trusted project file access and links (#18)
+- docs(standards): do what the user chose; stop guarding the user from themselves
+- docs(standards): stop screening MCP credential literals
+- fix(policy): 放宽自定义模型与 MCP 地址限制 (#19)
+- docs(sdk): record environment inheritance and issue #20 regression checks
+- fix(server): inherit user umask and command environment for trusted projects (#20)
+- docs(standards): release every restriction on trusted projects
+- docs(standards): record what trusting a project grants
+- docs(verification): record issue #17 regression checks (#17)
+- test(web): verify new session page reload returns to the previous session (#17)
+- fix(web): open new sessions in the main reading area (#17)
+
+### Changes for users · 用户可见的变化
 
 - New sessions now open in a page in the main reading area instead of a modal dialog. The sidebar stays available, Cancel returns to the previous session and branch, and the page shares drafts with the project home. (#17)
 - 新建会话改在主阅读区页面中打开，不再弹出模态窗口。侧栏保持可用，取消回到进入前的会话和分支，项目首页与新建会话页共用同一份草稿。（#17）

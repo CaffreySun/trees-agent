@@ -18,7 +18,7 @@ import { openTrees } from '../../src/sdk/index.ts'
 import { capture, fixture, frames } from '../support/completions.ts'
 import { linkDirectory, linkFile } from '../support/links.ts'
 
-test('网关前缀后的完整模型名可以提示参考窗口，不改动实际请求预算', async (t) => {
+test('网关前缀后的完整模型名借用参考窗口估算容量，配置状态和参考来源保持区分', async (t) => {
   const options = env(t)
   const app = await openTrees({
     ...options,
@@ -36,11 +36,122 @@ test('网关前缀后的完整模型名可以提示参考窗口，不改动实�
   assert.equal(other.windowReference, undefined)
   assert.equal(explicit.contextWindow, 32000)
   assert.equal(explicit.windowReference, undefined)
+  assert.equal(flash.contextWindow, undefined)
   const session = await app.sessions.create({ name: '容量', model: 'flash' })
   const measured = await session.contextUsage(session.initialBranchId)
   assert.ok(measured.input)
-  assert.equal(measured.window, undefined)
-  assert.equal(flash.contextWindow, undefined)
+  assert.equal(measured.window, 1048576)
+  assert.equal(measured.reserve, fixture.maxTokens)
+  const unknown = await app.sessions.create({ name: '未知', model: 'other' })
+  assert.equal((await unknown.contextUsage(unknown.initialBranchId)).window, undefined)
+  const configured = await app.sessions.create({ name: '配置', model: 'explicit' })
+  assert.equal((await configured.contextUsage(configured.initialBranchId)).window, 32000)
+})
+
+test('未填写窗口但匹配参考窗口时，自动省略较早的工具结果腾出请求空间', async (t) => {
+  const options = env(t)
+  const file = join(options.workspace, 'big.txt')
+  writeFileSync(
+    file,
+    Array.from({ length: 200 }, (_, i) => String(i).padStart(6, '0') + 'x'.repeat(993)).join('\n'),
+  )
+  const f = capture((_, i) =>
+    i < 5
+      ? frames('', [
+          { name: 'read', id: 'read-' + i, args: { path: 'big.txt', offset: 1 + i * 40, limit: 40 } },
+        ])
+      : frames('读完了'),
+  )
+  const app = await openTrees({
+    ...options,
+    connections: [
+      { ...fixture, id: 'ref', model: 'org/gpt-4o', contextWindow: undefined, maxTokens: 2048 },
+    ],
+    pageChars: 50000,
+    fetch: f.fetch,
+  })
+  t.after(() => app.close())
+  const session = await app.sessions.create({ name: '省略', model: 'ref' })
+  const branch = session.initialBranchId
+  await session.send({ to: branch, text: '依次读取测试文件' })
+  await session.idle()
+  const before = (await session.history({ current: branch })).filter((r) => r.calls?.length)
+  assert.equal(before.length, 5)
+  assert.ok(before.every((r) => r.calls?.every((c) => !c.omitted)))
+  await session.send({ to: branch, text: 'y'.repeat(70_000) })
+  await session.idle()
+  const after = (await session.history({ current: branch })).filter((r) => r.calls?.length)
+  assert.equal(after[0].calls?.[0].omitted, true)
+  const packet = JSON.stringify(f.packets.at(-1))
+  assert.match(packet, /Successful result omitted/)
+  assert.equal(f.packets.length, 7)
+})
+
+test('未填写窗口但匹配参考窗口时，接近上限仍会先自动摘要压缩再推进请求', async (t) => {
+  const f = capture(() => frames('答复'))
+  const app = await openTrees({
+    ...env(t),
+    connections: [
+      { ...fixture, id: 'ref', model: 'org/gpt-4o', contextWindow: undefined, maxTokens: 2048 },
+    ],
+    fetch: f.fetch,
+  })
+  t.after(() => app.close())
+  const session = await app.sessions.create({ name: '压缩', model: 'ref' })
+  const branch = session.initialBranchId
+  await session.send({ to: branch, text: 'a'.repeat(100_000) })
+  await session.idle()
+  assert.equal(f.packets.length, 1)
+  await session.send({ to: branch, text: 'b'.repeat(170_000) })
+  await session.idle()
+  assert.equal(
+    (await session.replacements(branch)).some((x) => x.automatic),
+    true,
+  )
+  assert.equal((await session.history({ current: branch }))[0].kind, 'summary')
+  assert.equal(f.packets.length, 3)
+  assert.equal(f.packets[1].tools, undefined)
+})
+
+test('未填写窗口但匹配参考窗口时，估算超限按现有规则暂停分支且不照常发送请求', async (t) => {
+  const f = capture(() => frames('不应该发送'))
+  const app = await openTrees({
+    ...env(t),
+    connections: [
+      { ...fixture, id: 'ref', model: 'org/gpt-4o', contextWindow: undefined, maxTokens: 2048 },
+    ],
+    fetch: f.fetch,
+  })
+  t.after(() => app.close())
+  const session = await app.sessions.create({ name: '超限', model: 'ref' })
+  const branch = session.initialBranchId
+  await session.send({ to: branch, text: 'z'.repeat(300_000) })
+  await session.idle()
+  const stopped = (await session.snapshot()).branches[0]
+  assert.equal(stopped.stopped, 'queue_overflow')
+  assert.ok(stopped.overflow?.limit)
+  assert.equal(stopped.queue.length, 1)
+  assert.equal(f.packets.length, 0)
+})
+
+test('匹配不到参考窗口时不压缩也不按未知窗口判为超限', async (t) => {
+  const f = capture(() => frames('收到'))
+  const app = await openTrees({
+    ...env(t),
+    connections: [
+      { ...fixture, id: 'other', model: 'gateway/gpt-6.3-astra-test', contextWindow: undefined },
+    ],
+    fetch: f.fetch,
+  })
+  t.after(() => app.close())
+  const session = await app.sessions.create({ name: '未知', model: 'other' })
+  const branch = session.initialBranchId
+  await session.send({ to: branch, text: 'x'.repeat(300_000) })
+  await session.idle()
+  assert.equal(f.packets.length, 1)
+  assert.equal((await session.snapshot()).branches[0].stopped, undefined)
+  assert.equal((await session.contextUsage(branch)).window, undefined)
+  assert.equal((await session.replacements(branch)).length, 0)
 })
 
 test('直接修改自定义模型，不影响同组密钥、默认模型、其他连接和原会话，重启后保留连接和密钥', async (t) => {

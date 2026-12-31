@@ -86,7 +86,7 @@ Trees saves a local copy in its data directory when you add a file. The copy may
 
 ### Follow a long task
 
-Use **+** in the composer to find files, branches, commands and skills. Type `@` for files or branches and `/` for commands or skills. Hover over the ring beside Send or focus it with Tab to see the share of the context window in use. Click it for token estimates. A dashed ring means the percentage is unknown.
+Use **+** in the composer to find files, branches, commands and skills. Type `@` for files or branches and `/` for commands or skills. Hover over the ring beside Send or focus it with Tab to see the share of the context window in use. Click it for token estimates. When a custom model borrows a same-name preset window, Trees marks the reference source, and that window is also used for automatic omission, compression and capacity checks. Use **设置窗口** (Set window) to enter the gateway's actual capacity. A dashed ring means the percentage is unknown.
 
 **Compress a conversation.** Choose **压缩** (Compress) from `/` or **+**, then press Enter or click Send to summarize the current branch’s entire context without a confirmation dialog. To keep recent turns intact, specify a focus or omit a passage, send **自定义压缩** (Custom compression). The dialog starts with all segments selected. Adjust the range and confirm. Both commands leave your draft and attachments in place. If the receipt is missing, **查询压缩结果** checks the original request without resubmitting it.
 

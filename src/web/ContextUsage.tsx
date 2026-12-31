@@ -27,7 +27,9 @@ export function ContextUsage({ model }: { model: Connection }) {
     branch.source + (branch.active ?? ''),
   )
   const input = !error ? value?.input : undefined
-  const reference = !value?.window ? model.windowReference : undefined
+  // The configured connection keeps contextWindow empty when it borrows a
+  // reference, so the source stays visible even after reports include a window.
+  const reference = model.contextWindow === undefined ? model.windowReference : undefined
   const size = value?.window ?? reference?.window
   const ratio = size && input !== undefined ? (100 * input) / size : undefined
   const percent = percentage(ratio)

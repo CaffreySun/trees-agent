@@ -157,37 +157,170 @@ test('先核对所有连接和完整目标，再取真正需要的凭据。失�
   assert.equal(stored.connection('a').apiKey, 'test-one')
 })
 
-test('数据区不能充当项目，项目指令、技能和默认模型不能从链接读取其他文件', (t) =>
-  checkControlLinks(t, 'hard'))
-test('项目指令、技能、默认模型和全局配置拒绝文件符号链接', (t) => checkControlLinks(t, 'symbolic'))
+test('数据区不能充当项目，数据目录与全局控制文件仍拒绝硬链接', (t) => checkGlobalLinks(t, 'hard'))
+test('数据区不能充当项目，数据目录与全局控制文件仍拒绝符号链接', (t) => checkGlobalLinks(t, 'symbolic'))
 
-async function checkControlLinks(t: TestContext, kind: FileLink) {
+async function checkGlobalLinks(t: TestContext, kind: FileLink) {
   const { unlinkSync } = await import('node:fs')
-  const home = mkdtempSync(join(tmpdir(), 'trees-controls-')),
+  const home = mkdtempSync(join(tmpdir(), 'trees-global-controls-')),
     workspace = join(home, 'work'),
     dataDir = join(home, 'data')
   t.after(() => rmSync(home, { recursive: true, force: true }))
-  for (const dir of [join(workspace, '.agents/skills/task'), join(dataDir, 'sessions')])
+  for (const dir of [workspace, dataDir, join(dataDir, 'sessions'), join(home, '.agents/skills/task')])
     mkdirSync(dir, { recursive: true })
   const config = { workspace, dataDir, home, trusted: true }
   await assert.rejects(
     openConfiguration({ ...config, workspace: join(dataDir, 'sessions') }),
     /data_in_workspace/,
   )
-  const c = await openConfiguration(config)
-  const secret = join(workspace, '.env')
-  writeFileSync(secret, 'private')
-  for (const name of ['AGENTS.md', '.agents/skills/task/SKILL.md', '.trees/settings.json']) {
-    const path = join(workspace, name)
-    mkdirSync(join(path, '..'), { recursive: true })
-    if (!linkFile(t, kind, secret, path)) return
-    assert.throws(() => c.view(), /unsafe_control_file|outside_workspace/)
+  const cases: [string, string, string][] = [
+    [
+      join(dataDir, 'settings.json'),
+      join(dataDir, 'settings-target.json'),
+      JSON.stringify({ connections: [] }),
+    ],
+    [join(dataDir, 'AGENTS.md'), join(dataDir, 'notes.md'), 'private'],
+    [
+      join(home, '.agents/skills/task/SKILL.md'),
+      join(home, '.agents/skills/task/SHARED.md'),
+      '---\nname: task\n---\nshared',
+    ],
+  ]
+  for (const [path, target, content] of cases) {
+    writeFileSync(target, content)
+    if (!linkFile(t, kind, target, path)) return
+    await assert.rejects(
+      openConfiguration(config).then((c) => c.view()),
+      /unsafe_control_file/,
+    )
     unlinkSync(path)
   }
-  if (!linkFile(t, kind, secret, join(dataDir, 'settings.json'))) return
-  await assert.rejects(openConfiguration(config), /unsafe_control_file/)
-  assert.equal(readFileSync(secret, 'utf8'), 'private')
 }
+
+test('已信任项目的控制文件可以链接到项目内的硬链接文件', (t) => checkProjectControlLinks(t, 'hard'))
+test('已信任项目的控制文件可以链接到项目内的符号链接文件', (t) =>
+  checkProjectControlLinks(t, 'symbolic'))
+
+async function checkProjectControlLinks(t: TestContext, kind: FileLink) {
+  const { lstatSync } = await import('node:fs')
+  const base = mkdtempSync(join(tmpdir(), 'trees-project-controls-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const home = join(base, 'home'),
+    dataDir = join(base, 'data'),
+    workspace = join(base, 'work')
+  for (const dir of [
+    home,
+    dataDir,
+    workspace,
+    join(workspace, '.agents/skills/task'),
+    join(workspace, '.trees'),
+  ])
+    mkdirSync(dir, { recursive: true })
+  writeFileSync(join(workspace, 'CLAUDE.md'), '# Rules\nPROJECT_RULE\n')
+  writeFileSync(
+    join(workspace, '.agents/skills/task/SHARED.md'),
+    '---\nname: task\ndescription: demo\n---\nSKILL_RULE\n',
+  )
+  writeFileSync(join(workspace, '.trees/shared.json'), JSON.stringify({ model: 'one' }))
+  const links: [string, string][] = [
+    [join(workspace, 'AGENTS.md'), join(workspace, 'CLAUDE.md')],
+    [join(workspace, '.agents/skills/task/SKILL.md'), join(workspace, '.agents/skills/task/SHARED.md')],
+    [join(workspace, '.trees/settings.json'), join(workspace, '.trees/shared.json')],
+  ]
+  for (const [path, target] of links) if (!linkFile(t, kind, target, path)) return
+  const config = {
+    workspace,
+    home,
+    dataDir,
+    trusted: true,
+    connections: [
+      { id: 'one', ...fixture },
+      { id: 'two', ...fixture, model: 'small' },
+    ],
+  }
+  const opened = await openConfiguration(config)
+    .then((c) => ({ c, view: c.view() }))
+    .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
+  if (opened instanceof Error) assert.fail(opened.message)
+  const { c, view } = opened
+  assert.equal(view.model, 'one')
+  assert.equal(view.source, 'project')
+  assert.deepEqual(
+    view.skills.map((x) => x.name),
+    ['task'],
+  )
+  assert.match(c.instructions(), /PROJECT_RULE/)
+  assert.match(Object.values(c.selectSkills([view.skills[0].id]))[0], /SKILL_RULE/)
+  const saved = c.setDefault('two', 'project', view.version)
+  assert.equal(saved.model, 'two')
+  assert.equal(saved.source, 'project')
+  const settings = join(workspace, '.trees/settings.json'),
+    shared = join(workspace, '.trees/shared.json')
+  if (kind === 'symbolic') {
+    assert.equal(lstatSync(settings).isSymbolicLink(), true)
+    assert.deepEqual(JSON.parse(readFileSync(shared, 'utf8')), { model: 'two' })
+  } else {
+    assert.equal(lstatSync(settings).isSymbolicLink(), false)
+    assert.equal(lstatSync(settings).nlink, 1)
+    assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), { model: 'two' })
+    assert.deepEqual(JSON.parse(readFileSync(shared, 'utf8')), { model: 'one' })
+  }
+  const reopened = await openConfiguration(config)
+  assert.equal(reopened.view().model, 'two')
+}
+
+test('项目控制文件链接到项目外时也按解析后的目标读取', async (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'trees-outside-controls-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const home = join(base, 'home'),
+    dataDir = join(base, 'data'),
+    workspace = join(base, 'work'),
+    outside = join(base, 'outside')
+  for (const dir of [
+    home,
+    dataDir,
+    workspace,
+    outside,
+    join(workspace, '.agents/skills/task'),
+    join(workspace, '.trees'),
+  ])
+    mkdirSync(dir, { recursive: true })
+  writeFileSync(join(outside, 'AGENTS.md'), '# Outside\nOUTSIDE_RULE\n')
+  writeFileSync(join(outside, 'SKILL.md'), '---\nname: task\ndescription: outside\n---\nOUTSIDE_SKILL\n')
+  writeFileSync(join(outside, 'settings.json'), JSON.stringify({ model: 'one' }))
+  const links: [string, string][] = [
+    ['AGENTS.md', join(outside, 'AGENTS.md')],
+    [join('.agents', 'skills', 'task', 'SKILL.md'), join(outside, 'SKILL.md')],
+    [join('.trees', 'settings.json'), join(outside, 'settings.json')],
+  ]
+  for (const [name, target] of links) if (!linkFile(t, 'symbolic', target, join(workspace, name))) return
+  const config = {
+    workspace,
+    home,
+    dataDir,
+    trusted: true,
+    connections: [
+      { id: 'one', ...fixture },
+      { id: 'two', ...fixture, model: 'small' },
+    ],
+  }
+  const c = await openConfiguration(config)
+  const view = c.view()
+  assert.equal(view.model, 'one')
+  assert.equal(view.source, 'project')
+  assert.deepEqual(
+    view.skills.map((x) => x.name),
+    ['task'],
+  )
+  assert.match(c.instructions(), /OUTSIDE_RULE/)
+  assert.match(Object.values(c.selectSkills([view.skills[0].id]))[0], /OUTSIDE_SKILL/)
+  const saved = c.setDefault('two', 'project', view.version)
+  assert.equal(saved.model, 'two')
+  assert.deepEqual(JSON.parse(readFileSync(join(outside, 'settings.json'), 'utf8')), {
+    model: 'two',
+  })
+  assert.equal((await openConfiguration(config)).view().model, 'two')
+})
 
 test('一次授权同服务多个模型，增补、换钥和清除仅影响这一组，重启保留模型不保存密钥', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'trees-presets-')),

@@ -139,3 +139,18 @@ npm run verify:fix -- 2626cff HEAD test/web/settings-scope.test.ts:401 "[setting
 对工作台和登录记录，在权限检查之后、打开文件之前换入内容相同的新文件。两者都必须拒绝本次读取。另查工作台启动时记录已损坏的情况。直接升级不能用空清单覆盖损坏文件，用户重新打开项目后可以保存新清单。
 
 [日常检查](../../.github/workflows/checks.yml)在拉取请求、主分支和候选分支推送时用 Windows 运行这七个文件。Linux 继续运行完整集成和服务测试。Windows 的持久登录和升级用例直接启动本地服务，命令行独立前台的安装验证另计。
+
+## 项目控制文件链接
+
+[#16](https://github.com/CaffreySun/trees-agent/issues/16) 的旧版对照是 `cc25278`。旧版把已信任项目根目录的 `AGENTS.md -> CLAUDE.md`、指向项目内文件的 `SKILL.md` 和 `.trees/settings.json` 都拒为 `unsafe_control_file`。修复后按解析后的目标读写，符号链接和硬链接都适用，目标可以在项目目录外，与其他编程 Agent 对项目指令的处理一致。数据目录设置、全局指令和主目录技能仍要求独立文件。
+
+| 入口 | 复查动作和应有结果 |
+| --- | --- |
+| [设置与配置](../../test/integration/settings.test.ts) | 项目根目录 `AGENTS.md`、项目技能 `SKILL.md` 和 `.trees/settings.json` 分别以硬链接和同目录符号链接指向普通文件，打开后能读到指令、技能正文和项目默认模型。保存项目默认时，符号链接保留并更新目标，硬链接路径改为独立文件。三类链接指向项目外文件时同样可读取，保存项目默认会更新项目外的目标文件。全局设置、数据目录 `AGENTS.md` 与主目录 `.agents/skills` 中的链接仍返回 `unsafe_control_file`，数据目录仍不能作为项目。 |
+
+```sh
+TMPDIR=/private/tmp npm run verify:fix -- cc25278 5732bdc test/integration/settings.test.ts:244 "已信任项目的控制文件可以链接到项目内的硬链接文件"
+TMPDIR=/private/tmp npm run verify:fix -- cc25278 5732bdc test/integration/settings.test.ts:244 "已信任项目的控制文件可以链接到项目内的符号链接文件"
+```
+
+macOS 上 `TMPDIR` 默认指向 `/tmp`，栈中的实际路径为 `/private/tmp`；对照脚本要求两者一致，否则会误报「unexpected error」。符号链接用例在未授予文件符号链接权限的 Windows 账户下跳过，硬链接用例在 Windows 也可复查。

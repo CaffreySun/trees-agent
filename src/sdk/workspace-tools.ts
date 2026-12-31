@@ -42,7 +42,7 @@ export function inside(root: string, target: string) {
   const diff = relative(root, target)
   return diff !== '..' && !diff.startsWith('..' + sep) && !isAbsolute(diff)
 }
-function canonicalPath(target: string) {
+export function canonicalPath(target: string) {
   // Match the workspace root even when Windows returns an 8.3 name for a parent.
   if (existsSync(target)) return realpathSync.native(target)
   let parent = dirname(target)

@@ -71,19 +71,19 @@ export const digest = (content: Buffer | string) => createHash('sha256').update(
 
 // Callers pass canonical paths. Validate the opened file as well as the path,
 // without truncating it on open. Bound reads even if the file grows afterwards.
-function verify(fd: number, path: string, limit: number) {
+function verify(fd: number, path: string, limit: number, multipleLinks = false) {
   const file = fstatSync(fd)
   const named = lstatSync(path)
   requireThat(file.isFile() && file.size <= limit, 'unsupported_file')
-  requireThat(file.nlink === 1, 'linked_file')
+  requireThat(multipleLinks || file.nlink === 1, 'linked_file')
   requireThat(
     file.dev === named.dev && file.ino === named.ino && realpathSync(path) === path,
     'file_changed',
   )
   return file
 }
-function bytes(fd: number, path: string, limit: number, expected?: Stats) {
-  const file = verify(fd, path, limit)
+function bytes(fd: number, path: string, limit: number, expected?: Stats, multipleLinks = false) {
+  const file = verify(fd, path, limit, multipleLinks)
   if (expected) checkSameFile(expected, file, 'file_changed')
   const contents = Buffer.alloc(file.size)
   let offset = 0
@@ -92,15 +92,20 @@ function bytes(fd: number, path: string, limit: number, expected?: Stats) {
     requireThat(size, 'file_changed')
     offset += size
   }
-  const after = verify(fd, path, limit)
+  const after = verify(fd, path, limit, multipleLinks)
   requireThat(after.size === file.size && after.ctimeMs === file.ctimeMs, 'file_changed')
   return contents
 }
-export function readRegular(path: string, limit = maxFileBytes, expected?: Stats) {
+export function readRegular(
+  path: string,
+  limit = maxFileBytes,
+  expected?: Stats,
+  multipleLinks = false,
+) {
   requireThat(lstatSync(path).isFile(), 'unsupported_file')
   const fd = openSync(path, flags | constants.O_RDONLY)
   try {
-    return bytes(fd, path, limit, expected)
+    return bytes(fd, path, limit, expected, multipleLinks)
   } finally {
     closeSync(fd)
   }

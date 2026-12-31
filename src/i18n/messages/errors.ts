@@ -43,7 +43,13 @@ const en = {
   'error.linked_file': 'This file has multiple hard links, so its scope can’t be verified.',
   'error.read_only': 'The project is read-only. Files and project settings can’t be changed.',
   'error.unsafe_control_file':
-    'Project instructions, skills and settings must be separate files. Check the path and links.',
+    'Settings and global instructions in the Trees data directory, and global skills in your home directory, must be separate files. Check the path and links.',
+  'error.project_instructions_outside_workspace':
+    'The project AGENTS.md links to a file outside the project folder. Point the link to a file inside the project or remove it, then try again.',
+  'error.project_skill_outside_workspace':
+    'A project skill (SKILL.md under .agents/skills) links to a file outside the project folder. Point the link to a file inside the project or remove it, then try again.',
+  'error.project_settings_outside_workspace':
+    'The project settings (.trees/settings.json) link to a file outside the project folder. Point the link to a file inside the project or remove it, then try again.',
   'error.unsafe_data_directory':
     'The data directory changed or contains links. Check the real path and restart.',
   'error.unsafe_data_permissions': 'Use a data directory writable only by the current user.',
@@ -254,7 +260,14 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.protected_path': '此路径受保护，无法通过文件工具访问。',
   'error.linked_file': '该文件有多个硬链接，无法确认访问范围。',
   'error.read_only': '项目为只读模式，无法修改文件或项目设置。',
-  'error.unsafe_control_file': '项目指令、技能和设置必须使用独立文件，请核对目录和链接。',
+  'error.unsafe_control_file':
+    'Trees 数据目录中的设置与全局指令，以及主目录的全局技能，必须使用独立文件，请核对目录和链接。',
+  'error.project_instructions_outside_workspace':
+    '项目根目录的 AGENTS.md 链接到了项目目录之外的文件。请把链接指向项目内的文件，或移除该链接后重试。',
+  'error.project_skill_outside_workspace':
+    '项目技能（.agents/skills 中的 SKILL.md）链接到了项目目录之外的文件。请把链接指向项目内的文件，或移除该链接后重试。',
+  'error.project_settings_outside_workspace':
+    '项目设置（.trees/settings.json）链接到了项目目录之外的文件。请把链接指向项目内的文件，或移除该链接后重试。',
   'error.unsafe_data_directory': '数据目录已变更或包含链接，请核对实际路径并重启。',
   'error.unsafe_data_permissions': '请使用当前用户独占写权限的数据目录。',
   'error.unsafe_database_file': '数据文件或其日志有异常链接，请检查本机数据目录。',

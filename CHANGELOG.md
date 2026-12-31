@@ -2,6 +2,10 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Trusted project control files (`AGENTS.md`, project skills and `.trees/settings.json`) can now be symbolic or hard links to files inside the project; links that resolve outside the project are rejected with a message naming the file and reason, and saving a project default updates the link target. 已信任项目的控制文件（`AGENTS.md`、项目技能和 `.trees/settings.json`）可以是指向项目内文件的符号链接或硬链接；解析到项目外的链接会以指明文件和原因的错误拒绝，保存项目默认模型时更新链接指向的目标。
+
 ## 0.4.13-preview.17 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.17`

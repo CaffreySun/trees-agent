@@ -310,9 +310,7 @@ export async function preparePackage(
     '--prefix',
     dir,
     '--cache',
-    options.npmCache === undefined
-      ? join(dir, 'cache')
-      : await downloadCache(options.npmCache, signal),
+    options.npmCache === undefined ? join(dir, 'cache') : await downloadCache(options.npmCache, signal),
     '--logs-dir',
     join(dir, 'logs'),
     ...(/@\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(spec) ? ['--prefer-offline'] : []),

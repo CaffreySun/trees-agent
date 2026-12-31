@@ -124,9 +124,7 @@ function ImportServers({
   const operation = useRef<AbortController | null>(null)
   useEffect(() => () => operation.current?.abort(), [])
   const items = rows.flatMap(({ selected, config, conflictId, otherScopeId }) =>
-    selected && config
-      ? [{ config, replaceId: conflictId, otherScopeId }]
-      : [],
+    selected && config ? [{ config, replaceId: conflictId, otherScopeId }] : [],
   )
   const duplicate = repeated(items.map((item) => item.config.name))
   function update(row: Row, patch: Partial<Row>) {
@@ -176,11 +174,7 @@ function ImportServers({
         result.items.map((item) => ({
           ...item,
           key: crypto.randomUUID(),
-          selected:
-            !!item.config &&
-            !item.conflictId &&
-            !item.otherScopeId &&
-            !item.issues.length,
+          selected: !!item.config && !item.conflictId && !item.otherScopeId && !item.issues.length,
         })),
       )
       setFormat(result.format)

@@ -291,9 +291,7 @@ export function ServerEditor({
               onChange={(e) => setLines(e.target.value)}
             />
           </label>
-          <small className={!validTarget && command ? 'negative' : undefined}>
-            {tr('mcp.argHint')}
-          </small>
+          <small className={!validTarget && command ? 'negative' : undefined}>{tr('mcp.argHint')}</small>
         </>
       ) : (
         <>

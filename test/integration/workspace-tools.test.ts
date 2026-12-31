@@ -347,24 +347,33 @@ test('读写和浏览均限制在实际工作区，不跟随越界目录链接',
   assert.throws(() => tools.browse('outside'), /outside_workspace/)
 })
 
-test('命令从工作区启动且不继承应用凭据，超长输出标记截断，取消会收到进程退出', async (t) => {
+test('命令从工作区启动且继承用户环境，只过滤 Trees 模型密钥，超长输出标记截断，取消会收到进程退出', async (t) => {
   const { root, tools } = sandbox(t)
-  const saved = process.env.TREES_TOOL_TEST_KEY
+  const saved = [
+    ['TREES_TOOL_TEST_KEY', process.env.TREES_TOOL_TEST_KEY],
+    ['TREES_API_KEY', process.env.TREES_API_KEY],
+    ['TREES_KEY_TEST', process.env.TREES_KEY_TEST],
+  ] as const
   process.env.TREES_TOOL_TEST_KEY = 'for-tests-only'
+  process.env.TREES_API_KEY = 'hidden-model-key'
+  process.env.TREES_KEY_TEST = 'hidden-model-key'
   t.after(() => {
-    if (saved === undefined) delete process.env.TREES_TOOL_TEST_KEY
-    else process.env.TREES_TOOL_TEST_KEY = saved
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
   })
   const run = tools.forBranch('a').bash
   const pwd = process.platform === 'win32' ? 'pwd -W' : 'pwd'
   const result = await run.execute('x', {
-    command: pwd + '; printf "%s" "$TREES_TOOL_TEST_KEY"; exit 3',
+    command: pwd + '; printf "%s" "$TREES_TOOL_TEST_KEY|$TREES_API_KEY|$TREES_KEY_TEST"; exit 3',
   })
   assert.equal(result.isError, true)
   assert.equal(result.details.exitCode, 3)
   const text = result.content[0].text
   assert.equal(realpathSync.native(text.split('\n')[0]), tools.root)
-  assert.doesNotMatch(text, /for-tests-only/)
+  assert.match(text, /for-tests-only\|\|/)
+  assert.doesNotMatch(text, /hidden-model-key/)
   const controller = new AbortController()
   const running = run.execute(
     'cancel',
@@ -379,6 +388,26 @@ test('命令从工作区启动且不继承应用凭据，超长输出标记截�
   const output = await short.bash.execute('x', { command: 'printf "123456789"' })
   assert.equal(output.details.truncated, true)
   assert.doesNotMatch(JSON.stringify(output.content), /789/)
+})
+
+test('命令沿用调用方设置的工具搜索路径，同时继承其他用户环境', async (t) => {
+  const { root } = sandbox(t)
+  const saved = process.env.TREES_SEARCH_PROBE
+  process.env.TREES_SEARCH_PROBE = 'visible'
+  t.after(() => {
+    if (saved === undefined) delete process.env.TREES_SEARCH_PROBE
+    else process.env.TREES_SEARCH_PROBE = saved
+  })
+  const search = join(root, 'search-bin')
+  const tools = workspaceTools(root, { allowShell: true, commandSearchPath: search })
+  const result = await tools.forBranch('a').bash.execute('env', {
+    command: 'printf "%s" "$PATH|$TREES_SEARCH_PROBE"',
+  })
+  const line = result.content[0].text.split('\n')[0]
+  const [path, probe] = line.split('|')
+  assert.equal(probe, 'visible')
+  if (process.platform === 'win32') assert.match(path, /search-bin/i)
+  else assert.equal(path, search)
 })
 
 test('经 Pi 请求实际调用工作区工具，保留截断状态并把保存范围告诉模型', async (t) => {

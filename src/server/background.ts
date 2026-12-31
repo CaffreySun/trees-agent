@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { fingerprint, requireThat, TreesError } from '../core/ledger.ts'
 import { createWorkspaceOpener, type Profile } from '../sdk/index.ts'
+import { commandEnvironment } from '../sdk/workspace-bash.ts'
 import { browserLogins } from './browser-logins.ts'
 import {
   callControl,
@@ -101,7 +102,6 @@ export async function startService(
 async function host({ data, open, credentials }: Bootstrap) {
   const dir = localDirectory(data, open)
   requireThat(dir, 'unsafe_control_directory')
-  process.umask(0o077)
   const release = ownership()
   let server: Awaited<ReturnType<typeof serve>> | undefined
   let shutdown: Promise<void> | undefined,
@@ -222,14 +222,16 @@ export function worker() {
 }
 function spawnService(config: Bootstrap) {
   return new Promise<Result>((resolve, reject) => {
-    const { HOME, LANG, USER, LC_ALL, LC_MESSAGES, TZ } = process.env
-    // Never select another project's tool or scratch directory just because
-    // its terminal happened to start the shared service first.
+    // Commands inherit the user's regular environment from the first terminal.
+    // Keep the shared search path instead of that terminal's custom PATH so a
+    // project tool is not selected for every project on the service.
+    const env = commandEnvironment(['PATH'])
+    env.PATH = sharedSearchPath()
     const child = fork(fileURLToPath(import.meta.url), ['--internal-service'], {
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       detached: true,
       execArgv: [],
-      env: { HOME, LANG, USER, LC_ALL, LC_MESSAGES, TZ, PATH: sharedSearchPath() },
+      env,
     })
     const timeout = setTimeout(() => {
       child.kill('SIGTERM')

@@ -9,7 +9,7 @@ export function mcpEndpoint(value: string): boolean {
   // Parsing a URL drops empty userinfo and normalizes extra slashes.
   return (
     value.length <= 2048 &&
-    /^https?:\/\/[^/@]+(?:\/|$)/i.test(value) &&
+    /^https?:\/\/[^/@?#\s]+(?=[/?#]|$)/i.test(value) &&
     !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value) &&
     !value.includes('${') &&
     !sensitiveArgument(value) &&
@@ -34,7 +34,7 @@ export function mcpNameKey(value: string): string {
 // Match whole credential names or suffixes, not filenames or token counts.
 // Check the original spelling too so mixed case never hides a known name.
 const credentialName =
-  /(?:^|[.-])(?:auth|authorization|cookie|bearer|(?:access-?)?token|(?:client-?)?secret|(?:api|private|secret|(?:secret-?)?access)-?key|pass-?(?:word|phrase|wd)|pwd)$/i
+  /(?:^|[.-])(?:auth|authorization|cookie|bearer|(?:access-?)?token|(?:client-?)?secret|(?:api|private|secret|(?:secret-?)?access)-?key|key|pass-?(?:word|phrase|wd)|pwd)$/i
 
 function credentialOption(name: string) {
   const key = name.replaceAll('_', '-')

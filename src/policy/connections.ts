@@ -1,5 +1,5 @@
 import { requireThat } from '../core/ledger.ts'
-import { loopback, modelEndpoint } from './local-models.ts'
+import { modelEndpoint } from './local-models.ts'
 import { customLevels, type Protocol } from './reasoning.ts'
 import { maxInterval, maxRetries, type RetrySettings } from './retry.ts'
 
@@ -40,14 +40,10 @@ export function validateProfile(p: Profile) {
       ),
     'invalid_connection',
   )
-  const address = endpoint(p.baseUrl)
+  endpoint(p.baseUrl)
   if (p.keyless !== undefined)
     requireThat(
-      p.keyless === true &&
-        !p.preset &&
-        p.apiKey === undefined &&
-        p.credentialRef === undefined &&
-        loopback(new URL(address)),
+      p.keyless === true && !p.preset && p.apiKey === undefined && p.credentialRef === undefined,
       'invalid_keyless',
     )
   requireThat(

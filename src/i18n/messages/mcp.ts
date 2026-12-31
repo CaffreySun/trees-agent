@@ -32,8 +32,7 @@ const en = {
   'mcp.local': 'Local process (stdio)',
   'mcp.http': 'Streamable HTTP',
   'mcp.url': 'Server URL',
-  'mcp.urlHint':
-    'Use HTTPS, or HTTP on localhost, 127.0.0.1 or [::1]. Omit credentials, query strings and fragments.',
+  'mcp.urlHint': 'Enter an HTTP or HTTPS address. Don’t include credentials.',
   'mcp.command': 'Program name or path',
   'mcp.args': 'Arguments, one per line',
   'mcp.startArgs': 'Startup arguments',
@@ -267,8 +266,7 @@ const zhCN: Record<keyof typeof en, Message> = {
   'mcp.local': '本地进程（stdio）',
   'mcp.http': 'Streamable HTTP',
   'mcp.url': '服务地址',
-  'mcp.urlHint':
-    '使用 HTTPS。仅 localhost、127.0.0.1 和 [::1] 可用 HTTP。请勿包含凭据、查询参数或片段。',
+  'mcp.urlHint': '填写 HTTP 或 HTTPS 地址，不要包含凭据。',
   'mcp.command': '程序名或路径',
   'mcp.args': '启动参数，每行一个',
   'mcp.startArgs': '启动参数',

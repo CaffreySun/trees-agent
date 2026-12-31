@@ -281,15 +281,17 @@ test('MCP 仅在当前项目添加，测试与启用分别确认，临时令牌�
   await form.getByLabel('服务名称').fill(config.name)
   const input = form.getByLabel('服务地址')
   for (const invalid of [
-    'http://example.org',
-    'http://127.0.0.2/mcp',
     'https://@example.org',
     'https://user@example.org',
     config.url + '?key=1',
-    config.url + '#extra',
+    'file:///tmp/mcp',
   ]) {
     await input.fill(invalid)
     assert.ok(await add.isDisabled())
+  }
+  for (const valid of ['http://192.168.1.20:3000/mcp?tenant=demo', 'https://example.org/mcp#extra']) {
+    await input.fill(valid)
+    assert.ok(await add.isEnabled())
   }
   await input.fill(config.url)
   await add.click()

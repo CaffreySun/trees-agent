@@ -4,6 +4,7 @@ This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/
 
 ## Unreleased · 未发布
 
+- Custom model and MCP addresses can now use HTTP on any host (including LAN), any port and query strings, and keyless model connections no longer require a loopback address. 自定义模型与 MCP 地址可以使用任意主机（含局域网）的 HTTP、任何端口和查询参数，免密模型连接也不再要求回环地址。
 - Trusted project control files (`AGENTS.md`, project skills and `.trees/settings.json`) can now be symbolic or hard links; Trees follows them to their target, including targets outside the project folder, as other coding agents do for project instructions. Saving a project default updates the link target. 已信任项目的控制文件（`AGENTS.md`、项目技能和 `.trees/settings.json`）可以是符号链接或硬链接；Trees 按解析后的目标读写，链接可以指向项目目录外的文件，与其他编程 Agent 对项目指令的处理一致；保存项目默认模型时更新链接指向的目标。
 
 ## 0.4.13-preview.17 · Preview · 预览版

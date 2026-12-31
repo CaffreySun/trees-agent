@@ -65,7 +65,7 @@ const en = {
   'error.probe_timeout':
     'No complete reply within 30 seconds. Check the service or lower the reasoning level.',
   'error.probe_empty': 'The service returned no text. Check that the model supports chat.',
-  'error.invalid_keyless': 'Keyless access only works for loopback addresses and can’t include a key.',
+  'error.invalid_keyless': 'Keyless access can’t include a key, preset or credential reference.',
   'error.credential_in_profile':
     'The key appears in public fields. Check the service address, name and model ID.',
   'error.invalid_credential': 'The key format is invalid. Remove spaces and line breaks.',
@@ -76,7 +76,7 @@ const en = {
   'error.unsupported_thinking': 'This model doesn’t support the chosen reasoning level. Choose another.',
   'error.no_credentials': 'The connection is missing a key. Add it in settings.',
   'error.connection_exists': 'That connection name is already in use. Choose another.',
-  'error.invalid_endpoint': 'The service address must use HTTPS or a loopback address.',
+  'error.invalid_endpoint': 'Enter a valid HTTP or HTTPS service address.',
   'error.invalid_limit':
     'Capacity must be a positive whole number, and the output reserve must be smaller than the context window.',
   'error.temporary_connection': 'A temporary connection can’t be saved as the default model.',
@@ -272,7 +272,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.invalid_model_list': '模型列表过大或格式错误，请手动填写模型标识。',
   'error.probe_timeout': '30 秒内没有收到完整回复，请核对服务或降低思考等级。',
   'error.probe_empty': '服务没有返回文字。请核对模型是否支持对话。',
-  'error.invalid_keyless': '免密仅用于本机回环地址，不能同时提供密钥。',
+  'error.invalid_keyless': '免密连接不能同时提供密钥、预设或凭据引用。',
   'error.credential_in_profile': '密钥出现在公开字段中，请核对服务地址、名称和模型标识。',
   'error.invalid_credential': '密钥格式有误，请去掉空格和换行。',
   'error.invalid_connection': '请检查连接名称、模型标识和思考协议。',
@@ -281,7 +281,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.unsupported_thinking': '此模型不支持所选思考等级，请重新选择。',
   'error.no_credentials': '连接缺少密钥，请在设置中补充。',
   'error.connection_exists': '这个连接名已被使用，请换一个名称。',
-  'error.invalid_endpoint': '服务地址须为 HTTPS 或本机回环地址。',
+  'error.invalid_endpoint': '请填写合法的 HTTP 或 HTTPS 服务地址。',
   'error.invalid_limit': '容量应为正整数，输出预留须小于上下文窗口。',
   'error.temporary_connection': '临时连接不能保存为默认模型。',
   'error.model_changed': '模型或思考等级已在另一窗口改变。消息未发送，请核对后再发送。',

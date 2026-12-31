@@ -289,11 +289,11 @@ test('HTTP 取消单个请求只关闭对应流，独立调用成功，服务收
   assert.deepEqual(methods(), ['server/discover', 'tools/list', 'tools/call', 'tools/call'])
 })
 
-test('HTTP 禁止非本机明文、网址凭据、跳转和凭据泄露，认证失败不协商旧版', async (t) => {
+test('HTTP 禁止网址凭据、跳转和凭据泄露，认证失败不协商旧版', async (t) => {
   for (const url of [
-    'http://example.invalid/mcp',
     'https://user:pass@example.invalid',
     'https://example.invalid?key=private',
+    'https://example.invalid/mcp?api_key=private',
   ]) {
     await assert.rejects(
       connectMcp({ transport: 'http', url }, options()),

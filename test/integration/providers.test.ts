@@ -295,6 +295,25 @@ test('兼容服务不根据供应商名称猜测未知模型的思考方式', as
   assert.equal(sent.length, 5)
 })
 
+test('自定义兼容服务保留地址里的查询参数，局域网 HTTP 也可直接请求', async () => {
+  const gateway = {
+    ...deepseek,
+    preset: undefined,
+    provider: 'openai',
+    model: 'org/example',
+    baseUrl: 'http://192.168.1.20:11434/v1?tenant=demo',
+  }
+  const urls: string[] = []
+  const result = await run(gateway, undefined, async (url, init) => {
+    urls.push(String(url))
+    assert.equal(init?.redirect, 'error')
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer sk-unit-key')
+    return frames('完成')
+  })
+  assert.equal(result.lines.at(-1)?.text, '完成')
+  assert.deepEqual(urls, ['http://192.168.1.20:11434/v1/chat/completions?tenant=demo'])
+})
+
 test('同一网关的五档模型原样发送每档力度，三档模型拒绝越界且不发请求', async () => {
   const gateway = {
     ...deepseek,

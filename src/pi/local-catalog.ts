@@ -1,5 +1,5 @@
 import { requireThat, TreesError } from '../core/ledger.ts'
-import { localServices } from '../policy/local-models.ts'
+import { endpointPath, localServices } from '../policy/local-models.ts'
 
 // Built-in discovery only accepts a service ID and never uses credentials.
 export async function localModels(service: string, fetcher: typeof fetch, stop: AbortSignal) {
@@ -19,7 +19,7 @@ export async function modelList(
   try {
     const headers = new Headers({ accept: 'application/json' })
     if (apiKey) headers.set('authorization', 'Bearer ' + apiKey)
-    const res = await fetcher(baseUrl + '/models', {
+    const res = await fetcher(endpointPath(baseUrl, '/models'), {
       method: 'GET',
       signal,
       redirect: 'error',

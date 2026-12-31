@@ -61,22 +61,33 @@ test('地址和模型同时匹配时才能共用连接，合并时保留保存�
   assert.throws(() => planConnections([{ ...base, contextWindow: 1024 }], []), /invalid_limit/)
 })
 
-test('模型服务地址只接收 HTTPS 或本机回环，禁止把用户信息、查询参数和片段拼入请求', () => {
+test('模型服务地址只校验 HTTP(S) 格式，任意主机、端口和查询参数都可使用', () => {
   for (const base of [
     'http://127.0.0.1:9010',
     'http://localhost:7777',
     'http://[::1]:7000',
     'https://unit.invalid/v1',
+    'http://remote.invalid',
+    'http://192.168.1.20:11434/v1',
+    'https://ignored@unit.invalid',
   ])
     assert.equal(endpoint(base + '/'), base)
+  for (const url of ['https://unit.invalid/v1?foo=1', 'https://unit.invalid/v1?'])
+    assert.equal(endpoint(url), url)
+  assert.equal(endpoint('https://unit.invalid/v1/?foo=1'), 'https://unit.invalid/v1?foo=1')
+  // Fragments are not part of an HTTP request, so the address is normalized without one.
+  assert.equal(endpoint('https://unit.invalid/v1#part'), 'https://unit.invalid/v1')
+  assert.equal(endpoint('https://unit.invalid/v1?foo=1#part'), 'https://unit.invalid/v1?foo=1')
   for (const url of [
     'invalid',
     'file:///tmp/fake',
-    'http://remote.invalid',
-    'https://ignored@unit.invalid',
-    'https://unit.invalid/v1?foo=1',
-    'https://unit.invalid/v1#part',
-    'https://unit.invalid/v1?',
+    'ftp://unit.invalid/v1',
+    'https://unit.invalid\\v1',
+    'http://',
+    'https://unit.invalid/v1\nX',
+    'https://unit.invalid/\u0000',
+    'https://unit.invalid/\u202e',
+    'https://unit.invalid/' + 'a'.repeat(2048),
   ])
     assert.throws(() => endpoint(url), /invalid_endpoint/)
 })
@@ -86,13 +97,25 @@ test('自定义模型查询与配置使用相同的接口前缀，仅根地址�
   assert.equal(customBaseUrl('https://MODEL.example:443/'), 'https://model.example/v1')
   assert.equal(customBaseUrl('https://model.example/api/v2///'), 'https://model.example/api/v2')
   assert.equal(customBaseUrl('http://[::1]:9000/v1/'), 'http://[::1]:9000/v1')
+  assert.equal(customBaseUrl('http://192.168.1.20:11434'), 'http://192.168.1.20:11434/v1')
+  assert.equal(
+    customBaseUrl('https://gateway.example?tenant=demo'),
+    'https://gateway.example/v1?tenant=demo',
+  )
+  assert.equal(
+    customBaseUrl('https://gateway.example/v1?tenant=demo'),
+    'https://gateway.example/v1?tenant=demo',
+  )
+  assert.equal(
+    customBaseUrl('https://remote.example/field value'),
+    'https://remote.example/field%20value',
+  )
   for (const url of [
-    'http://remote.example',
-    'https://key@remote.example',
-    'https://remote.example/?token=abc',
-    'https://remote.example/#x',
-    'https://remote.example/field value',
+    'ftp://remote.example',
+    'file:///tmp/model',
     'https://remote.example\\url',
+    'https://remote.example/\u0000',
+    'https://remote.example/' + 'a'.repeat(2048),
   ])
     assert.equal(customBaseUrl(url), undefined)
 })
@@ -110,7 +133,7 @@ test('同一凭据引用只能绑定同一个服务和完整路径，避免跨�
   assert.equal(planConnections([base, { ...base, id: 'y', model: 'other' }], []).length, 2)
 })
 
-test('明确无密钥的服务必须是本机地址，不能带凭据或覆盖已有授权', () => {
+test('明确无密钥的服务不限制回环地址，不能带凭据或覆盖已有授权', () => {
   const local = {
     ...base,
     credentialRef: undefined,
@@ -118,13 +141,13 @@ test('明确无密钥的服务必须是本机地址，不能带凭据或覆盖�
     keyless: true as const,
   }
   assert.equal(planConnections([local], [])[0].profile.keyless, true)
-  for (const extra of [
-    { baseUrl: 'https://example.org/v1' },
-    { baseUrl: 'https://localhost.example.org/v1' },
-    { credentialRef: 'stored' },
-    { apiKey: 'local-only' },
-    { preset: 'deepseek' },
+  for (const baseUrl of [
+    'http://192.168.1.20:11434/v1',
+    'https://example.org/v1',
+    'https://localhost.example.org/v1',
   ])
+    assert.equal(planConnections([{ ...local, baseUrl }], [])[0].profile.keyless, true)
+  for (const extra of [{ credentialRef: 'stored' }, { apiKey: 'local-only' }, { preset: 'deepseek' }])
     assert.throws(() => planConnections([], [{ ...local, ...extra }]), /invalid_keyless/)
   assert.throws(
     () => planConnections([local], [{ ...base, baseUrl: local.baseUrl }]),

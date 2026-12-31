@@ -511,9 +511,9 @@ test('项目自带的 MCP 配置不执行，服务管理要有当前授权，取
     { ...add, token: 'do-not-store' },
     { ...add, config: { ...config, command: './from-project' } },
     ...[
-      'http://example.invalid',
       'https://user:secret@example.invalid',
-      'https://example.invalid?a=b',
+      'https://example.invalid?api_key=secret',
+      'ftp://example.invalid/mcp',
       'file:///mcp',
     ].map((url) => ({
       ...add,
@@ -615,10 +615,10 @@ test('MCP 服务端与工作台共用地址和名称边界，按 Unicode 字符�
     'https://@localhost',
     'https://:@localhost',
     'https:///localhost',
-    'https://localhost?',
-    'https://localhost#',
-    'http://127.0.0.2',
+    'https://user@localhost',
+    'https://localhost/?api_key=x',
     'https://localhost/\u202e',
+    'file:///mcp',
   ]) {
     assert.deepEqual(await save('docs', url), { code: 'invalid_mcp_config' }, url)
   }
@@ -629,6 +629,14 @@ test('MCP 服务端与工作台共用地址和名称边界，按 Unicode 字符�
   assert.equal((await save(wide)).servers[0].name, wide)
   assert.equal((await save('CAFÉ')).servers.length, 2)
   assert.deepEqual(await save('cafe\u0301'), { code: 'duplicate_mcp_server' })
+  for (const [name, url] of [
+    ['远程', 'http://192.168.1.20:3000/mcp?tenant=demo'],
+    ['别名', 'http://127.0.0.2/mcp'],
+    ['查询', 'https://localhost/?tenant=demo'],
+  ] as const) {
+    const added = await save(name, url)
+    assert.equal(added.servers.find((server: { name: string }) => server.name === name)?.url, url)
+  }
 })
 
 test('MCP 审批绑定项目、会话和分支，项目降权撤销正在等待的审批且执行请求为零', async (t) => {

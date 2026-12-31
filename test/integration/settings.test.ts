@@ -138,7 +138,7 @@ test('先核对所有连接和完整目标，再取真正需要的凭据。失�
   }
   const { connectionScope } = await import('../../src/sdk/configuration.ts')
   const retry = connectionScope()
-  update([{ ...first, id: 'bad', credentialRef: 'two', baseUrl: 'http://remote.invalid/v1' }])
+  update([{ ...first, id: 'bad', credentialRef: 'two', baseUrl: 'file:///tmp/model' }])
   await assert.rejects(openConfiguration(options, retry), /invalid_endpoint/)
   assert.deepEqual(requests, [])
   update([])

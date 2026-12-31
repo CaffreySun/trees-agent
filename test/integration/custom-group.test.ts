@@ -72,7 +72,7 @@ test('同一网关一次保存多项，模型参数独立，重开后仍按组�
   assert.ok(cleared.connections.every((c) => !c.available))
 })
 
-test('本机免密可以同时保存多个模型，重开不读取凭据，也不能混传密钥', async (t) => {
+test('免密可以同时保存多个模型，重开不读取凭据，也不能混传密钥', async (t) => {
   const options = environment()
   const app = await openTrees(options)
   const { version } = await app.workspace()
@@ -85,11 +85,36 @@ test('本机免密可以同时保存多个模型，重开不读取凭据，也�
   }
   const add = app.settings.addConnections
   await assert.rejects(add({ ...request, apiKey: 'sk-unexpected' }), /invalid_keyless/)
-  await assert.rejects(add({ ...request, baseUrl: gateway.baseUrl }), /invalid_keyless/)
+  await assert.rejects(add({ ...request, baseUrl: 'file:///tmp/model' }), /invalid_endpoint/)
   const saved = await add(request)
   assert.equal(saved.connections.length, 2)
   assert.ok(saved.connections.every((c) => c.baseUrl === 'http://127.0.0.1:11434/v1'))
   assert.ok(saved.connections.every((c) => c.keyless && c.available && c.shared === 1))
+  await app.close()
+  const reopened = await reopen(t, {
+    ...options,
+    credentials: async () => assert.fail('免密连接不应查找密钥'),
+  })
+  assert.deepEqual((await reopened.workspace()).connections, saved.connections)
+})
+
+test('非回环地址也可以保存为免密连接，重开不读取凭据', async (t) => {
+  const options = environment()
+  const app = await openTrees(options)
+  const { version } = await app.workspace()
+  const request = {
+    ...gateway,
+    version,
+    baseUrl: 'http://192.168.1.20:11434',
+    keyless: true as const,
+    apiKey: undefined,
+  }
+  const saved = await app.settings.addConnections(request)
+  assert.ok(
+    saved.connections.every(
+      (c) => c.baseUrl === 'http://192.168.1.20:11434/v1' && c.keyless && c.available,
+    ),
+  )
   await app.close()
   const reopened = await reopen(t, {
     ...options,

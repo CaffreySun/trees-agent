@@ -113,8 +113,8 @@ npm start -- --workspace "$(mktemp -d)" --read-only --single-workspace
 ## 模型与思考等级
 
 - **云服务。** 选择服务商，核对显示的地址，输入一次密钥，勾选模型。内置 DeepSeek、OpenAI、Anthropic、Google Gemini、百炼、Kimi、MiniMax 国内、智谱 GLM Coding Plan、千问 Token Plan、xAI 和 OpenRouter。预设来自本地目录，实际开通范围看账号。添加模型不发推理请求。后续可以沿用同一组的密钥添加模型，更新或清除时会列出受影响的全部模型。
-- **本地运行。** 选 [Ollama](https://docs.ollama.com/openai) 或 [LM Studio](https://lmstudio.ai/docs/developer/rest/quickstart)，可点「获取本机模型」读取默认端口上的名称，也可以手填。需要鉴权时取消勾选「本机服务不需要密钥」。仅本机回环地址允许免密。本机程序可能继续转发到云端，使用前先核对。
-- **自定义网关。** 填写支持流式工具调用的 Chat Completions 接口前缀。根地址自动补 `/v1`，自定义路径照用。地址限 HTTPS 或本机回环，不要带 `/models`、`/chat/completions`、查询串或密钥。可直接填写模型标识，也可点「获取模型」。
+- **本地运行。** 选 [Ollama](https://docs.ollama.com/openai) 或 [LM Studio](https://lmstudio.ai/docs/developer/rest/quickstart)，可点「获取本机模型」读取默认端口上的名称，也可以手填。需要鉴权时取消勾选「本服务不需要密钥」。免密连接不发送密钥。本机程序可能继续转发到云端，使用前先核对。
+- **自定义网关。** 填写支持流式工具调用的 Chat Completions 接口前缀。根地址自动补 `/v1`，自定义路径照用。地址可用 HTTP 或 HTTPS（含局域网）、任意端口和查询参数，不要带 `/models`、`/chat/completions` 或密钥。可直接填写模型标识，也可点「获取模型」。
 - **从网关选择模型。** 「获取模型」向上方地址请求 [`GET /models`](https://developers.openai.com/api/reference/resources/models/methods/list/)。填了密钥就随请求发送，留空时尝试读取公开列表。可以搜索、勾选多个模型，再点击每个已选模型旁的设置，分别调整思考方式、连接名称和容量。一起添加的模型共用本次密钥。能读取列表不代表有调用权限，网关还可能列出不支持对话或工具的模型。
 - **手动添加。** 网关不提供列表或使用自定义别名时，可以直接填写。已有连接可点「按此配置新增」，重新提供密钥。同一标识要保留多个配置时，在「连接名称和容量」中指定新名称。
 - **自动匹配思考方式。** 未指定思考方式时，自定义模型按标识最后一段匹配。比如 `demo-lab/deepseek-v4.1-flash` 提供关闭、轻度、高、Max，`codex/gpt-6.3-astra` 提供轻度、中、高、极高、Max。保留手动选择。未识别时不发思考参数。
@@ -135,7 +135,7 @@ npm start -- --workspace "$(mktemp -d)" --read-only --single-workspace
 | --- | --- |
 | `TREES_BASE_URL`、`TREES_MODEL`、`TREES_API_KEY` | 需要密钥时三项一同提供。地址只写到服务根目录时，命令行入口自动补 `/v1`。模型名使用服务实际接收的标识 |
 | `TREES_REASONING` | 省略时自动匹配。`default` 不发思考参数。`effort` 对应三档，`effort-4` 对应四档，`effort-5` 对应五档（`low`、`medium`、`high`、`xhigh`、`max`），`deepseek` 对应 Flash，`deepseek-pro` 对应 Pro，`toggle` 和 `qwen` 分别按 `thinking.type` 和 `enable_thinking` 开关。填写前核对网关实际支持的参数 |
-| `TREES_LOCAL_NO_KEY` | 设为 `1` 时只允许本机回环服务，同时不要设置 `TREES_API_KEY` |
+| `TREES_LOCAL_NO_KEY` | 设为 `1` 时使用免密连接，同时不要设置 `TREES_API_KEY` |
 | `TREES_MODEL_ID`、`TREES_PROVIDER` | 可选的连接标识和服务商显示名。连接标识默认取模型名。给已保存的自定义连接补密钥时，连接标识、地址、模型和协议须一致 |
 | `TREES_CONTEXT_WINDOW`、`TREES_OUTPUT_TOKENS` | 上下文窗口和输出预留量，后者默认 4096。窗口未知时不能据此提前判断模型是否放得下 |
 | `TREES_BATCH_BYTES` | 可选的单批消息字节上限，计入正文的 UTF-8 字节数和附件的原始字节数。超限时可按提示分批接收。队首 Agent 消息的正文可按引用接收时，附件仍会一并交付。仅含附件或附件本身超限时，消息留在队列中 |
@@ -173,7 +173,7 @@ Trees 可以作为 [MCP 客户端](https://modelcontextprotocol.io/)使用外部
 | 连接方式 | 核对内容 |
 | --- | --- |
 | 本地进程（`stdio`） | 项目须允许命令。程序填名称或绝对路径，如 `node`，每个参数单独一行，如已审阅的脚本绝对路径。默认使用临时工作目录，可指定工作目录。Windows 上使用 `npx` 时，首次准备依赖可能需要联网，可取消。 |
-| Streamable HTTP | 使用服务给出的 HTTPS 地址，或上例中的本机回环地址。服务可返回 JSON 或 SSE 流。地址不能带用户信息、查询或片段，连接不跟随重定向。 |
+| Streamable HTTP | 使用服务给出的 HTTP 或 HTTPS 地址，端口和查询参数不限，但不能把凭据写进地址。服务可返回 JSON 或 SSE 流。片段不会发送，连接不跟随重定向。 |
 | 旧式 HTTP+SSE | 仅当服务明确要求旧式双端点传输时选择。连接失败不会自动改用旧式传输。 |
 
 **测试和启用本地服务都会以你的系统权限启动程序。** 即使你还没有批准工具调用，程序也能访问文件和网络。只使用信任的程序、地址和软件包。Trees 在项目外用明文保存定义。请勿把密钥放进名称、地址、程序、参数或普通字段。Trees 拒绝常见凭据选项，但无法识别所有密钥。

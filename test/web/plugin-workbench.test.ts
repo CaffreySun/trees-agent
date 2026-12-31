@@ -4,7 +4,7 @@ import { bench, branchHeading, button, click } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 import { dialog, inDialog, message, settings, usePlugin } from './plugin-ui.ts'
 
-test('第十一条分支也有独立标记和操作，折叠后仍可查找，预览保留原分支与草稿', async (t) => {
+test('全部分支都有独立标记和操作，折叠后仍可查找，预览保留原分支与草稿', async (t) => {
   const { app, home, window } = await bench(t, undefined, { projectAccess: 'trusted' })
   const session = await app.sessions.create({ name: '检查' })
   const first = session.initialBranchId
@@ -30,7 +30,7 @@ test('第十一条分支也有独立标记和操作，折叠后仍可查找，�
   await badge.hover()
   await badge.focus()
   assert.equal(await badge.getAttribute('title'), '汇总 · review.mjs · 11项 · 包含隐藏分支')
-  assert.equal(await button(page, '起始分支').count(), 0)
+  assert.equal(await button(page, '起始分支').count(), 1)
   await click(page, '折叠会话「检查」的分支')
   await badge.waitFor()
   await click(page, '检查 的更多操作')

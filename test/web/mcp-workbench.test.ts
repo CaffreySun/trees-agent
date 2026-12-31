@@ -594,14 +594,14 @@ test('无效的旧配置允许重新填写、移除或导入替换，导出不�
   const { window, home, app } = await bench(t, undefined, { projectAccess: 'trusted' })
   const file = join(home, '.trees', 'mcp-global.json')
   const secret = 'synthetic-hidden-value'
-  const command = 'hidden-legacy-command'
+  const command = 'hidden legacy command'
   const flags = ['--private-key', '--secret-access-key', '--secret-key', '--access-key', '--passwd']
   const legacy = flags.map((flag, i) => ({
     id: randomUUID(),
     config: {
       name: '旧资料 ' + (i + 1),
       transport: 'stdio',
-      command: './' + command,
+      command,
       args: [flag, secret],
     },
   }))

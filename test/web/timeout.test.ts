@@ -26,6 +26,13 @@ const allow = '同意只修改 policy.mjs，完成后复测。'
 const done = '运行了 5 个检查，均已通过。'
 
 test('超时排查 · 人工从工作台分工，共享执行中止隔离，忙时收摘要，核对后授权修改与真实复测', async (t) => {
+  // Commands inherit the user's full environment, so the outer runner's
+  // NODE_TEST_CONTEXT would make the workspace's `node --test` skip its files.
+  const context = process.env.NODE_TEST_CONTEXT
+  delete process.env.NODE_TEST_CONTEXT
+  t.after(() => {
+    if (context !== undefined) process.env.NODE_TEST_CONTEXT = context
+  })
   const sample = timeoutProject(t, 'manual')
   const log = Promise.withResolvers<void>(),
     wait = Promise.withResolvers<void>(),

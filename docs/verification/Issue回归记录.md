@@ -220,3 +220,38 @@ TMPDIR=/private/tmp npm run verify:fix -- 6ff68cf fix/trust-file-access test/int
 ```
 
 其余数据目录（含子目录）符号链接和插件包链接用例在旧版会在打开或导入阶段直接抛出 `unsafe_data_directory`、`outside_workspace` 或 `invalid_plugin_package_source`（不是断言失败），候选上均通过。候选分支验证：`TMPDIR=/private/tmp npm run check`（业务 135 项、workflow 6 项及类型、lint、设置检查）、`TMPDIR=/private/tmp npm run test:integration`（358 项，357 项通过，1 项 Handsight 未配置 `TREES_HANDSIGHT_TEST_ENTRY` 跳过）、`npm run test:service`（39 项）、`TMPDIR=/private/tmp npm run test:package`（13 项）和 `npm run test:design`（8 项及协议、覆盖检查）通过。
+
+## 参考窗口与自动压缩
+
+[#21](https://github.com/CaffreySun/trees-agent/issues/21) 的旧版对照基线是 `1fe7bd1`，候选是 `e8c3bb8`（实现与测试提交 `67851d8`，随后仅补指南文档并 amend）。2027 年 1 月 1 日在 macOS（Darwin 25.6.0 arm64）、Node.js 24.14.0 上用临时项目和合成模型响应复查，没有连接真实模型或网关，也未在 Windows 上运行。
+
+旧版对未填写上下文窗口、但模型名匹配本地同名预设的自定义模型（如 `org/gpt-4o`、`demo-lab/deepseek-v4.1-flash`）只在界面用 `windowReference` 显示占用，`contextUsage` 仍返回 `window: undefined`，容量判断、90% 自动省略、自动摘要压缩和超限暂停都不生效。修复后 `resolveModel` 另返回用于容量估算的有效 `window`：预设有内置窗口，自定义优先已配置窗口，未配置时借用本地同名预设的参考窗口；Pi 的测量和请求前检查使用它。流式请求模型仍保留 `contextWindow: 0`，公开连接仍保持 `contextWindow: undefined` 与 `windowReference`，参考提示继续显示且不伪装成用户配置；发给服务商的请求字段、工具和重试规则不变。未匹配到参考窗口时仍显示未知百分比，不做压缩或超限判断。
+
+macOS 上 `TMPDIR` 默认指向 `/tmp`，栈中的实际路径为 `/private/tmp`；对照脚本要求两者一致，否则会误报「unexpected error」。运行对照和完整工作台检查前把 `TMPDIR` 设为实际目录（如 `TMPDIR=/private/tmp`）。这一现象在未改动的 `main`（`1fe7bd1`）上同样出现，与本次改动无关。
+
+```sh
+TMPDIR=/private/tmp npm run verify:fix -- 1fe7bd1 e8c3bb8 test/integration/sdk.test.ts:43 "网关前缀后的完整模型名借用参考窗口估算容量，配置状态和参考来源保持区分"
+TMPDIR=/private/tmp npm run verify:fix -- 1fe7bd1 e8c3bb8 test/integration/sdk.test.ts:84 "未填写窗口但匹配参考窗口时，自动省略较早的工具结果腾出请求空间"
+TMPDIR=/private/tmp npm run verify:fix -- 1fe7bd1 e8c3bb8 test/integration/sdk.test.ts:107 "未填写窗口但匹配参考窗口时，接近上限仍会先自动摘要压缩再推进请求"
+TMPDIR=/private/tmp npm run verify:fix -- 1fe7bd1 e8c3bb8 test/integration/sdk.test.ts:131 "未填写窗口但匹配参考窗口时，估算超限按现有规则暂停分支且不照常发送请求"
+```
+
+四条命令在基线 `1fe7bd1` 均停在指定行的断言，在候选 `e8c3bb8` 均通过：
+
+- 第 43 行：旧版 `contextUsage.window` 为 `undefined`（期望 `1048576`）；修复后引用窗口用于估算，`reserve` 仍为连接配置的输出预留，已配置窗口连接返回自己的值，未匹配的模型仍为 `undefined`，公开连接 `contextWindow` 仍为空。
+- 第 84 行：旧版没有按参考窗口腾空间，5 页已确认工具结果都不会被省略（第 84 行 `omitted` 为 `undefined`）；修复后较早结果被省略为回查提示，请求中带 `Successful result omitted`，模型仍收到全部 5 次读取和最终答复。
+- 第 107 行：旧版不触发自动摘要，`replacements` 没有 `automatic` 条目，第二条大消息直接发出；修复后先生成摘要（不带工具的独立请求）再以摘要继续，`packets` 从 1 变为 3。
+- 第 131 行：旧版不按参考窗口拦截，分支没有暂停（`stopped` 为 `undefined`），还向测试服务商发送了 300,000 字符的消息并收到回复；修复后按现有超限规则暂停为 `queue_overflow`，保留 1 条排队消息和 `overflow.limit`，请求数为 0。
+- 同一文件新增守卫用例「匹配不到参考窗口时不压缩也不按未知窗口判为超限」：未匹配模型发送 300,000 字符后仍照常请求一次、分支未暂停、`contextUsage.window` 为 `undefined`、没有替换记录。
+
+工作台回归在[交互测试](../../test/web/interaction.test.ts)的「已有网关显示参考窗口，可在输入框旁校准，保留草稿且不请求模型」中核对：未配置窗口的 `demo-lab/deepseek-v4.1-flash` 显示参考 OpenRouter 与 `1,048,576 tokens`，不出现「窗口大小未知」，草稿保留且不请求模型；在用量菜单填入 `64000` 后显示配置窗口并去掉参考提示。
+
+验证范围与结果：
+
+- `TMPDIR=/private/tmp npm run verify:fix -- 1fe7bd1 e8c3bb8 …`：上述四条均输出 `RED: expected assertion failed` 和 `GREEN: same test passed`。
+- `TMPDIR=/private/tmp npm run check`（`e8c3bb8`）：类型检查、Biome（0 错误，11 条既有警告）、业务 136 项、设置作用范围检查和 workflow 6 项通过。
+- `TMPDIR=/private/tmp npm run test:web`（实现提交 `67851d8`）：包含类型检查与构建，工作台 256 项中 254 项通过，2 项按环境条件跳过，0 项失败。`e8c3bb8` 仅改动指南文档，其后重新运行了 `check` 和 `test:design`。
+- `npm run test:integration`（`67851d8`）：378 项中 376 项通过，2 项按环境条件跳过，0 项失败。
+- `npm run test:service`（`67851d8`）：39 项通过。
+- `npm run test:design`（`e8c3bb8`）：设计实验 8 项、协议检查和验收对照通过；验收摘要已随产品需求文档第六章改动重算，20 + 46 + 7 + 36 项与 43 个子项仍各映射一次。
+- 未运行需要真实模型的 `test:model` 和 `test:model:web`；参考窗口仍是本地预设的估算值，未验证真实网关实际支持的窗口、真实模型对压缩后摘要的理解，或服务商在参考窗口之外另行拒绝超限时的实际返回（沿用现有 `provider_context_limit` 规则与检查）。未在 Windows、其他 Node 版本或实体手机窄屏中复查。

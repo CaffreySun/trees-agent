@@ -245,7 +245,7 @@ test('全局只读取本数据目录的既有定义，隔离旧明文凭据，�
   const unsafe = {
     name: 'legacy',
     transport: 'stdio',
-    command: './private',
+    command: 'private command',
     args: ['--token', 'synthetic'],
   }
   const original = JSON.stringify([{ id, config: unsafe }])

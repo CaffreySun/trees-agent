@@ -592,7 +592,7 @@ test('直接请求 MCP 接口可以原样保存凭据参数和普通参数，重
     const saved = await save(args, process.execPath, name)
     assert.deepEqual(saved.servers.find((item: { name: string }) => item.name === name)?.args, args)
   }
-  assert.deepEqual(await save([], './bad-command', 'bad-command'), {
+  assert.deepEqual(await save([], 'bad command', 'bad-command'), {
     code: 'invalid_mcp_config',
   })
   const args = [

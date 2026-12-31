@@ -2,10 +2,10 @@ import type { Message } from '../types.ts'
 
 const en = {
   'mcp.tab': 'MCP',
-  'mcp.invalidHeader': 'Invalid or reserved header. Use the Bearer token setting for Authorization.',
+  'mcp.invalidHeader': 'Invalid or reserved header name.',
   'mcp.invalidEnv': 'Enter a valid environment variable name.',
   'mcp.batchLimit': 'Select up to 16 definitions at a time.',
-  'mcp.invalidCwd': 'Enter an absolute directory path or leave it blank.',
+  'mcp.invalidCwd': 'Enter a directory path or leave it blank.',
   'mcp.npxArgs':
     'Enter one npm package, such as @playwright/mcp@latest. Put each additional argument on its own line.',
   'mcp.oauthPending': 'Waiting for approval…',
@@ -115,12 +115,9 @@ const en = {
   'mcp.confirmScope': 'I’ve reviewed which definition will apply',
   'mcp.repair': 'Correct definition',
   'mcp.editTitle': 'Edit MCP server',
-  'mcp.invalidDefinition': 'Re-enter this legacy configuration',
-  'mcp.isolated':
-    'This older configuration may contain plaintext credentials. Trees has isolated it. Re-enter or remove it and rotate any credentials that may have been exposed.',
+  'mcp.invalidDefinition': 'Invalid configuration. Re-enter it.',
+  'mcp.isolated': 'This saved configuration is not valid. Re-enter or remove it.',
   'mcp.reenter': 'Re-enter configuration',
-  'mcp.blockedReplace':
-    'Import cannot replace an isolated configuration. Change the incoming name or re-enter the old configuration first.',
   'mcp.apply': 'Apply changes',
   'mcp.save': 'Save changes',
   'mcp.localOptions': 'Working directory and environment',
@@ -241,10 +238,10 @@ const en = {
 
 const zhCN: Record<keyof typeof en, Message> = {
   'mcp.tab': 'MCP',
-  'mcp.invalidHeader': '请求头名称无效或已保留。请在 Bearer 令牌处设置 Authorization。',
+  'mcp.invalidHeader': '请求头名称无效或为传输保留项。',
   'mcp.invalidEnv': '请填写合法的环境变量名。',
   'mcp.batchLimit': '每次最多导入 16 项。',
-  'mcp.invalidCwd': '请填写工作目录的绝对路径，或留空。',
+  'mcp.invalidCwd': '请填写工作目录路径，或留空。',
   'mcp.npxArgs': '请填写一个 npm 包名，例如 @playwright/mcp@latest。其他参数每行一个。',
   'mcp.oauthPending': '等待授权…',
   'mcp.decision': '{decision} · 当时的策略为「{policy}」',
@@ -343,10 +340,9 @@ const zhCN: Record<keyof typeof en, Message> = {
   'mcp.confirmScope': '我已核对同名服务的生效范围',
   'mcp.repair': '修正配置',
   'mcp.editTitle': '编辑 MCP 服务',
-  'mcp.invalidDefinition': '旧配置待重新填写',
-  'mcp.isolated': '旧配置可能含有明文凭据，已隔离。请重新填写或移除，并更换可能已泄露的凭据。',
+  'mcp.invalidDefinition': '配置格式无效，请重新填写',
+  'mcp.isolated': '这条已保存的配置格式无效，请重新填写或移除。',
   'mcp.reenter': '重新填写',
-  'mcp.blockedReplace': '导入不能替换已隔离的配置。请修改导入项名称，或先重新填写旧配置。',
   'mcp.apply': '应用修正',
   'mcp.save': '保存更改',
   'mcp.localOptions': '工作目录与环境变量',

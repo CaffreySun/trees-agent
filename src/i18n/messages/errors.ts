@@ -132,8 +132,7 @@ const en = {
   'error.mcp_secret_required':
     'Supply the required credentials and check that referenced environment variables exist.',
   'error.mcp_locked': 'Credentials are locked. Check your passphrase.',
-  'error.mcp_storage_unavailable':
-    'Secure credential storage is unavailable. Trees will never save credentials in plain text.',
+  'error.mcp_storage_unavailable': 'MCP credential storage is unavailable. Check the data directory.',
   'error.mcp_oauth_failed':
     'OAuth authorization failed. Check the issuer, client details and callback settings.',
   'error.mcp_unsupported_content': 'Binary files and this content format cannot be previewed.',
@@ -323,7 +322,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.stale_mcp': '服务、配置或权限已变更。请刷新后重新核对。',
   'error.mcp_secret_required': '请补充凭据，并检查引用的环境变量是否存在。',
   'error.mcp_locked': '凭据已锁定，请检查解锁口令。',
-  'error.mcp_storage_unavailable': '无法安全保存或读取凭据。Trees 不会用明文保存。',
+  'error.mcp_storage_unavailable': '无法读写本机 MCP 凭据存储，请检查数据目录。',
   'error.mcp_oauth_failed': 'OAuth 授权失败。请核对授权方、客户端信息和回调设置。',
   'error.mcp_unsupported_content': '无法预览二进制文件或此格式的内容。',
   'error.mcp_invalid_arguments': '请检查模板参数，填写所有必填项。',

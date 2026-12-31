@@ -74,15 +74,12 @@ test('临时 Bearer 和请求头仅交给确认的 HTTP 目标，缺失引用和
   )
   for (const name of [
     'Host',
-    'authorization',
-    'Cookie',
     'McP-Name',
     'Mcp-Session-Id',
     'MCP-Param-Doc',
     'content-length',
-    'origin',
-    'Proxy-Authorization',
-    'X-Forwarded-For',
+    'Content-Type',
+    'Transfer-Encoding',
   ]) {
     assert.throws(
       () => new HttpTransport(target.url, { headers: { [name]: 'unexpected' } }),
@@ -98,6 +95,47 @@ test('临时 Bearer 和请求头仅交给确认的 HTTP 目标，缺失引用和
     fails('invalid_mcp_config'),
   )
   assert.equal(log.length, 1)
+})
+
+test('用户自写的认证和代理请求头原样转发，Bearer 令牌接受任意非控制字符', async (t) => {
+  const { target, log } = await endpoint(t, (r, res) => {
+    json(res, reply(r, { tools: [] }))
+    return true
+  })
+  const address = new URL(target.url)
+  address.username = 'url-user'
+  address.password = 'url-pass'
+  const client = new HttpTransport(address.href, {
+    token: 'ignored-when-header-is-set',
+    headers: {
+      Authorization: 'Basic dXNlcjpwYXNz',
+      Cookie: 'session=synthetic',
+      Origin: 'https://example.org',
+      'X-Forwarded-For': '203.0.113.9',
+    },
+  })
+  t.after(() => client.close())
+  const first = Promise.withResolvers<unknown>()
+  client.onmessage = (message) => first.resolve(message)
+  await client.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+  await first.promise
+  assert.equal(log[0].headers.authorization, 'Basic dXNlcjpwYXNz')
+  assert.equal(log[0].headers.cookie, 'session=synthetic')
+  assert.equal(log[0].headers.origin, 'https://example.org')
+  assert.equal(log[0].headers['x-forwarded-for'], '203.0.113.9')
+  const custom = 'tok:en!/with+chars='
+  const bearer = new HttpTransport(target.url, custom)
+  t.after(() => bearer.close())
+  const second = Promise.withResolvers<unknown>()
+  bearer.onmessage = (message) => second.resolve(message)
+  await bearer.send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+  await second.promise
+  assert.equal(log[1].headers.authorization, 'Bearer ' + custom)
+  assert.throws(() => new HttpTransport(target.url, { token: 'bad\r\ntoken' }), fails('mcp_auth_failed'))
+  assert.throws(
+    () => new HttpTransport(target.url, { token: 'bad\u0000token' }),
+    fails('mcp_auth_failed'),
+  )
 })
 
 test('只在确认后解析指定环境变量，检查 HTTP 和 stdio 的敏感值及嵌套键', async (t) => {

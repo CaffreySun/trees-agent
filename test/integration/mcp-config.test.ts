@@ -241,7 +241,6 @@ test('无效字段和未解析变量不进入预览，凭据字面量照常导�
     { command: 'node', args: [`\${workspaceFolder}/server.js`] },
     { command: 'node', cwd: `\${HOME}/${privateValue}` },
     { command: 'node', env: { NORMAL: '${ID:-' + privateValue + '}' } },
-    { url: remote.url, headers: { Authorization: 'Basic ' + privateValue } },
     { url: remote.url, headers: { 'X-Space': 'safe\r\nX-Token: ' + privateValue } },
     { url: remote.url, headers: { 'X-A': '1', 'x-a': '2' } },
     { url: remote.url, command: 'node' },
@@ -264,6 +263,20 @@ test('无效字段和未解析变量不进入预览，凭据字面量照常导�
     args: ['--token', privateValue, '--header', 'Cookie: ' + privateValue],
     cwd: `/tmp/${privateValue}`,
   })
+  const custom = only({
+    url: remote.url,
+    headers: { Authorization: 'Basic ' + privateValue, 'X-Custom': 'Token ' + privateValue },
+  })
+  assert.deepEqual(structuredClone(custom.config), {
+    name: 'demo',
+    transport: 'http',
+    url: remote.url,
+    headers: {
+      Authorization: literal('Basic ' + privateValue),
+      'X-Custom': literal('Token ' + privateValue),
+    },
+  })
+  assert.deepEqual(custom.issues, [])
   const saved = only({
     url: 'https://' + privateValue + '@example.org/mcp?token=' + privateValue,
     headers: { Authorization: 'Bearer ' + privateValue, 'X-Token': privateValue },
@@ -273,8 +286,10 @@ test('无效字段和未解析变量不进入预览，凭据字面量照常导�
     name: 'demo',
     transport: 'http',
     url: 'https://' + privateValue + '@example.org/mcp?token=' + privateValue,
-    bearer: literal(privateValue),
-    headers: { 'X-Token': literal(privateValue) },
+    headers: {
+      Authorization: literal('Bearer ' + privateValue),
+      'X-Token': literal(privateValue),
+    },
   })
   assert.ok(JSON.stringify(saved).includes(privateValue))
   for (const format of ['claude', 'vscode', 'codex'] as const) {
@@ -329,21 +344,39 @@ test('Context7 下划线头原样保留明文或变量名，三种格式均可�
   }
 })
 
-test('保留 HTTP 头在预览时拒绝，不能作为秘密槽绕过校验', () => {
+test('传输保留头在预览时拒绝，用户自写的认证与代理头原样保留', () => {
   for (const name of [
-    'Cookie',
-    'vIa',
-    'Access-Control-Allow-Origin',
-    'access-control-request-headers',
+    'Host',
+    'Content-Length',
+    'Content-Type',
+    'Transfer-Encoding',
+    'Content_Length',
     'MCP-Param-ID',
-    'Last-Event-ID',
-    'Set-Cookie',
+    'Mcp-Session-Id',
+    'Mcp-Name',
   ]) {
     const item = only({ type: 'http', url: remote.url, headers: { [name]: privateValue } })
     assert.equal(item.config, undefined, name)
     assert.ok(item.issues.some((i) => i.code === 'invalid'))
     assert.ok(!JSON.stringify(item).includes(privateValue))
   }
+  const headers = {
+    Cookie: privateValue,
+    Authorization: 'Basic ' + privateValue,
+    Origin: 'https://example.org',
+    'X-Forwarded-For': privateValue,
+    'Sec-WebSocket-Protocol': 'mcp',
+    'Last-Event-ID': privateValue,
+  }
+  const item = only({ type: 'http', url: remote.url, headers })
+  assert.ok(item.config)
+  assert.deepEqual(structuredClone(item.config), {
+    name: 'demo',
+    transport: 'http',
+    url: remote.url,
+    headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, literal(v)])),
+  })
+  assert.deepEqual(item.issues, [])
 })
 
 test('输入内同名、规范等价和同键覆盖均不自动取最后一项', () => {

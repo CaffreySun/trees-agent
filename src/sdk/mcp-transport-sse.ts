@@ -75,7 +75,7 @@ export class SseTransport extends McpTransport {
       const response = await requestOnce(
         this.url,
         'GET',
-        { ...fields, Accept: 'text/event-stream' },
+        { Accept: 'text/event-stream', ...fields },
         signal,
       )
       try {
@@ -175,7 +175,7 @@ export class SseTransport extends McpTransport {
     ])
     try {
       const fields = await this.auth.headers(signal)
-      const headers: Record<string, string> = { ...fields, 'Content-Type': 'application/json' }
+      const headers: Record<string, string> = { 'Content-Type': 'application/json', ...fields }
       if (this.version) headers['MCP-Protocol-Version'] = this.version
       this.auth.verify(signal)
       const response = await requestOnce(this.post, 'POST', headers, signal, body)

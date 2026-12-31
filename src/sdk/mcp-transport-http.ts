@@ -128,7 +128,7 @@ export class HttpTransport extends McpTransport {
       const body = encode(message)
       const fields = await this.auth.headers(signal)
       this.auth.verify(signal)
-      response = await requestOnce(this.url, 'POST', { ...fields, ...headers }, signal, body)
+      response = await requestOnce(this.url, 'POST', { ...headers, ...fields }, signal, body)
       const status = response.statusCode ?? 0
       if (status === 404 && this.session) {
         this.lost()
@@ -168,7 +168,7 @@ export class HttpTransport extends McpTransport {
         const signal = AbortSignal.timeout(1000)
         const fields = await this.auth.headers(signal)
         this.auth.verify(signal)
-        ;(await requestOnce(this.url, 'DELETE', { ...fields, ...this.headers() }, signal)).destroy()
+        ;(await requestOnce(this.url, 'DELETE', { ...this.headers(), ...fields }, signal)).destroy()
       }
     } finally {
       this.auth.clear()

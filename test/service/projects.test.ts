@@ -1016,7 +1016,7 @@ test('MCP 三种格式原样保留凭据字面量，Context7 请求头只在连�
   assert.deepEqual(config.headers, { CONTEXT7_API_KEY: { kind: 'literal', value: secret } })
   assert.ok(JSON.stringify(item).includes(secret))
   assert.equal((await call('mcp/preview', { scope, text }, { id: space.id })).status, 409)
-  for (const key of ['MCP_Session_Id', 'X_Forwarded_Host', 'Last_Event_Id']) {
+  for (const key of ['MCP_Session_Id', 'Content_Length', 'Host']) {
     const headers = { [key]: { kind: 'secret' } }
     assert.deepEqual(
       await post('mcp', { kind: 'add', config: { ...config, headers }, confirmed: true }),

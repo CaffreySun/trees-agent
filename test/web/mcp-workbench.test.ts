@@ -268,8 +268,7 @@ test('本地命令预览列出参数、目录、变量来源和 npx 下载风险
   await p.getByLabel('启动参数，每行一个').fill('@playwright/mcp@latest')
   await click(p, '工作目录与环境变量')
   await p.getByRole('textbox', { name: '工作目录', exact: true }).fill('docs')
-  await p.getByRole('alert').filter({ hasText: '绝对路径' }).waitFor()
-  await p.getByRole('textbox', { name: '工作目录', exact: true }).fill('/docs')
+  assert.equal(await p.getByRole('alert').filter({ hasText: '绝对路径' }).count(), 0)
   await click(p, '添加变量')
   await p.getByLabel('变量名').fill('DOCUMENTS')
   await p.getByLabel('值的来源').selectOption('env')
@@ -294,7 +293,7 @@ test('本地命令预览列出参数、目录、变量来源和 npx 下载风险
         command: 'npx',
         transport: 'stdio',
         args: ['@playwright/mcp@latest'],
-        cwd: '/docs',
+        cwd: 'docs',
         env: { DOCUMENTS: { kind: 'env', name: 'PROJECT_DOCUMENTS' }, DOCS_TOKEN: { kind: 'secret' } },
       },
     },
@@ -354,7 +353,7 @@ test('远程编辑保留旧式 SSE、普通值和变量引用，密钥只在确�
   await p.getByLabel('Bearer 令牌').selectOption('env')
   await p.getByLabel('来源环境变量名').fill('DOCS_TOKEN')
   await click(p, '添加请求头')
-  await p.getByLabel('请求头名称').fill('MCP_SESSION_ID')
+  await p.getByLabel('请求头名称').fill('Content_Length')
   assert.ok(await button(p, '保存更改').isDisabled())
   await p.getByLabel('请求头名称').fill('CONTEXT7_API_KEY')
   assert.equal(await p.getByLabel('值的来源').locator('option[value="literal"]').isDisabled(), false)
@@ -365,7 +364,11 @@ test('远程编辑保留旧式 SSE、普通值和变量引用，密钥只在确�
   await click(p, '添加请求头')
   await p.getByLabel('请求头名称').last().fill('X-Channel')
   await p.getByLabel('值的来源').last().selectOption('literal')
-  await p.getByLabel('明文值').fill('sandbox')
+  await p.getByLabel('明文值').last().fill('sandbox')
+  await click(p, '添加请求头')
+  await p.getByLabel('请求头名称').last().fill('Authorization')
+  await p.getByLabel('值的来源').last().selectOption('literal')
+  await p.getByLabel('明文值').last().fill('Basic dXNlcjpwYXNz')
   await submit(p, '编辑 MCP 服务', '保存更改')
   const config = {
     ...remote,
@@ -374,6 +377,7 @@ test('远程编辑保留旧式 SSE、普通值和变量引用，密钥只在确�
     headers: {
       CONTEXT7_API_KEY: { kind: 'secret' },
       'X-Channel': { kind: 'literal', value: 'sandbox' },
+      Authorization: { kind: 'literal', value: 'Basic dXNlcjpwYXNz' },
     },
   }
   assert.deepEqual(changes, [{ kind: 'edit', id: 'docs', config, confirmed: true }])
@@ -585,7 +589,7 @@ test('真实导入的明文请求头原样保留，秘密槽在连接时提供�
   await noEcho(p, secret, passphrase)
 })
 
-test('隔离旧配置只允许重新填写或移除，导入替换和导出都不包含原条目', async (t) => {
+test('无效的旧配置允许重新填写、移除或导入替换，导出不包含原条目', async (t) => {
   const service = await endpoint(t)
   const { window, home, app } = await bench(t, undefined, { projectAccess: 'trusted' })
   const file = join(home, '.trees', 'mcp-global.json')
@@ -618,7 +622,7 @@ test('隔离旧配置只允许重新填写或移除，导入替换和导出都�
   const card = p.getByRole('region', { name: '旧资料 1', exact: true })
   await card.waitFor()
   assert.equal(await card.getByRole('button').count(), 2)
-  assert.equal(await p.getByText('旧配置待重新填写', { exact: true }).count(), 6)
+  assert.equal(await p.getByText('配置格式无效，请重新填写', { exact: true }).count(), 6)
   const http = p.getByRole('region', { name: 'MCP ' + unsafeName.id })
   assert.equal(await http.getByRole('button').count(), 2)
   await hidden()
@@ -645,27 +649,27 @@ test('隔离旧配置只允许重新填写或移除，导入替换和导出都�
   await p.keyboard.press('Escape')
   await click(p, '导入配置')
   const entry = { url: service.target.url }
-  const mcpServers = {
-    '旧资料 1': entry,
-    新资料: entry,
-    ...Object.fromEntries(
-      legacy.map(({ config }, i) => ['参数 ' + i, { command: config.command, args: config.args }]),
-    ),
-  }
+  const mcpServers = { '旧资料 1': entry, 新资料: entry }
   await p.getByLabel(/粘贴配置/).fill(JSON.stringify({ mcpServers }))
   await click(p, '预览')
   const modal = dialog(p, '导入配置')
-  assert.ok(await modal.getByRole('checkbox', { name: /旧资料 1/ }).isDisabled())
-  assert.equal(await modal.locator('input[type=checkbox]:disabled').count(), 6)
+  const replace = modal.getByRole('checkbox', { name: /旧资料 1/ })
+  assert.equal(await replace.isDisabled(), false)
+  assert.equal(await modal.locator('input[type=checkbox]:disabled').count(), 0)
+  await replace.check()
   await hidden()
-  assert.equal(readFileSync(file, 'utf8'), before)
-  await submit(p, '导入配置', '导入 1 项')
-  const saved = JSON.parse(readFileSync(file, 'utf8'))
-  assert.deepEqual(saved.slice(0, -1), [safe, ...legacy, unsafeName])
-  assert.equal(saved.at(-1).config.name, '新资料')
+  await submit(p, '导入配置', '导入 2 项')
+  const afterImport = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(afterImport.length, 8)
+  assert.notEqual(afterImport[1].id, legacy[0].id)
+  assert.equal(afterImport[1].config.name, '旧资料 1')
+  assert.equal(afterImport[1].config.url, service.target.url)
+  assert.deepEqual(afterImport.slice(2, 7), [legacy[1], legacy[2], legacy[3], legacy[4], unsafeName])
+  assert.equal(afterImport[7].config.name, '新资料')
   await p.setViewportSize({ width: 340, height: 740 })
   await fits(p)
-  await card.getByRole('button', { name: '重新填写' }).click()
+  const second = p.getByRole('region', { name: '旧资料 2', exact: true })
+  await second.getByRole('button', { name: '重新填写' }).click()
   const form = dialog(p, '重新填写')
   assert.equal(await form.getByLabel('服务名称').inputValue(), '')
   assert.equal(await form.locator('textarea').inputValue(), '')
@@ -680,8 +684,8 @@ test('隔离旧配置只允许重新填写或移除，导入替换和导出都�
   await hidden()
   await submit(p, '移除', '确认移除')
   const { servers } = app.mcp.view()
-  assert.ok(!servers.some((s) => s.id === legacy[0].id || s.id === unsafeName.id))
-  assert.equal(servers.filter((s) => s.invalidDefinition).length, 4)
+  assert.equal(servers.filter((s) => s.invalidDefinition).length, 3)
+  assert.ok(!servers.some((s) => s.id === legacy[1].id || s.id === unsafeName.id))
   await p.keyboard.press('Escape')
   await p.setViewportSize({ width: 1180, height: 900 })
   await settings(p)

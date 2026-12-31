@@ -153,13 +153,17 @@ function entry(name: string, row: unknown, format: McpFormat): McpImportItem {
       /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(input)
     )
       return issue('invalid', field, true)
-    if (!local && key === 'authorization') {
-      // A Codex env_http_headers.Authorization contains the whole header,
-      // not just the raw token. Never change the scheme implicitly.
+    if (!local && key === 'authorization' && !source) {
+      // Keep other schemes and literal values in the header as written. Only
+      // a Bearer placeholder becomes the bearer field, so round-tripping our
+      // own exports still restores the same definition.
       const match = /^Bearer +(.+)$/i.exec(input)
-      if (source || !match) return issue('unsupported', 'Authorization', true)
-      bearer = value(field, match[1])
-    } else fields[field] = source ? fromEnv(field, input) : value(field, input)
+      if (match && (variable.test(match[1]) || prompt.test(match[1]))) {
+        bearer = value(field, match[1])
+        return
+      }
+    }
+    fields[field] = source ? fromEnv(field, input) : value(field, input)
   }
   function addMap(field: string, input: unknown, source = false) {
     if (input === undefined) return

@@ -168,6 +168,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
   const uploads = attachmentStore(data, workspaceId, config.checkData)
   const mcp = projectMcp({
     data,
+    root: config.root,
     identity: files.identity,
     checkBranch(session, branch) {
       requireThat(

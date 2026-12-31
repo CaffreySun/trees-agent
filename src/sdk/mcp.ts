@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import type { Turn } from '../core/index.ts'
 import { fingerprint, id as newId, requireThat, TreesError } from '../core/ledger.ts'
 import type { Locale } from '../i18n/types.ts'
@@ -26,6 +26,7 @@ type Connection = {
 }
 export function projectMcp(options: {
   data: string
+  root: string
   identity: string
   readOnly: boolean
   allowShell: boolean
@@ -233,11 +234,14 @@ export function projectMcp(options: {
         }
         // Package installation has its own deadline. Discovery starts only after preparation.
         signal = controller.signal
+        // Relative directories are resolved against the project root.
+        const cwd =
+          config.cwd && !isAbsolute(config.cwd) ? resolve(options.root, config.cwd) : config.cwd
         transport = await prepareMcpStdio(
           config.command,
           config.args,
           {
-            cwd: config.cwd,
+            cwd,
             env: runtime.env,
             verify: verifyTarget,
             npmCache: npx ? join(options.data, 'mcp-npm-cache') : undefined,

@@ -81,8 +81,9 @@ function absolute(path: string) {
   return /^(?:\/(?![\\/])|[a-z]:[\\/])/i.test(path)
 }
 
+// Relative directories resolve against the project root when the server starts.
 export function mcpCwd(value: unknown): value is string {
-  return plain(value, 2048) && value.trim() === value && absolute(value)
+  return plain(value, 2048) && value.trim() === value && value.length > 0
 }
 
 function variable(key: unknown): key is string {
@@ -97,12 +98,15 @@ export function mcpEnvKey(key: string) {
 export function mcpHeaderName(key: string): boolean {
   if (!/^[a-z0-9][a-z0-9_-]{0,126}$/i.test(key) || unsafeMcpKey(key)) return false
   // Keep the original spelling on the wire, but account for intermediaries
-  // that treat an underscore as a dash when checking reserved headers.
+  // that treat an underscore as a dash when checking reserved headers. Only
+  // framing headers that would break the request and MCP protocol headers
+  // Trees sets itself stay reserved; everything else, including
+  // Authorization, Cookie and Origin, is forwarded as written.
   const name = key.replaceAll('_', '-')
   return (
-    !/^(?:authorization|accept|accept-encoding|host|connection|content-length|content-type|cookie|transfer-encoding|upgrade|te|trailer|expect|keep-alive|origin|referer|forwarded|last-event-id|set-cookie|via)$/i.test(
+    !/^(?:host|connection|content-length|content-type|transfer-encoding|upgrade|te|trailer|expect|keep-alive)$/i.test(
       name,
-    ) && !/^(?:mcp-|proxy-|sec-|access-control-|x-forwarded-)/i.test(name)
+    ) && !/^mcp-/i.test(name)
   )
 }
 
@@ -114,15 +118,24 @@ function reference(value: unknown): value is McpReference {
   )
 }
 
+function tokenText(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 8192 &&
+    value.isWellFormed() &&
+    !/[\p{Cc}\p{Cf}]/u.test(value) &&
+    !value.includes('${')
+  )
+}
+
 function bearerReference(value: unknown): value is McpReference {
   return (
     reference(value) ||
     (mcpRecord(value) &&
       only(value, ['kind', 'value']) &&
       value.kind === 'literal' &&
-      typeof value.value === 'string' &&
-      value.value.length <= 8192 &&
-      /^[\w.~+/-]+=*$/.test(value.value))
+      tokenText(value.value))
   )
 }
 

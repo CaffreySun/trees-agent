@@ -2,9 +2,15 @@ import { requireThat, TreesError } from '../core/ledger.ts'
 import { mcpHeaderName } from '../policy/mcp.ts'
 import type { McpHttpOptions } from './mcp-runtime.ts'
 
+// The token is a user-supplied Bearer token. Only reject what would break a
+// request header: control characters and lone surrogates.
 export function validToken(value: string) {
   requireThat(
-    typeof value === 'string' && value.length <= 8192 && /^[\w.~+/-]+=*$/.test(value),
+    typeof value === 'string' &&
+      value.length > 0 &&
+      value.length <= 8192 &&
+      value.isWellFormed() &&
+      !/[\p{Cc}\p{Cf}]/u.test(value),
     'mcp_auth_failed',
   )
   return value
@@ -31,6 +37,7 @@ export function httpAuth(options: McpHttpOptions = {}, basic?: string) {
   const { getToken, verify } = options
   requireThat(!(getToken && options.token !== undefined), 'invalid_mcp_config')
   const fields = validHeaders({ ...options.headers })
+  const explicit = Object.keys(fields).some((key) => key.toLowerCase() === 'authorization')
   let token = options.token === undefined ? undefined : validToken(options.token)
   return {
     async headers(signal: AbortSignal) {
@@ -46,9 +53,13 @@ export function httpAuth(options: McpHttpOptions = {}, basic?: string) {
         signal.throwIfAborted()
         verify?.()
       }
+      // User headers are forwarded as written, including their own
+      // Authorization value. Bearer and URL credentials only fill the gap.
       const headers: Record<string, string> = { ...fields }
-      if (token) headers.Authorization = 'Bearer ' + token
-      else if (basic) headers.Authorization = basic
+      if (!explicit) {
+        if (token) headers.Authorization = 'Bearer ' + token
+        else if (basic) headers.Authorization = basic
+      }
       return headers
     },
     verify(signal: AbortSignal) {

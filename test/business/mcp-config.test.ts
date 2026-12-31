@@ -24,8 +24,14 @@ test('旧配置兼容，字段结构仍严格区分本地和远程，凭据字�
     { ...http, url: http.url + '#extra' },
     { ...http, bearer: secret, legacySse: true, headers: { 'X-Space': literal, 'X-Api-Key': secret } },
     { ...http, bearer: literal },
+    { ...http, bearer: { kind: 'literal', value: 'Basic dXNlcjpwYXNz' } },
+    { ...http, bearer: { kind: 'literal', value: 'has:space !' } },
     { ...http, url: http.url + '?token=example', headers: { API_KEY: literal } },
+    { ...http, headers: { Authorization: literal, Cookie: literal, Origin: literal } },
     { ...local, cwd: 'C:\\目录 A', env: { REGION: literal, API_KEY: { kind: 'env', name: 'MCP_KEY' } } },
+    { ...local, cwd: '..' },
+    { ...local, cwd: '\\\\server\\share' },
+    { ...local, cwd: 'C:relative' },
     { ...local, args: ['--api-key', 'example', '--accessToken=demo'] },
   ])
     assert.equal(isMcpConfig(value), true)
@@ -42,7 +48,8 @@ test('旧配置兼容，字段结构仍严格区分本地和远程，凭据字�
     { ...http, env: {} },
     { ...local, headers: {} },
     { ...http, legacySse: 'true' },
-    { ...http, bearer: { kind: 'literal', value: 'has space' } },
+    { ...http, bearer: { kind: 'literal', value: 'line\r\nbreak' } },
+    { ...http, bearer: { kind: 'literal', value: '$' + '{env:NAME}' } },
     { ...http, bearer: { kind: 'secret', value: 'example' } },
     { ...http, bearer: { kind: 'env', name: 'A=bad' } },
     { ...http, url: 'file:///tmp/mcp' },
@@ -53,10 +60,7 @@ test('旧配置兼容，字段结构仍严格区分本地和远程，凭据字�
     { ...local, args: [1] },
     { ...local, command: './script' },
     { ...local, command: 'node program.js' },
-    { ...local, cwd: '..' },
-    { ...local, cwd: 'C:relative' },
-    { ...local, cwd: '/\\host\\share' },
-    { ...local, cwd: '\\\\server\\share' },
+    { ...local, cwd: ' ' },
     { ...local, cwd: '/dir\n2' },
   ])
     assert.equal(isMcpConfig(value), false)
@@ -114,23 +118,14 @@ test('环境可取任意合法变量名，头只允许受控字段，拦截大�
   for (const key of ['', 'A=B', 'prototype', 'constructor', '__proto__'])
     assert.equal(isMcpConfig({ ...local, env: { [key]: secret } }), false, key)
   for (const key of [
-    'Authorization',
     'HOST',
     'content-Length',
     'Transfer-Encoding',
     'connection',
     'Content-Type',
-    'Accept',
-    'Last-Event-ID',
     'MCP-Session-Id',
     'mcp-protocol-version',
     'mcp-param-X',
-    'Proxy-Authorization',
-    'X-Forwarded-Host',
-    'Cookie',
-    'VIA',
-    'Set-Cookie',
-    'ACCESS-Control-Allow-Origin',
     'Content_Length',
     'mcp_session_id',
     'X:bad',
@@ -139,6 +134,25 @@ test('环境可取任意合法变量名，头只允许受控字段，拦截大�
   ]) {
     assert.equal(mcpHeaderName(key), false, key)
     assert.equal(isMcpConfig({ ...http, headers: { [key]: secret } }), false, key)
+  }
+  // User-written auth and proxy headers are forwarded as-is.
+  for (const key of [
+    'Authorization',
+    'Cookie',
+    'Origin',
+    'Referer',
+    'Forwarded',
+    'X-Forwarded-Host',
+    'Sec-WebSocket-Protocol',
+    'Proxy-Authorization',
+    'Accept',
+    'Last-Event-ID',
+    'Set-Cookie',
+    'ACCESS-Control-Allow-Origin',
+    'VIA',
+  ]) {
+    assert.equal(mcpHeaderName(key), true, key)
+    assert.equal(isMcpConfig({ ...http, headers: { [key]: literal } }), true, key)
   }
   assert.equal(mcpHeaderName('CONTEXT7_API_KEY'), true)
   assert.equal(isMcpConfig({ ...http, headers: { CONTEXT7_API_KEY: secret } }), true)
@@ -155,7 +169,7 @@ test('环境可取任意合法变量名，头只允许受控字段，拦截大�
     assert.equal(isMcpConfig({ ...http, headers: { [key]: literal } }), true, key)
   for (const key of ['CONTEXT7_API_KEY', 'API_KEY', 'AccessToken', 'SECRET', 'PASSWORD'])
     assert.equal(isMcpConfig({ ...local, env: { [key]: literal } }), true, key)
-  assert.equal(isMcpConfig({ ...http, headers: { Cookie: literal } }), false)
+  assert.equal(isMcpConfig({ ...http, headers: { Host: literal } }), false)
   for (const value of [
     { ...local, env: { A: literal, a: secret } },
     { ...http, headers: { 'X-Test': secret, 'x-test': secret } },

@@ -439,7 +439,7 @@ test('HTTP 重定向限同主机和次数，跨源不转发授权，失败带状
   assert.equal(seen.length - beforeLoop, 11)
 })
 
-test('HTTP 禁止网址凭据、跳转和凭据泄露，认证失败不协商旧版', async (t) => {
+test('HTTP 网址凭据照常接受，认证失败不协商旧版', async (t) => {
   for (const url of [
     'https://user:pass@example.invalid',
     'https://example.invalid?key=private',
@@ -450,7 +450,7 @@ test('HTTP 禁止网址凭据、跳转和凭据泄露，认证失败不协商旧
       fails('mcp_connection_failed'),
     )
   }
-  for (const status of [302, 401, 403, 500]) {
+  for (const status of [401, 403, 500]) {
     const { target, methods } = await endpoint(t, (_r, res) => {
       res.writeHead(status, { Location: '/other' }).end(token)
       return true

@@ -5,7 +5,6 @@ import { fingerprint, id as newId, requireThat, TreesError } from '../core/ledge
 import type { LanguagePreference, Locale } from '../i18n/types.ts'
 import { type Access, permission } from '../policy/project-access.ts'
 import type { App } from '../sdk/index.ts'
-import { inside } from '../sdk/workspace-tools.ts'
 import { pluginRequest } from './plugins.ts'
 import {
   checkProject,
@@ -33,14 +32,13 @@ type Entry = {
   writes: number
 }
 const confirmed = z.literal(true)
-const overlap = (a: string, b: string) => inside(a, b) || inside(b, a)
 export async function manage(primary: App | undefined, open?: OpenWorkspace, host?: ProjectHost) {
   const listeners = new Set<() => void>()
   const entries = new Map<string, Entry>()
   let globalGrant = newId()
   const locked = new Set<string>()
   const failedRevocations = new Set<string>()
-  const isLocked = (root: string) => [...locked].some((item) => overlap(item, root))
+  const isLocked = (root: string) => locked.has(root)
   let closed = false,
     recentUnavailable = false,
     catalogChanged = false
@@ -132,14 +130,14 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
   if (host) {
     for (const item of host.saved.projects) {
       const { directory, identity } = item
-      if (initial && overlap(directory, initial.path.directory)) {
-        if (!attached && directory === initial.path.directory) {
+      if (initial && directory === initial.path.directory) {
+        if (!attached) {
           await attach(initial.app, initial, host.restoredInitial ? 'recorded' : 'once')
           attached = true
         }
         continue
       }
-      if ([...entries.values()].some((entry) => overlap(directory, entry.root))) continue
+      if ([...entries.values()].some((entry) => entry.root === directory)) continue
       try {
         const project = await host.create({ directory, identity }, host.restoreMode(item))
         await attach(project.app, project, 'recorded')
@@ -199,20 +197,12 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
     checkProject(path)
     const root = path.directory
     const entry = [...entries.values()].find((x) => x.root === root)
-    for (const item of entries.values()) {
-      if (item !== entry) requireThat(!overlap(root, item.root), 'overlapping_workspace')
-    }
     if (entry?.project) checkProject(entry.project.path)
     const protectedRoot = isLocked(root)
     const current = entry?.project?.access
     const mode = permission(source, current ?? (protectedRoot ? 'locked' : undefined), requested)
     const writable = mode === 'write' || mode === 'shell' || mode === 'trusted'
-    if (writable && protectedRoot) {
-      requireThat(
-        source === 'terminal' && ![...locked].some((item) => item !== root && overlap(item, root)),
-        'terminal_required',
-      )
-    }
+    if (writable && protectedRoot) requireThat(source === 'terminal', 'terminal_required')
     if (entry && mode === current) {
       const result = await describe(entry)
       if (requested === 'locked') locked.add(root)
@@ -226,8 +216,23 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
           mode === 'trusted' ||
           (mode === 'shell' && current !== 'trusted') ||
           (mode === 'write' && (current === 'read' || current === 'locked'))
-        if (upgrade) {
-          requireThat(!entry.writes && !(await entry.app.busy()), 'workspace_busy')
+        if (upgrade && entry.project) {
+          // Raising access only adds capabilities. Update the live project so a
+          // running turn keeps its current round and uses the new tools, limits
+          // and instructions from the next round; it does not need to be idle.
+          const project = entry.project
+          project.access = mode
+          project.grant = newId()
+          entry.app.setAccess({
+            readOnly: false,
+            allowShell: mode !== 'write',
+            approveCommand: mode === 'shell' ? project.approvals.ask : undefined,
+          })
+          const saveTrust = source === 'web' && requested === 'trusted'
+          remember(project, saveTrust ? 'remember' : 'once')
+          if (requested === 'locked') locked.add(root)
+          if (writable) locked.delete(root)
+          return await describe(entry)
         }
         if (current === 'trusted') {
           // Persist revocation before rebuilding the tool set, even if reopening fails.
@@ -242,7 +247,7 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
         }
         await detach(entry)
       }
-      // Rebuild the tool set. No in-flight turn can gain a new capability.
+      // Rebuild the tool set after a downgrade. No in-flight turn keeps the old capabilities.
       const project = await host.create(path, mode)
       const saveTrust = source === 'web' && requested === 'trusted'
       const added = await attach(
@@ -409,10 +414,6 @@ export async function manage(primary: App | undefined, open?: OpenWorkspace, hos
       const current = [...entries.values()].find((item) => item.root === preview.directory)
       if (!current) {
         requireThat(!isLocked(preview.directory), 'terminal_required')
-        requireThat(
-          ![...entries.values()].some((item) => overlap(item.root, preview.directory)),
-          'overlapping_workspace',
-        )
         try {
           const reuse = host.recent?.reuse(preview, directory)
           if (reuse && !failedRevocations.has(preview.directory)) return { ...preview, reuse }

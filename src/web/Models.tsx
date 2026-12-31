@@ -10,7 +10,7 @@ import {
   Server,
 } from 'lucide-react'
 import { useState } from 'react'
-import { customBaseUrl, localServices } from '../policy/local-models.ts'
+import { customBaseUrl, localServices, modelEndpoint } from '../policy/local-models.ts'
 import { defaultRetry, maxInterval, maxRetries } from '../policy/retry.ts'
 import { LocalModels, Probe } from './ConnectionChecks.tsx'
 import { describe, Fault, globalRequest } from './client.ts'
@@ -569,15 +569,17 @@ function EditConnection({
   const tr = useT()
   const { space, online, refresh } = useSettings()
   const [value, set] = useState(() => draftModel(target.model, target))
+  const [base, setBase] = useState(target.baseUrl)
   const catalog = usePresets()
   const data = profile(value, catalog.value)
+  const address = modelEndpoint(base.trim())
   const invalid = data.contextWindow !== undefined && data.contextWindow <= data.maxTokens
   const stale = space.version !== version
   return (
     <Modal
       title={tr('models.edit.title')}
       submit={tr('models.action.saveSettings')}
-      disabled={!online || invalid || stale}
+      disabled={!online || !address || invalid || stale}
       onSubmit={async () => {
         await globalRequest(
           space,
@@ -586,6 +588,7 @@ function EditConnection({
             id: target.id,
             version,
             confirmed: true,
+            baseUrl: address,
             reasoning: data.reasoning,
             maxTokens: data.maxTokens,
             contextWindow: data.contextWindow,
@@ -600,6 +603,22 @@ function EditConnection({
       <strong className="path">
         {providerLabel(target.provider)} / {target.model}
       </strong>
+      <label className="field">
+        {tr('models.custom.address')}
+        <input
+          type="url"
+          required
+          autoComplete="off"
+          value={base}
+          placeholder="https://example.com/v1"
+          onChange={(e) => setBase(e.target.value)}
+        />
+      </label>
+      {!address && (
+        <small role="alert" className="negative">
+          {tr('models.custom.invalidUrl')}
+        </small>
+      )}
       <ModelOptions
         value={value}
         set={set}
@@ -867,11 +886,11 @@ export function Models() {
                       ...(m.maxBatchBytes ? [tr('models.list.batch', { bytes: m.maxBatchBytes })] : []),
                       tr('models.list.thinking', {
                         thinking:
-                          m.preset || m.protocol
-                            ? m.preset || m.reasoning
-                              ? levelList(m.levels)
-                              : tr('models.mode.auto', { mode: levelList(m.levels) })
-                            : tr('models.mode.serviceDefault'),
+                          m.reasoning === 'default' || (!m.preset && !m.protocol)
+                            ? tr('models.mode.serviceDefault')
+                            : m.protocol && !m.reasoning
+                              ? tr('models.mode.auto', { mode: levelList(m.levels) })
+                              : levelList(m.levels),
                       }),
                     ].join(' · ')}
                   </p>

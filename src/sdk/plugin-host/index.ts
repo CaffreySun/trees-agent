@@ -439,6 +439,7 @@ export function openProjectPlugins(options: ProjectOptions) {
       started ??= restore()
       return started
     },
+    restore,
     view,
     change,
     asset(instance: string, path: string) {

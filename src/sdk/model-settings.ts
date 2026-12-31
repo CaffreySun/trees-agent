@@ -13,7 +13,7 @@ type PublicProfile = Omit<Profile, 'apiKey' | 'credentialRef'>
 export type ModelEdit = Pick<
   Profile,
   'id' | 'reasoning' | 'maxTokens' | 'contextWindow' | 'maxBatchBytes'
-> & { version: string }
+> & { baseUrl?: string; version: string }
 export interface CustomConnectionsRequest {
   version: string
   provider: string
@@ -115,7 +115,7 @@ export async function loadModels(saved: unknown, options: Omit<Configuration, 'w
         available: !!m.apiKey || !!(m.keyless && options.trusted),
         origin: new URL(m.baseUrl).origin,
         temporary: temporary.has(key),
-        editable: !m.preset && !supplied.has(key),
+        editable: !supplied.has(key),
         levels,
         protocol,
         recommended,
@@ -145,12 +145,19 @@ export async function loadModels(saved: unknown, options: Omit<Configuration, 'w
     for (const k of keys) models.set(k, { ...connection(k), apiKey: value })
   }
   function edit(input: ModelEdit, save: (before: PublicProfile, after: PublicProfile) => void) {
-    const { id, reasoning, maxTokens, contextWindow, maxBatchBytes } = input
+    const { id, reasoning, maxTokens, contextWindow, maxBatchBytes, baseUrl } = input
     const current = connection(id)
     const group = groups.get(id)
-    requireThat(group && !current.preset && !supplied.has(id), 'invalid_connection')
+    requireThat(group && !supplied.has(id), 'invalid_connection')
     const before = describe({ id, ...current })
-    const after = { ...before, reasoning, maxTokens, contextWindow, maxBatchBytes }
+    const after = {
+      ...before,
+      ...(baseUrl !== undefined && { baseUrl: endpoint(baseUrl) }),
+      reasoning,
+      maxTokens,
+      contextWindow,
+      maxBatchBytes,
+    }
     validateProfile(after)
     resolveModel(after)
     if (!temporary.has(id)) save(before, after)
@@ -191,7 +198,6 @@ export async function loadModels(saved: unknown, options: Omit<Configuration, 'w
       requireThat(
         key === undefined &&
           known.preset === preset.id &&
-          known.baseUrl === preset.baseUrl &&
           temporary.has(input.existing) !== input.remember,
         'invalid_preset',
       )

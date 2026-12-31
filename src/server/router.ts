@@ -146,7 +146,9 @@ export function settingsRequest(
   }
   if (p === '/v1/connections/model' && method === 'PUT') {
     const args = parse(
-      customModel.omit({ model: true }).extend({ version: key, confirmed: z.literal(true) }),
+      customModel
+        .omit({ model: true })
+        .extend({ version: key, confirmed: z.literal(true), baseUrl: z.url().optional() }),
       body,
     )
     return settings.editModel(args)

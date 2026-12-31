@@ -64,13 +64,14 @@ for (const action of ['write', 'edit']) {
     const before = attributes()
     if (mac) assert.match(JSON.stringify(before), /deny execute/)
     const branch = workspaceTools(root, { allowShell: false }).forBranch('a')
-    await branch.read.execute('read', { path })
     if (action === 'write') await branch.write.execute('write', { path, content: 'xy' })
-    else
+    else {
+      await branch.read.execute('read', { path })
       await branch.edit.execute('edit', {
         path,
         edits: [{ oldText: 'initial contents', newText: 'xy' }],
       })
+    }
     assert.equal(fs.readFileSync(target, 'utf8'), 'xy')
     assert.equal(fs.statSync(target).mode & 0o777, 0o754)
     assert.deepEqual(attributes(), before)

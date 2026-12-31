@@ -60,12 +60,16 @@ test('直接修改自定义模型，不影响同组密钥、默认模型、其�
     reasoning: 'default' as const,
     maxTokens: 8000,
     contextWindow: 32000,
+    baseUrl: 'http://127.0.0.1:4321/v1/',
   }
   await app.settings.editModel(change)
   const after = await app.workspace()
   const [first, second] = after.connections
   assert.ok(first.available && second.available && first.shared === 2 && first.group === second.group)
   assert.equal(first.model, flash)
+  assert.equal(first.baseUrl, 'http://127.0.0.1:4321/v1')
+  assert.equal(second.baseUrl, 'http://127.0.0.1:1234/v1')
+  assert.notEqual(first.modelTarget, before.connections[0].modelTarget)
   assert.equal(first.contextWindow, 32000)
   assert.deepEqual(first.levels, [])
   assert.deepEqual(second, before.connections[1])
@@ -80,11 +84,53 @@ test('直接修改自定义模型，不影响同组密钥、默认模型、其�
   await app.close()
   app = await open()
   const reopened = await app.workspace()
+  assert.equal(reopened.connections[0].baseUrl, 'http://127.0.0.1:4321/v1')
+  assert.equal(reopened.connections[0].shared, 2)
   assert.deepEqual(reopened.connections[0].levels, [])
   assert.equal(reopened.connections[0].available, true)
   assert.equal((await (await app.sessions.open(session.id)).snapshot()).branches[0].model, 'flash')
   await app.settings.editModel({ ...change, version: reopened.version, reasoning: undefined })
   assert.deepEqual((await app.workspace()).connections[0].levels, ['off', 'low', 'high', 'max'])
+})
+
+test('自定义连接修改服务地址后保留密钥，下一次请求使用新地址', async (t) => {
+  const requests: { url: string; auth: string | null }[] = []
+  const options = { ...env(t), connections: [] }
+  const app = await openTrees({
+    ...options,
+    fetch: async (url, init) => {
+      requests.push({ url: String(url), auth: new Headers(init?.headers).get('authorization') })
+      return frames('完成')
+    },
+  })
+  t.after(() => app.close())
+  const added = await app.settings.addConnection(
+    {
+      id: 'custom',
+      provider: 'DemoGW',
+      model: 'alias',
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      apiKey: 'sk-custom-test',
+      maxTokens: 4096,
+    },
+    true,
+  )
+  assert.equal(added.connections[0].available, true)
+  const edited = await app.settings.editModel({
+    id: 'custom',
+    version: added.version,
+    baseUrl: 'http://relay.local:4321/v1/',
+    maxTokens: 4096,
+  })
+  assert.equal(edited.connections[0].baseUrl, 'http://relay.local:4321/v1')
+  assert.equal(edited.connections[0].available, true)
+  const session = await app.sessions.create({ name: '新地址', model: 'custom' })
+  await session.send({ to: session.initialBranchId, text: '确认' })
+  await session.idle()
+  assert.deepEqual(requests, [
+    { url: 'http://relay.local:4321/v1/chat/completions', auth: 'Bearer sk-custom-test' },
+  ])
+  assert.equal((await session.history({ current: session.initialBranchId })).at(-1)?.text, '完成')
 })
 
 test('自动重试次数、间隔重启后有效，次数为零立即保留失败，恢复后不重复写入消息', async (t) => {
@@ -721,7 +767,7 @@ test('置顶是目录偏好，重开和归档后保留，不改变活动时间�
   await assert.rejects(app.sessions.pin({ ...restored, pinned: true }), /missing_session/)
 })
 
-test('同一会话最多置顶十个分支，重复置顶不占名额，取消后可改选', async (t) => {
+test('同一会话可置顶任意数量分支，重复置顶不占名额，取消后可改选', async (t) => {
   const app = await openTrees(env(t))
   t.after(() => app.close())
   const s = await app.sessions.create({ name: '候选项' })
@@ -729,17 +775,25 @@ test('同一会话最多置顶十个分支，重复置顶不占名额，取消�
   const { revision } = (await s.snapshot()).info
   const pin = (branch: string, pinned = true) => app.sessions.pin({ id: s.id, revision, branch, pinned })
   const ids = []
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 12; i++) {
     const { branchId } = await s.fork({ from, name: '候选 ' + i })
     ids.push(branchId)
     await pin(branchId)
   }
   await pin(ids[0])
-  await assert.rejects(pin(from.start), /branch_pin_limit/)
-  await pin(ids[0], false)
   await pin(from.start)
-  const selected = (await app.sessions.list()).items[0].pinnedBranches
-  assert.deepEqual(new Set(selected), new Set([from.start, ...ids.slice(1)]))
+  const selected = (await app.sessions.list()).items[0].pinnedBranches ?? []
+  assert.equal(selected.length, 13)
+  assert.deepEqual(new Set(selected), new Set([from.start, ...ids]))
+  await pin(ids[0], false)
+  const remaining = (await app.sessions.list()).items[0].pinnedBranches ?? []
+  assert.equal(remaining.length, 12)
+  assert.ok(!remaining.includes(ids[0]))
+  await pin(ids[0])
+  assert.deepEqual(
+    new Set((await app.sessions.list()).items[0].pinnedBranches),
+    new Set([from.start, ...ids]),
+  )
 })
 
 test('Agent 工具创建分支、投递消息和回复不改变会话排序与已有分支顺序', async (t) => {

@@ -493,6 +493,9 @@ test('自定义服务按需获取模型，搜索后可跨筛选勾选多项再�
   const row = page.locator('.connection-row').filter({ hasText: 'org/gpt-6.3-astra' })
   await row.getByRole('button', { name: '编辑模型' }).click()
   assert.equal(await page.getByLabel('API 密钥', { exact: true }).count(), 0)
+  const address = page.getByLabel('服务地址')
+  assert.equal(await address.inputValue(), 'http://127.0.0.1:3425/v1')
+  await address.fill('http://relay.local:4321/v1/')
   await page.getByLabel('此模型的思考方式').selectOption('default')
   await click(page, '保存设置')
   await row.getByText(/思考 服务默认/).waitFor()
@@ -501,9 +504,11 @@ test('自定义服务按需获取模型，搜索后可跨筛选勾选多项再�
   await click(page, '保存设置')
   await row.getByText(/自动.*Max/).waitFor()
   const updated = (await app.workspace()).connections
+  assert.equal(updated[0].baseUrl, 'http://relay.local:4321/v1')
   assert.ok(updated[0].available && updated[0].shared === 2)
   assert.deepEqual(updated[1], connections[1])
   assert.equal(sent.length, 1)
+  assert.equal(await page.getByText('http://relay.local:4321/v1', { exact: true }).count(), 1)
 })
 
 test('先读取公开列表再输入密钥会保留选择，只在用户确认时保存', async (t) => {
@@ -1046,6 +1051,23 @@ test('已添加的模型可按名称或地址筛选，共用密钥的操作仍�
   assert.match(await list.innerText(), /two/)
   await filter.fill('does-not-exist')
   await page.getByText('没有匹配的连接。').waitFor()
+  await filter.clear()
+  const first = page
+    .locator('.connection-row')
+    .filter({ has: page.getByText('OpenAI / ' + models[0], { exact: true }) })
+  await first.getByRole('button', { name: '编辑模型' }).click()
+  const address = page.getByLabel('服务地址')
+  assert.equal(await address.inputValue(), preset.baseUrl)
+  await address.fill('http://relay.local:8080/v1/')
+  const saved = page.waitForResponse((r) => r.url().endsWith('/connections/model') && r.ok())
+  await click(page, '保存设置')
+  await saved
+  await page.getByText('http://relay.local:8080/v1', { exact: true }).waitFor()
+  const editedPreset = (await app.workspace()).connections.find(
+    (c) => c.id === preset.id + '/' + models[0],
+  )
+  assert.equal(editedPreset?.baseUrl, 'http://relay.local:8080/v1')
+  assert.equal(editedPreset?.preset, preset.id)
   const name = models.reduce((a, b) => (a.length > b.length ? a : b))
   await filter.fill(name)
   assert.equal(await list.count(), 1)

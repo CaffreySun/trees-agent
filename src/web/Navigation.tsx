@@ -29,7 +29,6 @@ import {
 } from 'lucide-react'
 import { memo, type ReactNode, useEffect, useState } from 'react'
 import type { BranchSummary } from '../core/branches.ts'
-import { sidebarBranchLimit } from '../policy/sidebar.ts'
 import type { SessionInfo } from '../sdk/index.ts'
 import { ControlDialog } from './Controls.tsx'
 import { browserLogin, describe, request, sessionPath } from './client.ts'
@@ -369,9 +368,8 @@ const SessionItem = memo(function SessionItem({
       </div>
       {expanded && (
         <div className="nav-branches">
-          {pinnedFirst([...branches].reverse(), (b) => !!item.pinnedBranches?.includes(b.id))
-            .slice(0, sidebarBranchLimit)
-            .map((b) => {
+          {pinnedFirst([...branches].reverse(), (b) => !!item.pinnedBranches?.includes(b.id)).map(
+            (b) => {
               const name = lookup({ branches }, b.id)
               const state = activity(tr, b)
               return (
@@ -392,8 +390,8 @@ const SessionItem = memo(function SessionItem({
                   <PinButton space={space} item={item} branch={{ id: b.id, name }} />
                 </div>
               )
-            })}
-          {branches.length > sidebarBranchLimit && <small>{tr('shell.nav.branchLimit')}</small>}
+            },
+          )}
         </div>
       )}
     </div>
@@ -580,13 +578,11 @@ export function Topbar({
   right: boolean
   onRight: (v: boolean) => void
 }) {
-  const { space, left, setLeft, online, directory } = useSite()
+  const { space, left, setLeft, online } = useSite()
   const { snapshot: s, branch: b, writable, inspect, edit } = useTree()
   const { open } = useDialogs()
   const tr = useT()
   const info = s.info
-  const folder = directory.folders.find((f) => f.space.id === space.id)
-  const listed = (info.archived ? folder?.archive : folder?.active)?.find((x) => x.id === info.id)
   const change = (kind: Life) => open(<SessionChange kind={kind} info={info} />)
   function search() {
     open(<SearchRecords />)
@@ -696,9 +692,6 @@ export function Topbar({
         </h1>
         <Status branch={b} />
         <Menu label={tr('shell.topbar.branchMenu')}>
-          {listed && s.branches.length > sidebarBranchLimit && (
-            <PinButton space={space} item={listed} branch={{ id: b.id, name: lookup(s, b.id) }} menu />
-          )}
           {!info.archived && (
             <>
               <button

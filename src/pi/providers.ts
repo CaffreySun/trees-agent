@@ -171,17 +171,48 @@ const catalog = presets
 export function resolveModel(c: Omit<Connection, 'apiKey'>, level?: Thinking) {
   const baseUrl = endpoint(c.baseUrl)
   const protocol =
-    c.preset || c.reasoning === 'default' ? undefined : (c.reasoning ?? matchReasoning(c.model, catalog))
-  requireThat(!c.preset || !c.reasoning, 'invalid_preset')
+    c.reasoning === 'default'
+      ? undefined
+      : (c.reasoning ?? (c.preset === undefined ? matchReasoning(c.model, catalog) : undefined))
   let model: ChatModel
   if (c.preset !== undefined) {
     const known = presets.find((p) => p.id === c.preset)?.models.find((m) => m.id === c.model)
-    requireThat(known && baseUrl === known.baseUrl, 'invalid_preset')
-    requireThat(
-      c.maxTokens <= known.maxTokens && (c.contextWindow ?? 0) <= known.contextWindow,
-      'invalid_limit',
-    )
-    model = { ...known, maxTokens: c.maxTokens, contextWindow: c.contextWindow ?? known.contextWindow }
+    requireThat(known, 'invalid_preset')
+    // The preset supplies the protocol and capabilities. Users may route this
+    // model through a proxy and override reasoning, limits and capacity.
+    model = {
+      ...known,
+      baseUrl,
+      maxTokens: c.maxTokens,
+      contextWindow: c.contextWindow ?? known.contextWindow,
+    }
+    if (c.reasoning === 'default') {
+      model.reasoning = false
+      model.thinkingLevelMap = undefined
+    } else if (protocol) {
+      const deepseek = protocol === 'deepseek' || protocol === 'deepseek-pro'
+      const effort = protocol === 'effort' || protocol === 'effort-4' || protocol === 'effort-5'
+      model.reasoning = true
+      // Pi clamps unlisted xhigh/max to a nearby level before building the request.
+      model.thinkingLevelMap =
+        protocol === 'effort-5' || protocol === 'effort-4'
+          ? { off: null, minimal: null, xhigh: 'xhigh', max: protocol === 'effort-5' ? 'max' : null }
+          : deepseek
+            ? { max: 'max' }
+            : undefined
+      if (model.api === 'openai-completions')
+        model.compat = {
+          ...model.compat,
+          supportsReasoningEffort: effort || deepseek,
+          thinkingFormat:
+            protocol === 'qwen' ? 'qwen' : protocol === 'toggle' || deepseek ? 'deepseek' : 'openai',
+          requiresReasoningContentOnAssistantMessages: deepseek || protocol === 'toggle',
+          supportsStore: false,
+          supportsDeveloperRole: false,
+          supportsStrictMode: false,
+          maxTokensField: 'max_tokens',
+        }
+    }
     // Trees fixes the effort independently for each request. Do not synthesize mid-turn configuration messages.
     if (model.api === 'anthropic-messages')
       model.compat = { ...model.compat, supportsMidConvoEffort: false }

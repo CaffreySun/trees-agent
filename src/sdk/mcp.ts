@@ -28,8 +28,8 @@ export function projectMcp(options: {
   data: string
   root: string
   identity: string
-  readOnly: boolean
-  allowShell: boolean
+  readOnly: () => boolean
+  allowShell: () => boolean
   verify: () => void
   notify: () => void
   checkBranch: (session: string, branch: string) => void
@@ -66,7 +66,7 @@ export function projectMcp(options: {
   }
   function access() {
     verify()
-    requireThat(!options.readOnly, 'read_only')
+    requireThat(!options.readOnly(), 'read_only')
   }
   function list() {
     try {
@@ -291,7 +291,7 @@ export function projectMcp(options: {
     }
   }
   function checkTarget(config: McpConfig) {
-    if (config.transport === 'stdio') requireThat(options.allowShell, 'shell_disabled')
+    if (config.transport === 'stdio') requireThat(options.allowShell(), 'shell_disabled')
   }
   async function oauth(input: unknown) {
     access()

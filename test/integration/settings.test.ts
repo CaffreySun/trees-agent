@@ -429,6 +429,107 @@ test('一次授权同服务多个模型，增补、换钥和清除仅影响这�
   assert.equal(reloaded.connection(first.id).preset, 'openai')
 })
 
+test('预设模型可原地覆盖思考方式和容量上限，保存后重启保留', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-preset-edit-')),
+    workspace = join(home, 'work')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(workspace)
+  const o = { workspace, home, trusted: true }
+  const c = await openConfiguration(o)
+  const added = c.addPreset({
+    preset: 'openai',
+    models: ['gpt-5.4', 'gpt-4.1'],
+    remember: true,
+    apiKey: 'sk-fake-in-memory',
+    version: c.view().version,
+  })
+  const id = added.connections[0].id
+  const sibling = added.connections[1].id
+  assert.equal(added.connections[0].editable, true)
+  assert.equal(added.connections[0].shared, 2)
+  const edited = c.editModel({
+    id,
+    version: added.version,
+    reasoning: 'deepseek',
+    maxTokens: 200000,
+    contextWindow: 600000,
+    baseUrl: 'http://relay.local:8080/v1/',
+  })
+  const saved = edited.connections.find((x) => x.id === id)
+  assert.equal(saved?.baseUrl, 'http://relay.local:8080/v1')
+  assert.equal(saved?.preset, 'openai')
+  assert.equal(saved?.reasoning, 'deepseek')
+  assert.equal(saved?.protocol, 'deepseek')
+  assert.equal(saved?.maxTokens, 200000)
+  assert.equal(saved?.contextWindow, 600000)
+  const reloaded = await openConfiguration(o)
+  const again = reloaded.view().connections.find((x) => x.id === id)
+  assert.equal(again?.baseUrl, 'http://relay.local:8080/v1')
+  assert.equal(again?.preset, 'openai')
+  assert.equal(again?.shared, 2)
+  assert.equal(again?.reasoning, 'deepseek')
+  assert.equal(again?.protocol, 'deepseek')
+  assert.equal(again?.contextWindow, 600000)
+  assert.equal(reloaded.connection(id).baseUrl, 'http://relay.local:8080/v1')
+  assert.equal(
+    reloaded.view().connections.find((x) => x.id === sibling)?.baseUrl,
+    'https://api.openai.com/v1',
+  )
+  const extra = c.addPreset({
+    preset: 'openai',
+    models: ['gpt-4o'],
+    remember: true,
+    existing: id,
+    version: edited.version,
+  })
+  assert.equal(extra.connections.find((x) => x.id === 'openai/gpt-4o')?.shared, 3)
+  const againLoaded = await openConfiguration(o)
+  assert.equal(againLoaded.view().connections.length, 3)
+  assert.equal(againLoaded.connection('openai/gpt-4o').baseUrl, 'https://api.openai.com/v1')
+})
+
+test('自定义模型可修改服务地址，保留密钥并重启可用', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-custom-edit-')),
+    workspace = join(home, 'work')
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(workspace)
+  const o = { workspace, home, trusted: true }
+  const c = await openConfiguration(o)
+  const added = c.addConnection(
+    {
+      id: 'custom',
+      provider: 'DemoGW',
+      model: 'alias',
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      apiKey: 'sk-custom-test',
+      maxTokens: 4096,
+    },
+    true,
+  )
+  const saved = JSON.parse(readFileSync(join(home, '.trees', 'settings.json'), 'utf8')).connections[0]
+  assert.ok(saved.credentialRef)
+  assert.equal(saved.apiKey, 'sk-custom-test')
+  const edited = c.editModel({
+    id: 'custom',
+    version: added.version,
+    baseUrl: 'http://relay.local:4321/v1/',
+    maxTokens: 4096,
+  })
+  assert.equal(edited.connections[0].baseUrl, 'http://relay.local:4321/v1')
+  assert.equal(edited.connections[0].available, true)
+  assert.equal(edited.connections[0].shared, 1)
+  assert.equal(c.connection('custom').apiKey, 'sk-custom-test')
+  const reloaded = await openConfiguration(o)
+  const again = reloaded.view().connections.find((x) => x.id === 'custom')
+  assert.equal(again?.baseUrl, 'http://relay.local:4321/v1')
+  assert.equal(again?.available, true)
+  assert.equal(reloaded.connection('custom').apiKey, 'sk-custom-test')
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(home, '.trees', 'settings.json'), 'utf8')).connections[0].baseUrl,
+    'http://relay.local:4321/v1',
+  )
+})
+
 test('在任何建目录和读取密钥动作之前检查数据目录的实际位置，并拒绝用敏感目录作为工作区', async (t) => {
   const { existsSync, renameSync } = await import('node:fs')
   const home = mkdtempSync(join(tmpdir(), 'trees-roots-')),

@@ -254,7 +254,7 @@ const en = {
   'models.edit.reserveInvalid': 'The output reserve must be less than the context window.',
   'models.edit.stale': 'Settings were updated in another window. Reopen to edit.',
   'models.edit.hint':
-    'Only this model changes; the original key and sessions are kept. After changing reasoning, old branches using this connection are asked to recheck the model service.',
+    'Only this model changes; the original key and sessions are kept. After changing the service address or reasoning, old branches using this connection are asked to recheck the model service.',
   'models.retry.title': 'Automatic model retry',
   'models.retry.button': 'Automatic retry',
   'models.retry.dialogHint':
@@ -628,7 +628,7 @@ const zhCN: Record<ModelsKey, Message> = {
   'models.edit.reserveInvalid': '输出预留须小于上下文窗口。',
   'models.edit.stale': '设置已在其他窗口更新，请重新打开编辑。',
   'models.edit.hint':
-    '仅修改这个模型，保留原密钥和会话。更改思考方式后，使用此连接的旧分支会提示核对模型服务。',
+    '仅修改这个模型，保留原密钥和会话。更改服务地址或思考方式后，使用此连接的旧分支会提示核对模型服务。',
   'models.retry.title': '模型自动重试',
   'models.retry.button': '自动重试',
   'models.retry.dialogHint':

@@ -76,7 +76,6 @@ const en = {
 
   'shell.session.new': 'New session',
   'shell.session.name': 'Session name',
-  'shell.session.namePlaceholder': 'Leave empty to name it from the task',
   'shell.session.rename': 'Rename session',
   'shell.session.archive': 'Archive session',
   'shell.session.restore': 'Unarchive',
@@ -86,9 +85,6 @@ const en = {
   'shell.session.submit.archive': 'Confirm archive',
   'shell.session.submit.restore': 'Restore session',
   'shell.session.submit.save': 'Save',
-  'shell.session.submit.createResume': 'Create or open with the original request',
-  'shell.session.submit.createAndSend': 'Create and send',
-  'shell.session.submit.create': 'Create session',
   'shell.session.notify.delete': 'Session deleted',
   'shell.session.notify.archive': 'Session archived',
   'shell.session.notify.rename': 'Name updated',
@@ -124,14 +120,13 @@ const en = {
   'shell.branch.notify.delete': 'Branch deleted',
 
   'shell.opening.createdCheck': 'Session created. The first message still needs checking.',
-  'shell.opening.firstTask': 'First task (optional)',
-  'shell.opening.firstTaskPlaceholder': 'Leave empty to create the session first and send a task later',
   'shell.opening.resumeNotice':
-    'Trees checks the result of the same request and keeps the first task for you to confirm.',
+    'Trees checks the result of the same request and keeps the first message until you confirm.',
+  'shell.opening.checkResult': 'Check creation result',
   'shell.opening.modelUnavailable':
     'The current model isn’t available. Choose another model or adjust settings. Your draft is kept.',
-  'shell.opening.dropRelease': 'Release to add attachments',
-  'shell.opening.nameOrTaskHint': 'Enter a session name or a first task to create the session.',
+  'shell.opening.offline': 'Offline. Sending isn’t available yet.',
+  'shell.opening.placeholder': 'Type your first message to start a session…',
 
   'shell.home.connecting': 'Connecting to the local service…',
   'shell.home.projectUnavailable': 'Project unavailable',
@@ -312,7 +307,6 @@ const zhCN: Record<ShellKey, Message> = {
 
   'shell.session.new': '新建会话',
   'shell.session.name': '会话名称',
-  'shell.session.namePlaceholder': '留空用任务开头命名',
   'shell.session.rename': '重命名会话',
   'shell.session.archive': '归档会话',
   'shell.session.restore': '取消归档',
@@ -322,9 +316,6 @@ const zhCN: Record<ShellKey, Message> = {
   'shell.session.submit.archive': '确认归档',
   'shell.session.submit.restore': '恢复会话',
   'shell.session.submit.save': '保存',
-  'shell.session.submit.createResume': '按原请求创建或打开',
-  'shell.session.submit.createAndSend': '创建并发送',
-  'shell.session.submit.create': '创建会话',
   'shell.session.notify.delete': '会话已删除',
   'shell.session.notify.archive': '会话已归档',
   'shell.session.notify.rename': '名称已更新',
@@ -356,12 +347,11 @@ const zhCN: Record<ShellKey, Message> = {
   'shell.branch.notify.delete': '分支已删除',
 
   'shell.opening.createdCheck': '会话已创建，首条消息待核对。',
-  'shell.opening.firstTask': '首条任务（可选）',
-  'shell.opening.firstTaskPlaceholder': '留空只创建会话，稍后再发送任务',
-  'shell.opening.resumeNotice': '将按同一请求核对创建结果，保留首条任务等待你确认。',
+  'shell.opening.resumeNotice': '将按同一请求核对创建结果，首条消息会保留，确认后再发送。',
+  'shell.opening.checkResult': '查看创建结果',
   'shell.opening.modelUnavailable': '当前模型不可用，请选择其他模型或调整设置。草稿会保留。',
-  'shell.opening.dropRelease': '松开以添加附件',
-  'shell.opening.nameOrTaskHint': '填写会话名称或首条任务后即可创建会话。',
+  'shell.opening.offline': '当前离线，暂时无法发送。',
+  'shell.opening.placeholder': '输入第一条消息，发送后创建会话…',
 
   'shell.home.connecting': '正在连接本机服务…',
   'shell.home.projectUnavailable': '项目暂时不可用',

@@ -371,3 +371,26 @@ TMPDIR=/private/tmp npm run verify:fix -- 3674cf7 5cc7744 test/web/compression-r
 - `npm run test:design`（`5cc7744`）：设计实验 8 项、协议检查和验收对照通过（20 + 46 + 7 + 36 项与 43 个子项各映射一次）。
 - 慢环境重复：`TMPDIR=/private/tmp node --test --test-timeout=30000 --test-concurrency=1 --test-name-pattern="查询失败的压缩" test/web/compression-recovery.test.ts` 循环 20 次，每次 6 项通过、0 项失败；另在 4 个 CPU 占用进程下循环 5 次，同样全部通过。
 - 未在 Linux CI 或 Windows 上直接重跑；未运行需要真实模型的 `test:model` 和 `test:model:web`。产品守卫保持 500 毫秒窗口：按钮移位 500 毫秒之后对同一位置新按钮的点击按普通新点击生效，这是有意保留的边界。
+
+## 新建会话页的单一输入框
+
+[#26](https://github.com/CaffreySun/trees-agent/issues/26) 是产品口径变更，不是回归缺陷。旧版对照基线为 `1d732dc`（0.4.13-preview.23），实现候选为 `7ebc163`。2027 年 1 月 1 日在 macOS（Darwin）、Node.js 24.14.0、无头 Chrome（playwright-core）和临时工作区复查。用例使用合成模型响应，没有连接真实模型，也未在 Windows 上运行。历史 [#17](#新建会话页面) 和 [#22](#新建会话页与项目首页版式) 条目保留当时的检查与结论，不改写。
+
+**需求变化。** 产品负责人不再接受旧版 `OpeningPage` / `OpeningForm` 的整套表单：新建会话页（含空项目首页）不再显示会话名称输入、首条任务标签、项目路径与权限行、页面标题或项目图标、创建/创建并发送/取消按钮和表单卡片，主阅读区中间只显示一个与分支对话输入框（Composer）同款的输入框。旧版 `1d732dc` 在空项目首页渲染 `img[src="/icon.svg"]`、`div.welcome-project row`、`form.opening-form`、`会话名称`、`首条任务（可选）` 以及创建按钮（从侧栏「+」进入时另有「取消」按钮）；候选页面没有这些元素，只有 `.compose-wrap > .content-width > .compose`，输入框、`+` 菜单、模型与推理等级、发送箭头与分支共用同一套组件和样式。页面仍然保留窄屏的导航开关按钮和浏览器标签页标题（`新建会话 · 项目名 · Trees`），不额外显示项目名提示或项目图标。
+
+**行为。** 新建会话页与项目首页是同一个输入框页面。进入后焦点在输入框；Enter 发送、Shift+Enter 换行、中文输入法选词不误发；`+`、`/`、`@` 菜单通过共享的 `usePromptMenu` 只列出文件、目录与技能，不列分支、压缩、自定义压缩、分叉、新建分支、分支发消息或 MCP 浏览命令；模型菜单沿用 `ModelChoice` 和项目/全局默认模型规则。空内容（无文字且无附件）时发送按钮禁用；可粘贴截图或拖入文件，也可只发送附件。发送才创建会话（名称有附件时取首张附件名，否则取首条消息首行前 28 个字符），把输入作为首条消息投递到起始分支并进入该分支；空内容不能提交，所以此页不再创建空会话（SDK 与 HTTP `POST /sessions` 的空会话能力保留）。页面与项目首页按工作区共用文字、技能、引用、模型、思考等级和附件草稿；新建会话页仍是临时位置，不写入本标签页或共享后台位置，刷新、新窗口或其他窗口恢复时回到原会话或项目首页。模型不可用时输入禁用并在框上方给出「配置模型」「补充密钥」「调整默认模型」入口；未信任工作区显示只读说明并禁用输入；离线提示且不能发送；正在创建或等待核对（已有创建操作 ID）时输入只读，框上方保留「查看创建结果」和同一请求的核对提示，确认创建后按既有回执规则提示首条消息待核对，不自动重发。
+
+**可观察差异（需求变更，不做旧版失败/新版通过的缺陷对照）。** 旧版从侧栏「+」或空项目首页进入时存在整套表单、标题、项目图标、路径和权限行及创建按钮（从侧栏「+」进入时还有「取消」按钮）；候选只有输入框与必要的简短状态提示，无法从页面创建空会话。旧版测试使用「会话名称」「首条任务（可选）」「创建会话」「创建并发送」「取消」和 `.opening-form` 操作新建会话页；候选测试统一改为在新建会话输入框（`textbox` 名称为「消息」）填写/添加附件后按 Enter 或点「发送消息」，并新增不存在上述表单项、单一同款输入框、计算样式与分支 Composer 一致的断言。
+
+**测试与入口。** 新增 [新建会话页交互](../../test/web/opening.test.ts) 7 项：`+` 菜单只列文件目录与技能并可写入路径引用；Shift+Enter 换行、输入法组合期间 Enter 不创建会话、发送后按首行自动命名；`/` 选择技能后首条消息带技能；Esc 只关闭候选项；离线保留输入并禁用发送；创建仍在处理时输入只读、显示「查看创建结果」且确认后只投递一次；草稿按工作区保留和切换不串用。改写 [工作台](../../test/web/workbench.test.ts) 的第 #17/#22 对应场景并新增只读/未信任/模型不可用、首页与新建会话页单一输入框、计算样式对照、其他窗口/刷新不保留新建会话位置、窄屏不溢出等检查；更新 [业务状态与候选](../../test/business/workbench.test.ts)、[附件](../../test/web/attachments.test.ts)、[模型](../../test/web/models.test.ts)、[生命周期](../../test/web/lifecycle.test.ts)、[后台与真实命令行](../../test/web/background.test.ts)、[项目授权](../../test/web/projects.test.ts)、[设置作用范围](../../test/web/settings-scope.test.ts)、[插件交接](../../test/web/plugin-handoffs.test.ts)、[独立前台插件](../../test/web/plugin-standalone.test.ts)、[超时排查](../../test/web/timeout.test.ts)、[英文界面](../../test/web/language.test.ts) 和 [真实模型命令行入口](../../test/live-web/cli.test.ts)。需要保留“空会话中测试插件/后台恢复”意图的既有用例（`background.test.ts`、`plugin-standalone.test.ts`、`plugin-handoffs.test.ts`）通过新增的测试辅助函数直接调用已登录工作台的 HTTP `POST /sessions` 创建空会话，覆盖 SDK 保留的能力；不再经由页面表单或伪造名称。`settings-scope` 等依赖旧页面权限行或 `.welcome-project` 的断言改为侧栏项目标记/设置入口，因为权限行已按需求移除。
+
+**未覆盖项。** 未运行需要真实模型的 `test:model` 和 `test:model:web`（新建会话页的技能/路径/附件行为由合成模型响应核对）；未在 Windows、其他 Node 版本、实体手机窄屏或真实屏幕阅读器上复查；未验证真实输入法的系统候选窗口，只验证了 composition 事件序列下 Enter 不误发。新建会话页的临时位置在单工作区测试中通过会话存储与页面返回验证；共享后台的 `workbench.json` 位置保存由后台恢复用例覆盖。未新增或修改 SDK、服务端协议和设置项，因此不需要改变服务边界或设置声明。
+
+验证范围与结果（候选 `7ebc163`，TMPDIR 设为 `/private/tmp`）：
+
+- `TMPDIR=/private/tmp npm run test:web:required`：271 项中 269 项通过，2 项按环境条件跳过，0 项失败；日志另报告七个设置回归用例各通过一次。此前一次全量运行中，新增的后台测试因等待共享位置回执的时序失败、已有的 `interaction.test.ts` 相邻引用用例在 30 秒限制下超时；改为等待页面分支标题并单独复跑该交互用例通过后，全量重跑得到上述结果，未修改产品代码或既有交互用例断言。
+- `TMPDIR=/private/tmp npm run check`：类型检查和 Biome 通过（0 错误，9 条既有警告）；业务测试 144 项通过（新增 1 项）；设置作用范围检查通过；workflow 6 项通过。
+- `npm run test:design`：设计实验 8 项、协议检查和验收对照通过（21 + 46 + 7 + 36 = 110 个主条目与 43 个子项各映射一次）；PRD 第六章验收场景措辞更新后已按 `coverage.mjs` 重新计算摘要。
+- `TMPDIR=/private/tmp npm run test:integration`：380 项中 378 项通过，2 项按环境条件跳过，0 项失败。
+- `TMPDIR=/private/tmp npm run test:service`：40 项全部通过。
+- 未运行需要真实模型的 `test:model`/`test:model:web`，也未在 Windows 上运行。

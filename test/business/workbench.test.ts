@@ -13,7 +13,7 @@ import {
   replaceToken,
   trigger,
 } from '../../src/web/state/input.ts'
-import { candidates } from '../../src/web/state/menu.ts'
+import { candidates, openingCandidates } from '../../src/web/state/menu.ts'
 import { projectLabels } from '../../src/web/state/projects.ts'
 
 // Workbench helper text follows the active locale. Pin it so these assertions
@@ -213,6 +213,64 @@ test('首条任务按工作区暂存，只有同一次创建能接走草稿，�
   })
   assert.equal(input(state, created), state)
   assert.equal(input(state, { type: 'ack', operationId: '甲.first' }).openings.甲.task, '新要求')
+})
+
+test('新会话页候选只列文件目录与技能，首条消息可以带技能和引用', () => {
+  const token = { symbol: '+' as const, query: '', start: 0, end: 0 }
+  const space = {
+    skills: [{ id: 'proj/check', name: '复核', source: 'project', description: '检查分页' }],
+  } as never
+  const entries = [
+    { path: 'src', directory: true },
+    { path: 'README.md', directory: false },
+  ] as never
+  assert.deepEqual(
+    openingCandidates(token, space, entries).map((x) => [x.kind, x.label, x.group]),
+    [
+      ['skill', '复核', '技能'],
+      ['path', 'src', '目录'],
+      ['path', 'README.md', '文件'],
+    ],
+  )
+  assert.deepEqual(
+    openingCandidates({ ...token, symbol: '@' }, space, entries).map((x) => x.id),
+    ['src', 'README.md'],
+  )
+  assert.deepEqual(
+    openingCandidates({ ...token, symbol: '/' }, space, entries).map((x) => x.id),
+    ['proj/check'],
+  )
+  assert.deepEqual(
+    openingCandidates({ ...token, query: 'read' }, space, entries).map((x) => x.id),
+    ['README.md'],
+  )
+  let state = input(initial, {
+    type: 'prepare',
+    workspace: '甲',
+    value: {
+      name: '',
+      task: '@README 检查',
+      skills: ['proj/check'],
+      mentions: [{ kind: 'path', id: 'README.md', span: [0, 8] }],
+      operationId: 'op',
+    },
+  })
+  state = input(state, {
+    type: 'created',
+    workspace: '甲',
+    branch: 'b',
+    operationId: 'op',
+    check: false,
+  })
+  assert.deepEqual(state.outbox['op.first'], {
+    branch: 'b',
+    state: 'posting',
+    draft: {
+      text: '@README 检查',
+      skills: ['proj/check'],
+      mentions: [{ kind: 'path', id: 'README.md', span: [0, 8] }],
+    },
+  })
 })
 
 test('压缩与自定义压缩相邻显示，说明发送后的行为并可搜索', () => {

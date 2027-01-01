@@ -17,8 +17,6 @@ const en = {
     'Couldn’t read or save the workbench location. Check workbench.json in the data directory.',
   'app.sync': 'Syncing folders…',
   'app.welcome.nav': 'Toggle navigation',
-  'app.welcome.start': 'Start with a conversation',
-  'app.welcome.connectModel': 'Connect your model',
   'app.welcome.missingDefault': 'The project’s default model is no longer available. Choose another.',
   'app.welcome.needKey': 'Add a key for a saved model, or choose another available model.',
   'app.welcome.firstModel':
@@ -45,8 +43,6 @@ const zhCN: Record<AppKey, Message> = {
   'app.workbench.locationUnavailable': '无法读取或保存工作台位置，请检查数据目录中的 workbench.json。',
   'app.sync': '正在同步目录…',
   'app.welcome.nav': '切换导航',
-  'app.welcome.start': '从一个会话开始',
-  'app.welcome.connectModel': '连接你的模型',
   'app.welcome.missingDefault': '当前项目的默认模型已失效，请重新选择。',
   'app.welcome.needKey': '为已保存的模型补充密钥，或选择其他可用模型。',
   'app.welcome.firstModel': '选一个服务商，填入密钥就可以开始。也可以连接在本机运行的模型。',

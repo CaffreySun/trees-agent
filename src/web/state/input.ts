@@ -45,6 +45,8 @@ export type Opening = {
   operationId?: string
   model?: string
   thinking?: Thinking
+  skills?: string[]
+  mentions?: Input['mentions']
   attachments?: Attachment[]
   files?: LocalFile[]
 }
@@ -196,8 +198,12 @@ export function input(prev: Local, event: Event): Local {
     delete openings[event.workspace]
     const outbox = { ...prev.outbox }
     if (opening.task.trim() || opening.attachments?.length) {
-      const draft: Input = { text: opening.task }
-      if (opening.attachments?.length) draft.attachments = opening.attachments
+      const draft: Input = {
+        text: opening.task,
+        ...(opening.skills?.length ? { skills: opening.skills } : {}),
+        ...(opening.mentions?.length ? { mentions: opening.mentions } : {}),
+        ...(opening.attachments?.length ? { attachments: opening.attachments } : {}),
+      }
       outbox[event.operationId + '.first'] = {
         branch: event.branch,
         draft,

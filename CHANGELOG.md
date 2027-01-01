@@ -2,6 +2,13 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+### Changes for users · 用户可见的变化
+
+- The new session page and project home are now a single message input matching the conversation composer. The session name and first-task fields, project path and permission row, Create/Create and send/Cancel buttons and form card are gone. Press Enter or the send arrow to create a session (named from the first attachment name when attachments are present, otherwise from the first 28 characters of the first message line) and send the first message; empty input can’t be sent, attachments alone work, and drafts stay per workspace. Refreshing or restoring in another window returns to the previous session or project home. (#26)
+- 新建会话页和项目首页改为与对话输入框一致的单一输入框：去掉会话名称、首条任务标签、项目路径与权限行、创建/创建并发送/取消按钮和表单卡片。按 Enter 或发送箭头即创建会话（名称有附件时取首张附件名，否则取首条消息首行前 28 个字符）并投递首条消息；空内容不能发送，只发附件也可以，草稿按工作区保留。刷新或其他窗口恢复仍回到原会话或项目首页。（#26）
+
 ## 0.4.13-preview.23 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.23`

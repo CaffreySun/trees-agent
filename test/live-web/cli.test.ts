@@ -73,7 +73,9 @@ test('命令行启动正式构建，工作台选择技能，真实模型按项�
     assert.ok(url, '未获得工作台入口')
     const page = await browser.newPage({ locale: 'zh-CN' })
     await page.goto(url)
-    await button(page, '项目只读').waitFor()
+    const input = page.getByRole('textbox', { name: '消息', exact: true })
+    await input.waitFor()
+    await page.locator('.project.here .project-badge').filter({ hasText: '只读' }).waitFor()
     if (protocol === 'deepseek') {
       await click(page, '设置')
       await click(page, '模型')
@@ -87,9 +89,6 @@ test('命令行启动正式构建，工作台选择技能，真实模型按项�
       t.diagnostic('项目只读，显式关闭思考，固定短提示已收到文字回复。')
     }
     assert.equal(new URL(page.url()).hash, '')
-    await page.getByLabel('会话名称').fill('项目核对')
-    await click(page, '创建会话')
-    const input = page.getByRole('textbox', { name: '消息', exact: true })
     if (protocol === 'deepseek') {
       await chooseLevel(page, '轻度')
     }

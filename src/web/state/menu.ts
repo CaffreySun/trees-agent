@@ -10,6 +10,33 @@ export function commandText(id: PendingCommand) {
     hint: t(`composer.command.${id}.hint`),
   }
 }
+function skillOptions(space: Space): Option[] {
+  return space.skills.map((m) => ({
+    id: m.id,
+    label: m.name,
+    hint:
+      t(m.source === 'project' ? 'composer.menu.skill.project' : 'composer.menu.skill.global') +
+      ' · ' +
+      m.description,
+    kind: 'skill' as const,
+    group: t('composer.menu.group.skills'),
+  }))
+}
+function pathOptions(entries: Folder | undefined): Option[] {
+  return (entries ?? []).map((e) => ({
+    id: e.path,
+    label: e.path,
+    kind: 'path' as const,
+    folder: e.directory,
+    group: t(e.directory ? 'composer.menu.group.folders' : 'composer.menu.group.files'),
+  }))
+}
+function matches(options: Option[], token: Token) {
+  const query = token.query.toLowerCase()
+  return options.filter(
+    (x) => x.label.toLowerCase().includes(query) || x.hint?.toLowerCase().includes(query),
+  )
+}
 export function candidates(
   token: Token | undefined,
   space: Space,
@@ -50,16 +77,7 @@ export function candidates(
         group,
       },
       ...pluginOptions,
-      ...space.skills.map((m) => ({
-        id: m.id,
-        label: m.name,
-        hint:
-          t(m.source === 'project' ? 'composer.menu.skill.project' : 'composer.menu.skill.global') +
-          ' · ' +
-          m.description,
-        kind: 'skill' as const,
-        group: t('composer.menu.group.skills'),
-      })),
+      ...skillOptions(space),
     )
   }
   if (token.symbol !== '/')
@@ -71,16 +89,15 @@ export function candidates(
         kind: 'branch' as const,
         group: t('composer.menu.group.branches'),
       })),
-      ...(entries ?? []).map((e) => ({
-        id: e.path,
-        label: e.path,
-        kind: 'path' as const,
-        folder: e.directory,
-        group: t(e.directory ? 'composer.menu.group.folders' : 'composer.menu.group.files'),
-      })),
+      ...pathOptions(entries),
     )
-  const query = token.query.toLowerCase()
-  return options.filter(
-    (x) => x.label.toLowerCase().includes(query) || x.hint?.toLowerCase().includes(query),
-  )
+  return matches(options, token)
+}
+// The new-session page has no branch or command yet: only files/folders and skills.
+export function openingCandidates(token: Token | undefined, space: Space, entries: Folder | undefined) {
+  if (!token) return []
+  const options: Option[] = []
+  if (token.symbol !== '@') options.push(...skillOptions(space))
+  if (token.symbol !== '/') options.push(...pathOptions(entries))
+  return matches(options, token)
 }

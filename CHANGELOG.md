@@ -2,6 +2,13 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## 0.4.13-preview.22 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.22`
+
+- docs(verification): record issue #23 flaky CI checks (#23)
+- test(web): stabilize compression touch and query timing checks (#23)
+
 ## 0.4.13-preview.21 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.21`

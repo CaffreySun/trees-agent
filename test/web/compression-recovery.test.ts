@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { type TestContext, test } from 'node:test'
-import type { Locator, Page } from 'playwright-core'
+import type { ElementHandle, Locator, Page } from 'playwright-core'
 import { bench, button, click } from '../support/browser.ts'
 import { frames } from '../support/completions.ts'
 
@@ -71,6 +71,35 @@ async function conversation(t: TestContext, summary = async () => frames('摘要
   }
 }
 
+// Locator.waitFor waits up to 500 ms between retries, so a slow response can
+// delay the second click by about half a second after the row moves, past the
+// interval where both clicks still belong to one gesture. Resolve from inside
+// the page as soon as the old element is hidden.
+async function hiddenSoon(handle: ElementHandle<Element>) {
+  await handle.evaluate(
+    (el) =>
+      new Promise<void>((resolve) => {
+        const hidden = () =>
+          !el.isConnected ||
+          el.getClientRects().length === 0 ||
+          getComputedStyle(el).visibility === 'hidden'
+        let observer: MutationObserver | undefined
+        const check = () => {
+          if (!hidden()) return
+          observer?.disconnect()
+          resolve()
+        }
+        observer = new MutationObserver(check)
+        observer.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+        })
+        check()
+      }),
+  )
+}
+
 // Button widths vary with the available fonts. Pick a point shared by both
 // horizontal spans and verify which button moves under it before the second click.
 async function doubleClick(
@@ -80,8 +109,13 @@ async function doubleClick(
   changed: Locator,
   gesture: 'touch' | 'double' | 'separate' = 'double',
 ) {
-  const [rect, other] = await Promise.all([target.boundingBox(), next.boundingBox()])
-  assert.ok(rect && other)
+  const [rect, other, leaving] = await Promise.all([
+    target.boundingBox(),
+    next.boundingBox(),
+    changed.elementHandle(),
+  ])
+  assert.ok(rect && other, '按钮没有可重叠的横向区域')
+  assert.ok(leaving, '待移位的控件不存在')
   const left = Math.max(rect.x, other.x)
   const right = Math.min(rect.x + rect.width, other.x + other.width)
   assert.ok(right > left, '按钮没有可重叠的横向区域')
@@ -92,7 +126,8 @@ async function doubleClick(
   assert.ok(await hit(target), `首次点击未命中 ${target}`)
   if (gesture === 'touch') await page.touchscreen.tap(x, y)
   else await page.mouse.click(x, y)
-  await changed.waitFor({ state: 'hidden' })
+  await hiddenSoon(leaving)
+  await leaving.dispose()
   assert.ok(await hit(next), `第二次点击位置未覆盖 ${next}`)
   if (gesture === 'touch') return page.touchscreen.tap(x, y)
   if (gesture === 'separate') return page.mouse.click(x, y)
@@ -100,14 +135,17 @@ async function doubleClick(
   await page.mouse.up({ clickCount: 2 })
 }
 
-for (const [action, gesture] of [
-  ['重试', 'double'],
-  ['重试', 'separate'],
-  ['取消操作', 'double'],
-  ['取消操作', 'touch'],
+for (const [action, gesture, delay] of [
+  ['重试', 'double', 0],
+  ['重试', 'separate', 0],
+  ['取消操作', 'double', 0],
+  ['取消操作', 'touch', 0],
+  ['重试', 'separate', 800],
+  ['取消操作', 'touch', 800],
 ] as const) {
   const label = { touch: '连续触摸', double: '双击', separate: '两次快速单击' }[gesture]
-  test(label + '查询失败的压缩，不能误点移到原位置的' + action, async (t) => {
+  const prefix = delay ? '查询较慢时' : ''
+  test(prefix + label + '查询失败的压缩，不能误点移到原位置的' + action, async (t) => {
     let attempts = 0
     const { page, session, branch, before, query, tag, start, posted, lose } = await conversation(
       t,
@@ -117,6 +155,13 @@ for (const [action, gesture] of [
     // A skill keeps the chip row at the same height when the command clears.
     await click(page, '添加引用、命令或技能')
     await page.locator('.suggestions').getByText('复核', { exact: true }).click()
+    // A slow status query moves the next action under the pointer well after
+    // the first click; the same gesture must still not trigger it.
+    if (delay)
+      await page.route('**/operations/*', async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        await route.continue()
+      })
     await lose(true)
     await start()
     await query.waitFor()

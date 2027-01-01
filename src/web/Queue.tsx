@@ -1,5 +1,5 @@
 import { ChevronDown, LoaderCircle, X } from 'lucide-react'
-import { type MouseEvent, useEffect, useRef, useState } from 'react'
+import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Attachment, Delivery } from '../core/index.ts'
 import { AttachmentItems, messageSize } from './Attachments.tsx'
 import { PendingCompression } from './Compression.tsx'
@@ -210,7 +210,9 @@ export function Queue() {
   // Removing a row can put a different action under the pointer. Browsers can
   // count the second activation on the new target as another single click.
   const queue = useRef<HTMLElement>(null)
-  const lastClick = useRef<{ button: Element; x: number; y: number; at: number } | undefined>(undefined)
+  const lastClick = useRef<
+    { button: Element; x: number; y: number; at: number; movedAt?: number } | undefined
+  >(undefined)
   useEffect(() => {
     function resetOutside(event: PointerEvent) {
       if (event.target instanceof Node && !queue.current?.contains(event.target))
@@ -219,15 +221,26 @@ export function Queue() {
     document.addEventListener('pointerdown', resetOutside, true)
     return () => document.removeEventListener('pointerdown', resetOutside, true)
   }, [])
+  // A slow action can remove the clicked control long after the click. Record
+  // when it leaves the DOM so a different button that shifts under the pointer
+  // stays guarded for the same 500 ms window counted from the shift too.
+  useLayoutEffect(() => {
+    const last = lastClick.current
+    if (last && last.movedAt === undefined && !last.button.isConnected) last.movedAt = performance.now()
+  })
   function guardClick(event: MouseEvent) {
     if (!event.detail || !(event.target instanceof Element)) return
     const button = event.target.closest('button')
     if (!button) return
-    const { clientX: x, clientY: y, timeStamp: at } = event
+    const { clientX: x, clientY: y } = event
+    const at = performance.now()
     const last = lastClick.current
     if (
       event.detail > 1 ||
-      (last && last.button !== button && at - last.at < 500 && Math.hypot(x - last.x, y - last.y) < 8)
+      (last &&
+        last.button !== button &&
+        Math.hypot(x - last.x, y - last.y) < 8 &&
+        (at - last.at < 500 || (last.movedAt !== undefined && at - last.movedAt < 500)))
     ) {
       event.preventDefault()
       event.stopPropagation()

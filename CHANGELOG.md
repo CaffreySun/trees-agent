@@ -2,6 +2,11 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+- Slow compression status queries no longer let the next click or tap trigger the retry or cancel button that shifted into the clicked spot: the queue keeps its moved-button guard for 500 ms after the clicked control leaves as well. (#25)
+- 压缩状态查询返回较慢时，移位到原点击位置的重试或取消按钮不会被紧接着的点击或触摸误触：队列在按钮离开原位后同样保持 500 毫秒的移位防护。（#25）
+
 ## 0.4.13-preview.21 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.21`

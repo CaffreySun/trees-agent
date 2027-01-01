@@ -255,3 +255,36 @@ TMPDIR=/private/tmp npm run verify:fix -- 1fe7bd1 e8c3bb8 test/integration/sdk.t
 - `npm run test:service`（`67851d8`）：39 项通过。
 - `npm run test:design`（`e8c3bb8`）：设计实验 8 项、协议检查和验收对照通过；验收摘要已随产品需求文档第六章改动重算，20 + 46 + 7 + 36 项与 43 个子项仍各映射一次。
 - 未运行需要真实模型的 `test:model` 和 `test:model:web`；参考窗口仍是本地预设的估算值，未验证真实网关实际支持的窗口、真实模型对压缩后摘要的理解，或服务商在参考窗口之外另行拒绝超限时的实际返回（沿用现有 `provider_context_limit` 规则与检查）。未在 Windows、其他 Node 版本或实体手机窄屏中复查。
+
+## 新建会话页与项目首页版式
+
+[#22](https://github.com/CaffreySun/trees-agent/issues/22) 的旧版对照基线是 `e84980d`，候选是 `99f4cc0`。2027 年 1 月 1 日在 macOS、Node.js 24.14.0、无头 Chrome（playwright-core）和临时工作区复查。用例使用合成模型响应，没有连接真实模型，也未在 Windows 上运行。
+
+新建会话页的主容器曾带 `compose` 类，与[对话输入框](../../src/web/conversation.css)的 `.compose` 同名。构建后的 `app.css` 中 `.compose` 排在 `.welcome` 之后，同优先级下覆盖了欢迎页布局：整页被画成带 1px 边框、19px 圆角和投影的卡片，聚焦时边框变绿，内容落入两列网格，项目图标也因 `compose` 状态被隐藏。
+
+无头 Chrome 实测（`getComputedStyle`，1440×900，同一临时项目，先看空项目首页，再创建会话后经侧栏「+」进入新建会话页）：
+
+| 页面 | 主容器 class | border | 圆角 | 投影 | grid-template-columns | padding | 项目图标 | `.opening-form` 位置与宽度 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 项目首页 | `welcome opening-page` | 0px | 0px | none | `1120px` | `56px 16px 32px` | 1 | x=527，y=202.95，宽 674 |
+| 新建会话页（旧 `e84980d`） | `welcome opening-page compose` | 1px | 19px | `rgba(30, 41, 59, 0.05) 0px 4px 20px 0px` | `593.641px 523.359px` | `56px 12px 10px` | 0 | x=301，y=143.95，宽 593.6 |
+| 新建会话页（`99f4cc0`） | `welcome opening-page`，`data-compose="true"` | 0px | 0px | none | `1120px` | `56px 16px 32px` | 1 | x=527，y=202.95，宽 674 |
+
+旧版聚焦会话名称输入框时，主容器边框变为 `color(srgb 0.44451 0.688039 0.620784)` 并保留投影；修复后聚焦时主容器 border 0px、shadow none。修复后两页的 `section` 直接子元素相同（项目图标、标题、项目行、表单），只有标题文字和「取消」按钮不同。
+
+修复把主容器的状态改为独立的 `data-compose` 属性，不再复用输入框类名，并让新建会话页显示与项目首页相同的项目图标。页面里其它聊天区类名一并处理：拖放覆盖层 `.compose-drop` 改为 `attachment-drop`（输入框与新建会话页共用），移除已无元素使用的 `.starter`、`.start-note` 样式。
+
+```sh
+TMPDIR=/private/tmp npm run verify:fix -- e84980d 99f4cc0 test/web/workbench.test.ts:237 "新建会话页与项目首页版式一致，主容器不套用聊天输入框样式"
+```
+
+- 同一用例在基线 `e84980d` 第 237 行断言失败（主容器 `borderTopWidth` 为 `1px`，期望 `0px`），在候选 `99f4cc0` 通过。
+- 用例同时核对：空项目首页与新建会话页的主容器版式对象一致（border 0、圆角 0、无投影、单列网格、display 与 padding 相同）、`section` 结构一致、项目图标与权限标记存在、表单位置与宽度一致、聚焦会话名称后主容器仍无边框和投影、页面不含 `.compose`、`.compose-wrap`、`.compose-top`、`.compose-actions`、`.compose-drop`、`.starter` 或 `.start-note`、只有新建会话页显示「取消」。#17 的行为断言（非模态、侧栏可用、取消返回、刷新不保留新建会话页、草稿保留、空名称与首条任务禁用、窄屏不溢出、Esc 不离开页面）在原用例中保持通过。
+
+验证范围与结果：
+
+- `TMPDIR=/private/tmp npm run verify:fix -- e84980d 99f4cc0 …`：输出 `RED: expected assertion failed` 与 `GREEN: same test passed`。
+- `TMPDIR=/private/tmp npm run check`（`99f4cc0`）：类型检查、Biome（0 错误，10 条既有警告）、业务 136 项、设置作用范围检查和 workflow 6 项通过。
+- `TMPDIR=/private/tmp npm run test:web:required`（`99f4cc0`）：257 项中 255 项通过，2 项按环境条件跳过，0 项失败；日志另报告七个设置回归用例各通过一次。
+- `npm run test:design`（`99f4cc0`）：设计实验 8 项、协议检查和验收对照通过（20 + 46 + 7 + 36 项与 43 个子项各映射一次）。
+- 未运行需要真实模型的 `test:model` 和 `test:model:web`；没有验证 Windows、真实系统字体渲染或真实屏幕阅读器中的表现；2 项跳过沿用原有环境条件。

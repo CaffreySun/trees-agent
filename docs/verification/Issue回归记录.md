@@ -394,3 +394,22 @@ TMPDIR=/private/tmp npm run verify:fix -- 3674cf7 5cc7744 test/web/compression-r
 - `TMPDIR=/private/tmp npm run test:integration`：380 项中 378 项通过，2 项按环境条件跳过，0 项失败。
 - `TMPDIR=/private/tmp npm run test:service`：40 项全部通过。
 - 未运行需要真实模型的 `test:model`/`test:model:web`，也未在 Windows 上运行。
+
+## 新建会话页恢复项目 logo 与欢迎标题
+
+[#27](https://github.com/CaffreySun/trees-agent/issues/27) 是 preview.24 用户反馈后的界面修正：在单一输入框页面上方恢复项目 logo 与欢迎标题，不恢复[单一输入框](#新建会话页的单一输入框)去掉的表单元素。基线为 `534741c`（0.4.13-preview.24），实现候选为 `c897d01`。2027 年 1 月 1 日在 macOS（Darwin）、Node.js 24.14.0、无头 Chrome（playwright-core）和临时工作区复查。用例使用合成模型响应，没有连接真实模型，也未在 Windows 上运行。历史 #26 条目及更早的 #17、#22 条目保留当时的检查与结论，不改写。
+
+**反馈与修改。** #26 之后页面只剩一个输入框，用户反馈「真就一个输入框……之前新添加项目后的界面不是有 logo 吗」。候选在 `OpeningPage` 中恢复 `main.welcome.opening-page > section.opening-body`，自上而下居中显示 `img[src="/icon.svg"]`（44×44、`alt=""`）、`h1` 与原有的单一 `OpeningComposer`；标题按进入方式和模型状态显示：未信任工作区为 `error.untrusted_workspace`，侧栏「+」进入为 `shell.session.new`（新建会话），项目首页已有可用模型为 `app.welcome.start`（从一个会话开始），没有可用模型时 `app.welcome.connectModel`（连接你的模型）；后两个 i18n key 按 #26 之前的原文案恢复中英文。`.opening-body` 继承 `.welcome section` 的居中网格与 `16px` 间距（保留旧欢迎页 `margin-bottom: 7vh` 的轻微上移），只把宽度改为铺满主区，因此 `.compose-wrap > .content-width > .compose` 的宽度仍与分支 Composer 一致（最大 812px，窄屏 `calc(100% - 28px)`）。主容器仍无整页边框、圆角和投影，没有会话名称、首条任务、项目路径与权限行、创建/创建并发送/取消按钮、`.opening-form` 或弹窗；发送创建、自动命名、只发附件、粘贴拖入、`+`/`@`/`/` 候选、模型与推理等级、草稿、刷新与窗口恢复、状态提示等 #26 行为不变。
+
+**测试与入口。** 更新 [工作台](../../test/web/workbench.test.ts)：删除旧的 `main.opening-page h1, main.opening-page img` 为零断言，改为检查 logo 44×44、标题文案（首页「从一个会话开始」、侧栏「+」进入「新建会话」）、logo/标题/输入框的水平居中和自上而下顺序，以及仍无旧表单元素；窄屏循环覆盖 390 和 320 宽度，检查 `scrollWidth`、元素不越界和 logo/标题居中。更新 [新建会话页交互](../../test/web/opening.test.ts)：新增无可用模型时首页显示「连接你的模型」与 logo 的用例，以及英文界面「Start with a conversation」和「New session」用例。更新 [生命周期](../../test/web/lifecycle.test.ts)：未信任工作区同时核对一级标题、框上方说明和 logo。输入框计算样式、首页与新建会话页的版式对比、草稿/发送/状态等既有断言保持不变。
+
+**视觉实测。** 临时无头 Chrome 脚本测得：1440×900 下主区 `display: grid`、单列、border 0、圆角 0、shadow none，`section.opening-body` 宽 100%、`gap: 16px`、`text-align: center`、`justify-items: center`；logo 44×44，logo 底边到标题顶边 16px，标题字号 24px，标题底边到 `.compose-wrap` 顶边 16px（加其 6px 上内边距后到输入框边框 22px）；logo、标题和输入框水平中心一致，整块相对视口中心上移 3.5vh（沿用旧欢迎页 `margin-bottom: 7vh`）。390/320 下 `scrollWidth` 等于视口宽度（390/320），输入框宽 362/292，logo 与标题中心分别在 195/160；没有可用模型时 320 下框上方提示宽 288，不溢出。图标加载完成（naturalWidth 150，按 44×44 显示）。临时脚本与截图已清理。
+
+验证范围与结果（候选 `c897d01`，TMPDIR 设为 `/private/tmp`）：
+
+- `TMPDIR=/private/tmp npm run check`：类型检查和 Biome 通过（0 错误，9 条既有警告）；业务测试 144 项通过；设置作用范围检查通过；workflow 6 项通过。
+- `npm run test:design`：设计实验 8 项、协议检查和验收对照通过（21 + 46 + 7 + 36 = 110 个主条目与 43 个子项各映射一次）；PRD 第六章验收场景措辞更新后已按 `coverage.mjs` 重新计算摘要。
+- `TMPDIR=/private/tmp npm run test:integration`：380 项中 378 项通过，2 项按环境条件跳过，0 项失败。
+- `npm run test:service`：40 项全部通过。
+- `TMPDIR=/private/tmp npm run test:web:required`：273 项中 271 项通过，2 项按环境条件跳过，0 项失败；新增 2 个用例，日志另报告七个设置回归用例各通过一次（`test/web/settings-scope.test.ts passed 7 tests`）。未重跑。
+- 未运行需要真实模型的 `test:model`/`test:model:web`，也未在 Windows、实体设备或真实屏幕阅读器上运行；无头截图只做了临时几何测量，未做人工视觉复核。

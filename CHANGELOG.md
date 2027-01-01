@@ -2,7 +2,14 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.25 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.25`
+
+- docs(web): document restored opening page logo and welcome heading (#27)
+- fix(web): restore project logo and welcome heading on the opening page (#27)
+
+### Changes for users · 用户可见的变化
 
 ### Changes for users · 用户可见的变化
 

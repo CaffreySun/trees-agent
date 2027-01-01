@@ -4,6 +4,29 @@ import type { Locator } from 'playwright-core'
 import { bench, branchHeading, button, click, shot } from '../support/browser.ts'
 
 // 页面主容器的版式，用于确认两个入口渲染的是同一种页面。
+const middle = (box: { x: number; width: number }) => box.x + box.width / 2
+const openingHeading = async (main: Locator, title: string) => {
+  const logo = main.locator('img[src="/icon.svg"]')
+  assert.equal(await logo.count(), 1)
+  assert.equal(await logo.getAttribute('width'), '44')
+  assert.equal(await logo.getAttribute('height'), '44')
+  assert.equal(await logo.getAttribute('alt'), '')
+  const heading = main.locator('h1')
+  assert.equal(await heading.count(), 1)
+  assert.equal(await heading.innerText(), title)
+  assert.equal(
+    await main.locator('form, .opening-form, .welcome-project, .opening-path, .access').count(),
+    0,
+  )
+  const logoBox = await logo.boundingBox()
+  const titleBox = await heading.boundingBox()
+  const composeBox = await main.locator('.compose').boundingBox()
+  assert.ok(logoBox && titleBox && composeBox)
+  assert.ok(Math.abs(middle(logoBox) - middle(titleBox)) <= 1)
+  assert.ok(Math.abs(middle(logoBox) - middle(composeBox)) <= 1)
+  assert.ok(logoBox.y + logoBox.height <= titleBox.y)
+  assert.ok(titleBox.y + titleBox.height <= composeBox.y)
+}
 const pageLayout = (main: Locator) =>
   main.evaluate((el) => {
     const style = getComputedStyle(el)
@@ -166,14 +189,7 @@ test('从侧栏新建会话在主阅读区显示单一输入框，侧栏可用�
   assert.match(await page.locator('.project.here strong').innerText(), /Atlas Web/)
   assert.ok(await page.locator('.nav').isVisible())
   assert.equal(await page.locator('.session-row.here').count(), 0)
-  assert.equal(
-    await page
-      .locator(
-        'main.opening-page h1, main.opening-page img, main.opening-page form, .opening-form, .welcome-project, .opening-path',
-      )
-      .count(),
-    0,
-  )
+  await openingHeading(page.locator('main.opening-page'), '新建会话')
   for (const label of ['会话名称', '首条任务（可选）'])
     assert.equal(await page.getByLabel(label).count(), 0)
   for (const name of ['创建会话', '创建并发送', '取消'])
@@ -227,9 +243,17 @@ test('从侧栏新建会话在主阅读区显示单一输入框，侧栏可用�
   await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
   await input.waitFor()
   assert.equal(await page.locator('aside.nav').count(), 0)
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
-  const narrow = await page.locator('.compose').boundingBox()
-  assert.ok(narrow && narrow.x >= 0 && narrow.x + narrow.width <= 390)
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 780 })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+    const logo = await page.locator('main.opening-page img[src="/icon.svg"]').boundingBox()
+    const title = await page.locator('main.opening-page h1').boundingBox()
+    const narrow = await page.locator('.compose').boundingBox()
+    assert.ok(logo && title && narrow)
+    for (const rect of [logo, title, narrow]) assert.ok(rect.x >= 0 && rect.x + rect.width <= width)
+    assert.ok(Math.abs(middle(logo) - width / 2) <= 1)
+    assert.ok(Math.abs(middle(title) - width / 2) <= 1)
+  }
   await click(page, '切换导航')
   await page.locator('.nav .session-row').filter({ hasText: '原会话' }).click()
   await branchHeading(page, '保留分支').waitFor()
@@ -252,14 +276,7 @@ test('项目首页与新建会话页都是单一输入框页面，外观与对�
     await page.locator('main.opening-page .compose-wrap .content-width > .compose').count(),
     1,
   )
-  assert.equal(
-    await page
-      .locator(
-        'main.opening-page h1, main.opening-page img, main.opening-page form, .opening-form, .welcome-project',
-      )
-      .count(),
-    0,
-  )
+  await openingHeading(home, '从一个会话开始')
   for (const label of ['会话名称', '首条任务（可选）'])
     assert.equal(await page.getByLabel(label).count(), 0)
   for (const name of ['创建会话', '创建并发送', '取消'])
@@ -279,6 +296,7 @@ test('项目首页与新建会话页都是单一输入框页面，外观与对�
   await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
   await homeInput.waitFor()
   const main = page.locator('main.opening-page')
+  await openingHeading(main, '新建会话')
   const style = await pageLayout(main)
   assert.deepEqual(style, homeStyle)
   assert.deepEqual(await composeLayout(page.locator('.compose')), homeCompose)

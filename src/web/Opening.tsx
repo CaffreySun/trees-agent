@@ -401,12 +401,24 @@ export function OpeningPage({ error, compose }: { error?: string; compose?: bool
   const tr = useT()
   const { space, left, setLeft } = useSite()
   const state = useOpening(space)
+  const configured = space.connections.some((m) => m.available)
+  const title = !space.trusted
+    ? tr('error.untrusted_workspace')
+    : compose
+      ? tr('shell.session.new')
+      : configured
+        ? tr('app.welcome.start')
+        : tr('app.welcome.connectModel')
   return (
     <main className="welcome opening-page" data-compose={compose ? 'true' : undefined}>
       <Icon label={tr('app.welcome.nav')} className="welcome-nav" onClick={() => setLeft(!left)}>
         <PanelLeft />
       </Icon>
-      <OpeningComposer key={space.id} state={state} error={error} />
+      <section className="opening-body">
+        <img src="/icon.svg" width="44" height="44" alt="" />
+        <h1>{title}</h1>
+        <OpeningComposer key={space.id} state={state} error={error} />
+      </section>
     </main>
   )
 }

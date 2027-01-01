@@ -2,6 +2,9 @@
   place-items: center;
   padding: 24px 0;
 }
+.welcome.opening-page > .opening-body {
+  width: 100%;
+}
 .opening-page .compose-wrap {
   width: 100%;
 }

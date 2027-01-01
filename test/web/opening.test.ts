@@ -171,6 +171,52 @@ test('创建仍在处理时输入只读并显示查看创建结果，核对后�
   assert.equal(rows.filter((row) => row.kind === 'message')[0]?.text, '待核对消息')
 })
 
+test('项目首页没有可用模型时显示连接你的模型标题与项目图标', async (t) => {
+  const { window } = await bench(t, undefined, { connections: [] })
+  const page = await window()
+  const heading = page.locator('main.opening-page h1')
+  await heading.waitFor()
+  assert.equal(await heading.innerText(), '连接你的模型')
+  const logo = page.locator('main.opening-page img[src="/icon.svg"]')
+  assert.equal(await logo.count(), 1)
+  assert.equal(await logo.getAttribute('width'), '44')
+  assert.equal(await logo.getAttribute('height'), '44')
+  assert.equal(await logo.getAttribute('alt'), '')
+  const logoBox = await logo.boundingBox()
+  const titleBox = await heading.boundingBox()
+  const composeBox = await page.locator('.compose').boundingBox()
+  assert.ok(logoBox && titleBox && composeBox)
+  const center = (box: { x: number; width: number }) => box.x + box.width / 2
+  assert.ok(Math.abs(center(logoBox) - center(composeBox)) <= 1)
+  assert.ok(Math.abs(center(titleBox) - center(composeBox)) <= 1)
+  assert.ok(logoBox.y + logoBox.height <= titleBox.y)
+  assert.ok(titleBox.y + titleBox.height <= composeBox.y)
+  for (const label of ['会话名称', '首条任务（可选）'])
+    assert.equal(await page.getByLabel(label).count(), 0)
+  for (const name of ['创建会话', '创建并发送', '取消'])
+    assert.equal(await button(page, name).count(), 0)
+  assert.equal(
+    await page
+      .locator(
+        'main.opening-page form, main.opening-page .opening-form, main.opening-page .welcome-project, main.opening-page .opening-path, main.opening-page .access',
+      )
+      .count(),
+    0,
+  )
+  await button(page, '配置模型').waitFor()
+})
+
+test('英文界面项目首页与新建会话页使用恢复的英文标题', async (t) => {
+  const { window } = await bench(t, undefined, { browserLocale: 'en-US' })
+  const page = await window()
+  const heading = page.locator('main.opening-page h1')
+  await heading.waitFor()
+  assert.equal(await heading.innerText(), 'Start with a conversation')
+  await page.locator('.project.here').getByRole('button', { name: 'New session' }).click()
+  await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor()
+  assert.equal(await heading.innerText(), 'New session')
+})
+
 test('新建会话草稿按工作区保留，切换项目后互不串用', async (t) => {
   const { home, server, window } = await bench(t, undefined, { projectAccess: 'trusted' })
   const second = join(home, '第二个项目')

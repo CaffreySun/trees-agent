@@ -63,6 +63,7 @@ const reorders = new Set<Control['kind']>([
   'sendDirect',
   'forkSegment',
   'rename',
+  'deleteBranch',
   'model',
   'processPrefix',
   'acceptReference',
@@ -380,7 +381,9 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
     return {
       id: key,
       sessionId: key,
-      initialBranchId: tree.initialBranchId,
+      get initialBranchId() {
+        return tree.initialBranchId
+      },
       epoch,
       subscribe(fn: Parameters<Tree['subscribe']>[0]) {
         check()
@@ -406,6 +409,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
       },
       async control(cmd: Control, locale?: Locale) {
         check(true)
+        if (cmd.kind === 'deleteBranch') requireThat(!access.readOnly, 'branch_read_only')
         const previous = cmd.operationId ? await tree.operation(cmd.operationId) : undefined
         if (cmd.kind === 'model' || cmd.kind === 'forkSegment') {
           if (!previous) {
@@ -417,6 +421,7 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         }
         check(true)
         const receipt = await tree.control(cmd, locale)
+        if (cmd.kind === 'deleteBranch' && catalog.clearBranchPin(key, cmd.branch)) notify()
         if (!previous && reorders.has(cmd.kind)) touch(key)
         return receipt
       },
@@ -641,7 +646,20 @@ async function openApplication(options: AppOptions, profiles: ReturnType<typeof 
         const page = catalog.list(options)
         return {
           ...page,
-          items: page.items.map((item) => ({ ...item, branches: branches(item.id) })),
+          items: page.items.map((item) => {
+            const list = branches(item.id)
+            return {
+              ...item,
+              branches: list,
+              ...(item.pinnedBranches && list
+                ? {
+                    pinnedBranches: item.pinnedBranches.filter((id) =>
+                      list.some((branch) => branch.id === id),
+                    ),
+                  }
+                : {}),
+            }
+          }),
         }
       },
       async operation(key: string) {

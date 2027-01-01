@@ -75,6 +75,12 @@ export const command = z.strictObject({
     z.strictObject({ kind: z.literal('processPrefix'), ...common, messages: z.array(key).nonempty() }),
     z.strictObject({ kind: z.enum(['retryJob', 'cancelJob']), ...common, jobId: key }),
     z.strictObject({ kind: z.enum(['resume', 'stop', 'continue', 'drain']), ...common }),
+    z.strictObject({
+      kind: z.literal('deleteBranch'),
+      ...common,
+      confirmed: z.literal(true),
+      stop: z.literal(true).optional(),
+    }),
     z.strictObject({ kind: z.literal('grant'), guard: key }),
     z.strictObject({ kind: z.literal('pauseAll'), expected: key }),
   ]),

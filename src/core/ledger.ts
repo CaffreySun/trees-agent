@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { sameAttachments, validAttachments } from './attachments.ts'
 import { validSkillSnapshot } from './skills.ts'
 import type {
+  Branch,
   Change,
   Commit,
   Decision,
@@ -46,15 +47,28 @@ export class View {
     this.rows = rows
   }
   find<K extends Table>(table: K, key: string) {
-    return this.rows.get(table)?.get(key) as Rows[K] | undefined
+    const row = this.rows.get(table)?.get(key)
+    if (table === 'branches' && row && (row as Branch).deleted) return undefined
+    return row as Rows[K] | undefined
   }
   get<K extends Table>(table: K, key: string): Rows[K] {
     const row = this.find(table, key)
     requireThat(row, 'missing_' + table, key)
     return row
   }
+  raw<K extends Table>(table: K, key: string) {
+    return this.rows.get(table)?.get(key) as Rows[K] | undefined
+  }
   all<K extends Table>(table: K) {
-    return Array.from(this.rows.get(table)?.values() ?? []) as Rows[K][]
+    const rows = Array.from(this.rows.get(table)?.values() ?? []) as Rows[K][]
+    return table === 'branches' ? rows.filter((row) => !(row as Branch).deleted) : rows
+  }
+  // Deleted branches keep their ids and names for historical references, but
+  // active lookups and listings treat them as absent.
+  deletedBranches(): Branch[] {
+    return Array.from(this.rows.get('branches')?.values() ?? []).filter((row) =>
+      Boolean((row as Branch).deleted),
+    ) as Branch[]
   }
   pageSource(origin: string): Rows['results'] {
     if (!origin.startsWith('message/')) {
@@ -123,7 +137,7 @@ export class Ledger {
     const state = new Draft(saved.version)
     for (const row of saved.entries) {
       const { table, key, value } = row
-      requireThat(persistent(row) && value && !state.find(table, key), 'corrupt_store')
+      requireThat(persistent(row) && value && !state.raw(table, key), 'corrupt_store')
       state.put(table, key, structuredClone(value))
     }
     const root = state.get('session', 'main')
@@ -159,7 +173,11 @@ export class Ledger {
       format: 1,
       baseVersion: this.state.version,
       changeId: id(),
-      put: events.filter(persistent).map((row) => ({ ...row, value: draft.get(row.table, row.key) })),
+      put: events.filter(persistent).map((row) => {
+        const value = draft.raw(row.table, row.key)
+        requireThat(value, 'missing_' + row.table, row.key)
+        return { ...row, value }
+      }),
       remove: [],
       events,
     }
@@ -265,6 +283,8 @@ export function receipt({
 
 // Validate through the owning references before a restored session is writable.
 function validate(s: Draft) {
+  const gone = new Set(s.deletedBranches().map((b) => b.id))
+  const hasBranch = (id: string) => !!s.find('branches', id) || gone.has(id)
   const checked = new Set<string>()
   for (const n of s.all('nodes')) {
     requireThat(s.find('records', n.record), 'corrupt_record', n.id)
@@ -283,7 +303,7 @@ function validate(s: Draft) {
   }
   for (const p of s.all('sources')) {
     requireThat(
-      (!p.tip || s.find('nodes', p.tip)) && s.find('branches', p.branch) && Array.isArray(p.omitted),
+      (!p.tip || s.find('nodes', p.tip)) && hasBranch(p.branch) && Array.isArray(p.omitted),
       'corrupt_source',
     )
     if (!p.bounds) continue
@@ -349,6 +369,30 @@ function validate(s: Draft) {
       pending.add(key)
     }
   }
+  for (const b of s.deletedBranches()) {
+    const src = s.find('sources', b.source)
+    requireThat(
+      b.deleted === true &&
+        b.name &&
+        src &&
+        !src.bounds &&
+        src.branch === b.id &&
+        src.tip === b.tip &&
+        !b.active &&
+        !b.queue.length &&
+        !b.jobs?.length &&
+        !b.automatic &&
+        !b.next &&
+        !b.interrupted &&
+        !b.continuing &&
+        !b.take &&
+        !b.paused &&
+        !b.acknowledged &&
+        !b.stopped,
+      'corrupt_branch',
+      b.id,
+    )
+  }
   for (const op of s.all('operations')) {
     if (op.phase === 'running' || op.phase === 'failed')
       requireThat(pendingJobs.has(op.operationId), 'corrupt_job')
@@ -366,11 +410,8 @@ function validate(s: Draft) {
   }
   for (const e of s.all('executions')) {
     requireThat(s.find('executions', e.id) === e, 'corrupt_execution', e.id)
-    requireThat(
-      s.find('sources', e.input)?.branch === e.owner && s.find('branches', e.owner),
-      'corrupt_input',
-    )
-    if (!e.finished) requireThat(s.get('branches', e.owner).active === e.id, 'corrupt_owner')
+    requireThat(s.find('sources', e.input)?.branch === e.owner && hasBranch(e.owner), 'corrupt_input')
+    if (!e.finished) requireThat(s.find('branches', e.owner)?.active === e.id, 'corrupt_owner')
     if (e.record) requireThat(s.find('records', e.record)?.executionId === e.id, 'corrupt_response')
     for (const id of e.batch) {
       const m = s.find('deliveries', id)
@@ -413,7 +454,7 @@ function validate(s: Draft) {
   for (const m of s.all('deliveries')) {
     requireThat(validSkillSnapshot(m.skills, m.skillBodies), 'corrupt_skill', m.messageId)
     requireThat(
-      s.find('branches', m.to) && pending.has(m.messageId) === (m.state === 'queued'),
+      hasBranch(m.to) && pending.has(m.messageId) === (m.state === 'queued'),
       'corrupt_delivery',
     )
     requireThat(['written', 'queued', 'cancelled'].includes(m.state), 'corrupt_delivery_state')
@@ -433,7 +474,8 @@ function validate(s: Draft) {
         'corrupt_reference',
       )
     }
-    if (m.state === 'cancelled') requireThat(m.actor === 'user', 'corrupt_cancellation')
+    if (m.state === 'cancelled')
+      requireThat(m.actor === 'user' || gone.has(m.to), 'corrupt_cancellation')
     if (m.state === 'written') {
       const route = m.receivedAt
       requireThat(

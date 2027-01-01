@@ -310,8 +310,21 @@ export function App() {
     if (session && space?.version && revision !== 0) update.current()
   }, [session, revision, space?.version])
   const snap = current.value
+  const seen = useRef<{ session: string; branches: Set<string> }>({ session: '', branches: new Set() })
+  useEffect(() => {
+    if (!snap) return
+    const ids = new Set(snap.branches.map((x) => x.id))
+    const prior = seen.current
+    if (prior.session === snap.sessionId) {
+      const removed = [...prior.branches].filter((id) => !ids.has(id))
+      if (removed.length) dispatch({ type: 'removed', branches: removed })
+    }
+    seen.current = { session: snap.sessionId, branches: ids }
+  }, [snap])
   const branch =
-    snap?.branches.find((x) => x.id === (pos.branch || lastBranch[session])) ?? snap?.branches[0]
+    snap?.branches.find((x) => x.id === (pos.branch || lastBranch[session])) ??
+    snap?.branches.find((x) => x.id === snap.initialBranchId) ??
+    snap?.branches[0]
   useWorkbenchLocation(
     !!dir?.workbench &&
       feed.status === 'ready' &&

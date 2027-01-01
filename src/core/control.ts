@@ -1,7 +1,7 @@
 import type { Locale } from '../i18n/types.ts'
-import { branchState } from './branches.ts'
+import { branchBusy, branchState } from './branches.ts'
 import { at, enqueue, fork, history } from './history.ts'
-import { cancelJobs, jobImpact, reviseJob, submitJob } from './jobs.ts'
+import { cancelJobs, cancelSendsTo, jobImpact, reviseJob, submitJob } from './jobs.ts'
 import { type Draft, fingerprint, requireThat, TreesError, type View } from './ledger.ts'
 import { overflow, resolveQueue } from './queue.ts'
 import { finish } from './runner.ts'
@@ -44,6 +44,26 @@ export function actions(s: View, b: Branch, options: Options): Action[] {
     if (op.phase === 'failed') offer('retryJob', op.attempt, id)
   }
   offer('forkSegment', [b.id, b.model, b.thinking, b.modelTarget])
+  offer('deleteBranch', [
+    b.name,
+    b.source,
+    b.revision,
+    b.epoch,
+    b.stopped,
+    b.paused,
+    b.active,
+    b.queue,
+    b.automatic,
+    b.next,
+    b.interrupted,
+    b.continuing,
+    b.take,
+    b.tip,
+    branchBusy(b),
+    jobImpact(s, b),
+    s.get('session', 'main').initialBranchId,
+    s.all('branches').map((x) => x.id),
+  ])
   for (const key of b.queue)
     if (s.get('deliveries', key).actor === 'user') offer('cancelDelivery', key, key)
   return result
@@ -79,9 +99,20 @@ export function present(s: View, b: Branch, options: Options) {
     executionThinking: b.active ? s.get('executions', b.active).thinking : undefined,
     executionModel: b.active ? s.get('executions', b.active).model : undefined,
     initiator,
+    busy: branchBusy(b),
     overflow: b.stopped ? preview(s, b, options) : undefined,
     actions: actions(s, b, options),
   }
+}
+function halt(d: Draft, b: Branch, branch: string) {
+  const target = d.edit('branches', branch)
+  if (b.active && d.get('executions', b.active).owner === branch) finish(d, b.active, 'user_stop')
+  cancelJobs(d, target)
+  target.stopped = 'user_stop'
+  target.epoch = (b.epoch ?? 0) + 1
+  delete target.automatic
+  delete target.take
+  delete target.continuing
 }
 export function applyControl(d: Draft, cmd: Control, op: string, options: Options, locale?: Locale) {
   const branch = cmd.branch,
@@ -93,14 +124,40 @@ export function applyControl(d: Draft, cmd: Control, op: string, options: Option
     case 'acceptReference':
       return resolveQueue(d, b, cmd, options)
     case 'stop': {
+      halt(d, b, branch)
+      return {}
+    }
+    case 'deleteBranch': {
+      requireThat(cmd.confirmed === true, 'confirmation_required')
+      const others = d.all('branches').filter((x) => x.id !== branch)
+      requireThat(others.length > 0, 'last_branch')
+      const wasBusy = branchBusy(b)
+      requireThat(!wasBusy || cmd.stop === true, 'stop_required')
+      if (wasBusy) halt(d, b, branch)
+      cancelSendsTo(d, branch)
+      for (const key of b.queue) {
+        const m = d.edit('deliveries', key)
+        requireThat(m.to === branch && m.state === 'queued', 'corrupt_queue')
+        m.state = 'cancelled'
+      }
       const target = d.edit('branches', branch)
-      if (b.active && d.get('executions', b.active).owner === branch) finish(d, b.active, 'user_stop')
       cancelJobs(d, target)
-      target.stopped = 'user_stop'
-      target.epoch = (b.epoch ?? 0) + 1
-      delete target.automatic
-      delete target.take
+      delete target.active
+      delete target.paused
+      delete target.interrupted
       delete target.continuing
+      delete target.next
+      delete target.epoch
+      delete target.jobs
+      delete target.acknowledged
+      delete target.automatic
+      delete target.revision
+      delete target.take
+      delete target.stopped
+      target.queue = []
+      target.deleted = true
+      if (d.get('session', 'main').initialBranchId === branch)
+        d.edit('session', 'main').initialBranchId = others[0].id
       return {}
     }
     case 'resume':

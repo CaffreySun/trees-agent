@@ -59,7 +59,7 @@ export function area(s: View, a: Area, scope: Scope): Section {
     return within({ ...part, lines: selected(part.lines, ref) }, a.part)
   }
   const selector = a.compression
-  const list = s.all('replacements').filter((r) => r.mode === 'summary')
+  const list = s.all('replacements').filter((r) => r.mode === 'summary' && s.find('branches', r.branch))
   const at =
     'latest' in selector
       ? list.findLast((r) => r.branch === scope.self)
@@ -81,15 +81,18 @@ function contexts(s: View, scope: Scope, branch?: string) {
   for (const b of s.all('branches'))
     if (!branch || b.id === branch) parts.push(whole(s, sourceOf(s, { current: b.id }, scope)))
   for (const x of s.all('replacements'))
-    if (!branch || x.branch === branch) parts.push(whole(s, x.before))
+    if (s.find('branches', x.branch) && (!branch || x.branch === branch)) parts.push(whole(s, x.before))
   return parts
 }
 function place(s: View, part: Section, record: string, scope: Scope): Place {
   const { source, branch } = part
   const context = sourceOf(s, { contextOf: source }, scope)
-  const current = sourceOf(s, { current: branch }, scope) === context
+  const current = !!s.find('branches', branch) && sourceOf(s, { current: branch }, scope) === context
   const result: Place = { source, branch, record, current }
-  if (!result.current) result.replacement = s.all('replacements').find((r) => r.before === context)?.id
+  if (!result.current)
+    result.replacement = s
+      .all('replacements')
+      .find((r) => s.find('branches', r.branch) && r.before === context)?.id
   return result
 }
 export function locate(s: View, p: Point, scope: Scope) {

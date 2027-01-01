@@ -30,8 +30,8 @@ function sample(d: View, e: Execution, calls: Call[]) {
 // continuing never needs to replay the actions that just completed.
 export function checkRepetition(d: Draft, key: string, previous?: Streak): Streak | undefined {
   const e = d.get('executions', key)
-  const b = d.get('branches', e.owner)
-  if (e.error || !e.record || b.stopped || !b.epoch || b.jobs?.length) return
+  const b = d.find('branches', e.owner)
+  if (!b || e.error || !e.record || b.stopped || !b.epoch || b.jobs?.length) return
   if (previous && previous.epoch + 1 !== b.epoch) previous = undefined
   const calls = d.get('records', e.record).calls
   if (!calls?.length) {

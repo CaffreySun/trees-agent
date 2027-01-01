@@ -61,6 +61,8 @@ export interface Branch {
   revision?: number
   take?: { messages: Id[]; basis: string; reference?: boolean }
   stopped?: string
+  /** Deleted branches keep their identity for historical references and are hidden from active views. */
+  deleted?: boolean
 }
 export interface Receipt {
   operationId: Id
@@ -418,6 +420,7 @@ export type Control = { branch: Id; guard: string; operationId?: string } & (
   | { kind: 'processPrefix'; messages: Id[] }
   | { kind: 'acceptReference'; messageId: Id; confirmed: true }
   | { kind: 'stop' | 'continue' | 'resume' | 'drain' }
+  | { kind: 'deleteBranch'; confirmed: true; stop?: true }
   | { kind: 'rename'; name: string }
   | { kind: 'model'; model: string; thinking?: Thinking }
   | { kind: 'cancelDelivery'; messageId: Id }

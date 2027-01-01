@@ -139,9 +139,18 @@ export function guarded(b: Branch, cmd: Intent): CommandBody {
   if (!allowed) throw new Fault('stale_action', 409)
   return { ...cmd, branch: b.id, guard: allowed.guard }
 }
-export function lookup(s: { branches: Pick<Branch, 'id' | 'name'>[] }, key?: string) {
+export function lookup(
+  s: {
+    branches: Pick<Branch, 'id' | 'name'>[]
+    deletedBranches?: { id: string; name: string }[]
+  },
+  key?: string,
+) {
   const b = s.branches.find((x) => x.id === key)
-  if (!b) return t('common.branch.unknown')
+  if (!b) {
+    const gone = s.deletedBranches?.find((x) => x.id === key)
+    return gone ? t('common.branch.deleted', { name: gone.name }) : t('common.branch.unknown')
+  }
   return s.branches.some((x) => x.id !== b.id && x.name === b.name)
     ? t('common.format.join', { left: b.name, right: b.id.slice(0, 6) })
     : b.name

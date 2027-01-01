@@ -2,6 +2,13 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+### Changes for users · 用户可见的变化
+
+- Branches can now be deleted individually from Branch actions with a confirmation that names the branch and impact. Child branches remain, shared records and historical references stay readable, and deleting the start branch shifts the start to the earliest remaining branch. Deleting a running branch shows a separate reminder and requires confirming **Stop and delete**; cancelling changes nothing. Archives, read-only projects and the last remaining branch are protected. (#24)
+- 可以在「分支操作」中单独删除分支，确认窗口写明分支名和影响。子分支保留，共享记录和历史引用仍可回查；删除起始分支时起始分支顺延到最早仍存在的分支。运行中的分支会额外提醒并要求确认「停止并删除」，取消不改变状态；归档会话、只读项目和仅剩一条分支时不能删除。（#24）
+
 ## 0.4.13-preview.22 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.22`

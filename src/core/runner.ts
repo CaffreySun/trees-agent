@@ -129,7 +129,8 @@ export function schedule(db: Ledger, options: Options) {
     const ids = [...failures.keys()]
     await db.write((d) => {
       for (const key of ids) {
-        const b = d.get('branches', key)
+        const b = d.find('branches', key)
+        if (!b) continue
         if (b.active && d.get('executions', b.active).owner === key)
           finish(d, b.active, 'storage_interrupted')
         else if (ready(b)) d.edit('branches', key).stopped = 'storage_interrupted'
@@ -139,11 +140,13 @@ export function schedule(db: Ledger, options: Options) {
   }
   async function run(branch: string) {
     if (!options.execute || closed) return
-    const start = await db.write((d) => (closed ? undefined : register(d, branch, options)))
+    const start = await db.write((d) =>
+      closed || !d.find('branches', branch) ? undefined : register(d, branch, options),
+    )
     if (!start) return
     let execution: import('./types.ts').Execution | undefined
     if ('material' in start) {
-      if (closed || db.state.get('branches', branch).automatic !== start.id) return
+      if (closed || db.state.find('branches', branch)?.automatic !== start.id) return
       const c = new AbortController()
       autos.set(branch, { id: start.id, controller: c })
       const result: { plan: Plan; text?: string; error?: string } = { plan: start }
@@ -154,7 +157,9 @@ export function schedule(db: Ledger, options: Options) {
       } finally {
         autos.delete(branch)
       }
-      const next = await db.write((d) => (closed ? undefined : register(d, branch, options, result)))
+      const next = await db.write((d) =>
+        closed || !d.find('branches', branch) ? undefined : register(d, branch, options, result),
+      )
       if (next && 'material' in next) throw new TreesError('unexpected_auto_loop')
       execution = next
     } else execution = start
@@ -162,6 +167,8 @@ export function schedule(db: Ledger, options: Options) {
     const key = execution.id
     const controller = new AbortController()
     if (closed || db.state.get('executions', key).finished) return
+    const branchRow = db.state.find('branches', branch)
+    if (!branchRow) return
     controllers.set(key, controller)
     const execute = options.execute
     try {
@@ -169,7 +176,7 @@ export function schedule(db: Ledger, options: Options) {
         execute({
           sessionId: db.sessionId,
           branch,
-          branchName: db.state.get('branches', branch).name,
+          branchName: branchRow.name,
           executionId: key,
           model: execution.model,
           thinking: execution.thinking,
@@ -197,7 +204,7 @@ export function schedule(db: Ledger, options: Options) {
   }
   function wake() {
     for (const [branch, handle] of autos)
-      if (db.state.get('branches', branch).automatic !== handle.id) handle.controller.abort()
+      if (db.state.find('branches', branch)?.automatic !== handle.id) handle.controller.abort()
     for (const [key, c] of controllers) if (db.state.get('executions', key).finished) c.abort()
     if (closed || db.blocked) return
     manual.wake(pending, wake)
@@ -251,8 +258,11 @@ export function schedule(db: Ledger, options: Options) {
     interrupt(branch: string) {
       manual.abort(branch)
       autos.get(branch)?.controller.abort()
-      const key = db.state.get('branches', branch).active
-      if (key && db.state.get('executions', key).owner === branch) controllers.get(key)?.abort()
+      // The branch may already be hidden by a deletion commit, so look up
+      // executions by owner instead of reading its active pointer afterwards.
+      for (const [key, controller] of controllers) {
+        if (db.state.find('executions', key)?.owner === branch) controller.abort()
+      }
     },
     async close() {
       closed = true

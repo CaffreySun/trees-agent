@@ -314,3 +314,35 @@ TMPDIR=/private/tmp node --test --test-timeout=30000 --test-concurrency=1 --test
 - `TMPDIR=/private/tmp npm run test:web:required`（候选）：257 项中 255 项通过，2 项按环境条件跳过，0 项失败；日志另报告七个设置回归用例各通过一次。
 - `npm run test:design`（候选）：设计实验 8 项、协议检查和验收对照通过（20 + 46 + 7 + 36 项与 43 个子项各映射一次）。
 - 本次只改测试和本记录，没有改变产品行为，因此未改设计文档和 CHANGELOG；未运行需要真实模型的 `test:model` 和 `test:model:web`，未在 Linux CI 或 Windows 上直接重跑。同一文件的触摸移位用例（查询失败后取消操作）依赖 `Queue.guardClick` 的 500ms 移位窗口，首击只等待一次本地查询，本次未出现失败也未改动。
+
+## 删除分支与运行中先停后删
+
+[#24](https://github.com/CaffreySun/trees-agent/issues/24) 的旧版对照基线是 `afd1d62`，候选是 `772b86d`。2027 年 1 月 1 日在 macOS（Darwin 25.6.0 arm64）、Node.js 24.14.0、无头 Chrome（playwright-core）和临时工作区复查。用例使用合成模型响应，没有连接真实模型，也未在 Windows 上运行。
+
+候选新增 `control.deleteBranch` 与快照字段 `busy`、`deletedBranches`。分支是否正在运行的判定与「停止分支」可用条件同口径：未停止且有执行（含等待共享响应）、队列、手动作业、自动压缩或可继续工作。运行中分支的删除命令必须带 `stop: true` 和 `confirmed: true`，否则返回 `stop_required` 且不停止、不改变状态；确认后的同一提交先按停止规则停下该分支（发起共享响应时中止整次执行，只等待共享响应时不中止发起方），再取消目标队列、发往它的待投递摘要和手动作业，清理运行时字段并标记删除。外部中止信号等待提交确认后才发出，保存被拒时保留分支、队列和执行。删除后活动快照、目录摘要与置顶、关系、搜索范围、替换历史和 `@` 候选不再返回该分支；记录、节点、出处和已写入消息保留，旧历史引用、摘要出处和来源仍可回查，界面显示已删除分支名称。删除起始分支时同一提交把起始分支顺延到最早仍存在的分支；仅剩一条分支返回 `last_branch`；归档会话返回 `archived`，只读项目的 SDK 拒绝为 `branch_read_only`。最终文档、索引和本记录在后续文档提交补齐。
+
+```sh
+TMPDIR=/private/tmp npm run verify:fix -- afd1d62 772b86d test/business/branch-delete.test.ts:69 "空闲分支删除后从分支列表、搜索和操作中消失，子分支保留，共享出处仍可回查"
+TMPDIR=/private/tmp npm run verify:fix -- afd1d62 772b86d test/web/branch-delete.test.ts:33 "空闲分支删除先二次确认，取消不改变状态，删除后两窗口回退并清理草稿、搜索、引用和来源"
+```
+
+两条命令在基线 `afd1d62` 均停在指定行的断言，在候选 `772b86d` 均输出 `RED: expected assertion failed` 和 `GREEN: same test passed`：
+
+- 业务第 69 行：旧版分支快照没有 `busy` 字段，`undefined` 不等于 `false`；候选返回 `false`，随后删除分支并核对子分支保留、专属搜索消失、共享出处与直接记录仍可回查。
+- 工作台第 33 行：旧版「分支操作」菜单没有「删除分支」入口（计数为 0，期望 1）；候选通过后继续核对确认窗口、取消/Esc 不变、删除后两窗口回退、草稿/置顶/搜索/`@` 候选清理、来源与拓扑显示删除名称且不提供打开活分支。
+
+旧行为对照：在基线 `afd1d62` 与候选 `772b86d` 的独立工作树中分别运行同一既有测试（相同 Node 与 Chrome、合成响应）：
+
+- 业务：基线 136 项通过；候选 143 项通过（新增 7 项全部通过，既有 136 项通过数不变）。
+- 集成：基线 378 项中 376 项通过、2 项按环境跳过；候选 380 项中 378 项通过、2 项跳过（新增 2 项，既有行为数量不变）。
+- 服务：基线 39 项通过；候选 40 项通过（新增 1 项）。
+- 工作台：基线 257 项中 255 项通过、2 项按环境跳过、0 项失败；候选 262 项中 260 项通过、2 项跳过、0 项失败（新增 5 项，七个设置回归用例各通过一次）。既有删除会话、停止、队列、归档和侧栏用例的结果一致。
+
+验证范围与结果：
+
+- `TMPDIR=/private/tmp npm run check`（`772b86d`）：类型检查、Biome（0 错误，10 条既有警告）、业务测试 143 项、设置作用范围检查和 workflow 6 项通过。
+- `TMPDIR=/private/tmp npm run test:integration`（`772b86d`）：380 项中 378 项通过、2 项按环境跳过、0 项失败。
+- `TMPDIR=/private/tmp npm run test:service`（`772b86d`）：40 项通过。
+- `TMPDIR=/private/tmp node scripts/test.mjs web --test-timeout=60000`（`772b86d`）：262 项中 260 项通过、2 项按环境跳过、0 项失败；七个设置回归用例各通过一次。首次 `npm run test:web:required` 使用默认 30 秒超时时，既有的 `test/web/models.test.ts`「对话中的长模型列表可在窄屏和浅窗口内滚动、搜索，点击菜单外不改变模型」超时（其余 259 项通过、2 项跳过），该用例单独以 60 秒超时重跑 1.05 秒通过，随后上述全量重跑通过；未修改该用例。
+- `npm run test:design`（`772b86d`）：设计实验 8 项、协议检查和验收对照通过；验收原文摘要随 PRD 新增第 21 条验收例重算，21 + 46 + 7 + 36 项与 43 个子项各映射一次。
+- 未运行需要真实模型的 `test:model` 和 `test:model:web`；没有在 Windows 上复验，也没有专门模拟不响应中止的真实外部命令（沿用现有停止规则与既有工作区工具/超时用例）。2 项跳过沿用既有环境条件。

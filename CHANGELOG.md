@@ -2,7 +2,17 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.23 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.23`
+
+- docs(server): fix deleteBranch inline code quoting (#24)
+- docs(verification): record issue #24 branch deletion checks (#24)
+- docs(verification): record issue #25 slow-shift checks (#25)
+- fix(web): keep moved-button guard after slow queue actions (#25)
+- feat(web): add branch deletion with running-branch confirmation (#24)
+
+### Changes for users · 用户可见的变化
 
 ### Changes for users · 用户可见的变化
 

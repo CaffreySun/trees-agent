@@ -482,11 +482,10 @@
 .compose-top .chips {
   padding: 0;
 }
-.compose.dragging,
-.starter.dragging {
+.compose.dragging {
   border-color: var(--green);
 }
-.compose-drop {
+.attachment-drop {
   position: absolute;
   inset: 0;
   display: grid;

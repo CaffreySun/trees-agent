@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { Locator } from 'playwright-core'
 import { bench, branchHeading, button, click, shot } from '../support/browser.ts'
+
+// 页面主容器的版式，用于确认两个入口渲染的是同一种页面。
+const pageLayout = (main: Locator) =>
+  main.evaluate((el) => {
+    const style = getComputedStyle(el)
+    return {
+      display: style.display,
+      columns: style.gridTemplateColumns,
+      border: style.borderTopWidth,
+      radius: style.borderTopLeftRadius,
+      shadow: style.boxShadow,
+      padding: style.padding,
+    }
+  })
+const sectionShape = (main: Locator) =>
+  main
+    .locator('section > *')
+    .evaluateAll((els) =>
+      els.map(
+        (el) =>
+          el.tagName.toLowerCase() + (el.getAttribute('class') ? '.' + el.getAttribute('class') : ''),
+      ),
+    )
 
 test('另一会话发送新消息时列表更新，删除当前会话后重新打开回到有新消息的会话', async (t) => {
   const { window, app } = await bench(t)
@@ -185,6 +209,61 @@ test('从侧栏新建会话在主阅读区打开页面，侧栏可用，取消�
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
   await click(page, '取消')
   await branchHeading(page, '保留分支').waitFor()
+})
+
+test('新建会话页与项目首页版式一致，主容器不套用聊天输入框样式', async (t) => {
+  const { app, window } = await bench(t)
+  const page = await window()
+  await page.getByRole('heading', { name: '从一个会话开始' }).waitFor()
+  const home = page.locator('main.opening-page')
+  const homeStyle = await pageLayout(home)
+  assert.equal(homeStyle.border, '0px')
+  assert.equal(homeStyle.radius, '0px')
+  assert.equal(homeStyle.shadow, 'none')
+  assert.equal(homeStyle.columns.split(' ').length, 1)
+  const homeShape = await sectionShape(home)
+  assert.deepEqual(homeShape, ['img', 'h1', 'div.welcome-project row', 'form.opening-form'])
+  const homeBox = await page.locator('.opening-form').boundingBox()
+  assert.ok(homeBox)
+  assert.equal(await button(page, '取消').count(), 0)
+
+  await app.sessions.create({ name: '已有会话' })
+  await page.locator('.nav .session-row').filter({ hasText: '已有会话' }).waitFor()
+  await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
+  await page.getByRole('heading', { name: '新建会话', exact: true }).waitFor()
+  const main = page.locator('main.opening-page')
+  const style = await pageLayout(main)
+  // 旧版主容器带 compose 类，被聊天输入框样式画成带 1px 边框、19px 圆角和投影的卡片。
+  assert.equal(style.border, '0px')
+  assert.equal(style.radius, '0px')
+  assert.equal(style.shadow, 'none')
+  assert.equal(style.columns.split(' ').length, 1)
+  assert.deepEqual(style, homeStyle)
+  // 聚焦表单不改变主容器；旧版 .compose:focus-within 会把整页描绿。
+  await page.getByLabel('会话名称').focus()
+  const focused = await pageLayout(main)
+  assert.equal(focused.border, '0px')
+  assert.equal(focused.shadow, 'none')
+  // 聊天输入框的类名不能用在新建会话页的其它元素上。
+  assert.equal(
+    await page
+      .locator(
+        '.compose, .compose-wrap, .compose-top, .compose-actions, .compose-drop, .starter, .start-note',
+      )
+      .count(),
+    0,
+  )
+  // 两页结构一致：同样的项目图标、项目行与权限标记、同一张表单；差别只有标题与取消。
+  assert.deepEqual(await sectionShape(main), homeShape)
+  assert.equal(await main.locator('img[src="/icon.svg"]').count(), 1)
+  assert.equal(await main.locator('.welcome-project button.access').count(), 1)
+  const box = await page.locator('.opening-form').boundingBox()
+  assert.ok(box)
+  assert.deepEqual(
+    { x: box.x, y: box.y, width: box.width },
+    { x: homeBox.x, y: homeBox.y, width: homeBox.width },
+  )
+  assert.equal(await button(page, '取消').count(), 1)
 })
 
 test('配对、会话、发送、按段分叉、草稿、关系、跨窗口同步与重开', async (t) => {

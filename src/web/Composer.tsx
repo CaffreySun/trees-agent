@@ -396,7 +396,7 @@ export function Composer() {
         <InputFeedback slot="above" />
         <div className={'compose' + (attach.dragging ? ' dragging' : '')} {...attach.pass}>
           {attach.dragging && (
-            <div className="compose-drop" aria-hidden="true">
+            <div className="attachment-drop" aria-hidden="true">
               {tr('composer.drop')}
             </div>
           )}

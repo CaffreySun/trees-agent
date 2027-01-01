@@ -1684,10 +1684,14 @@ test('首次受理回执丢失后自动查询到失败，应按失败提示并�
   await click(page, '添加引用、命令或技能')
   await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
   await tag.waitFor()
+  const query = page.waitForRequest((r) => r.url().includes('/operations/'))
   await send.click()
   await received.promise
   await session.idle()
   release.resolve()
+  // The automatic query is issued inside the failed command's fallback; the
+  // UI can show its result before Playwright delivers the request event.
+  await query
   await page.locator('.toast').filter({ hasText: '压缩失败' }).waitFor()
   await tag.waitFor({ state: 'hidden' })
   await button(page, '重试').waitFor()
@@ -1742,10 +1746,14 @@ test('首次受理回执丢失后自动查询到完成，才提示查看原文�
   await click(page, '添加引用、命令或技能')
   await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
   await tag.waitFor()
+  const query = page.waitForRequest((r) => r.url().includes('/operations/'))
   await send.click()
   await received.promise
   await session.idle()
   release.resolve()
+  // The automatic query is issued inside the failed command's fallback; the
+  // UI can show its result before Playwright delivers the request event.
+  await query
   await page.locator('.toast').filter({ hasText: '原文可从替换历史查看' }).waitFor()
   await tag.waitFor({ state: 'hidden' })
   await page.locator('.entry.replaced-entry').waitFor()

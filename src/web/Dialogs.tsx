@@ -356,9 +356,11 @@ function Source({ query: q }: { query: Extract<Inspect, { kind: 'source' }> }) {
               {tr('composer.source.viewContext')}
             </button>
           )}
-          <button type="button" className="secondary" onClick={() => visit(q.branch)}>
-            {tr('composer.source.openBranch')}
-          </button>
+          {b && (
+            <button type="button" className="secondary" onClick={() => visit(q.branch)}>
+              {tr('composer.source.openBranch')}
+            </button>
+          )}
         </div>
         {q.record === null && <p>{tr('composer.source.origin')}</p>}
         {chosen && b && writable && (

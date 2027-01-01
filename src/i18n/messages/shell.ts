@@ -10,6 +10,7 @@ const en = {
   'shell.action.newBranch': 'New branch',
   'shell.action.renameBranch': 'Rename branch',
   'shell.action.stopBranch': 'Stop branch',
+  'shell.action.deleteBranch': 'Delete branch',
   'shell.action.replacements': 'Replacement history',
   'shell.action.chat': 'Chat',
   'shell.action.context': 'Context',
@@ -109,6 +110,18 @@ const en = {
   'shell.topbar.archivedRestore': 'Archived · Restore',
   'shell.topbar.search': 'Search records',
   'shell.topbar.branchMenu': 'Branch actions',
+
+  'shell.branch.delete.title': 'Delete branch',
+  'shell.branch.delete.submit': 'Confirm delete branch',
+  'shell.branch.delete.stopAndSubmit': 'Stop and delete',
+  'shell.branch.delete.warning':
+    'Its context and history (including replacement history), drafts, queued messages, pin and pending manual compaction will be discarded or stop working. Child branches are kept, and only this branch is deleted. Changed project files aren’t rolled back.',
+  'shell.branch.delete.running':
+    'This branch is still running (executing, queued, waiting to retry, auto-compacting or processing manual work). After you confirm, Trees stops its work first and then deletes it. External actions already taken may still apply.',
+  'shell.branch.delete.only':
+    'A session must keep at least one branch. Delete the session to remove it.',
+  'shell.branch.delete.readOnly': 'The project is read-only. Branches can’t be deleted.',
+  'shell.branch.notify.delete': 'Branch deleted',
 
   'shell.opening.createdCheck': 'Session created. The first message still needs checking.',
   'shell.opening.firstTask': 'First task (optional)',
@@ -237,6 +250,7 @@ const zhCN: Record<ShellKey, Message> = {
   'shell.action.newBranch': '新建分支',
   'shell.action.renameBranch': '重命名分支',
   'shell.action.stopBranch': '停止分支',
+  'shell.action.deleteBranch': '删除分支',
   'shell.action.replacements': '替换历史',
   'shell.action.chat': '对话',
   'shell.action.context': '上下文',
@@ -329,6 +343,17 @@ const zhCN: Record<ShellKey, Message> = {
   'shell.topbar.archivedRestore': '已归档 · 恢复',
   'shell.topbar.search': '搜索记录',
   'shell.topbar.branchMenu': '分支操作',
+
+  'shell.branch.delete.title': '删除分支',
+  'shell.branch.delete.submit': '确认删除分支',
+  'shell.branch.delete.stopAndSubmit': '停止并删除',
+  'shell.branch.delete.warning':
+    '将清除该分支的上下文与历史（含替换历史）、草稿、排队消息、置顶偏好和待处理的手动压缩。从它分出的子分支会保留，只删除这一条分支。项目文件不会回滚。',
+  'shell.branch.delete.running':
+    '该分支正在运行（执行中、排队、等待重试、自动压缩或等待处理手动压缩等）。确认后将先停止该分支的工作，再删除它；已经执行的外部操作可能仍然生效。',
+  'shell.branch.delete.only': '会话至少保留一条分支，要移除整个会话请删除会话。',
+  'shell.branch.delete.readOnly': '项目为只读模式，不能删除分支。',
+  'shell.branch.notify.delete': '分支已删除',
 
   'shell.opening.createdCheck': '会话已创建，首条消息待核对。',
   'shell.opening.firstTask': '首条任务（可选）',

@@ -46,16 +46,20 @@ export async function createTreesCore(options: Options) {
   )
   const sessionId = options.sessionId ?? id()
   const db = new Ledger(sessionId, options.storage)
-  const initialBranchId = options.initialState ? db.restore(options.initialState) : id()
+  const rootBranchId = options.initialState ? db.restore(options.initialState) : id()
+  const initial = () => db.state.get('session', 'main').initialBranchId
   if (options.initialState) validatePluginVersions(db.state)
   if (options.onEvent) watchEvents(db, options.onEvent)
   if (!options.initialState)
     await db.write((d) => {
-      d.put('session', 'main', { initialBranchId, allowance: allowance(options.maxCalls) })
+      d.put('session', 'main', {
+        initialBranchId: rootBranchId,
+        allowance: allowance(options.maxCalls),
+      })
       const source = id()
-      d.put('sources', source, { tip: null, branch: initialBranchId, omitted: [] })
-      d.put('branches', initialBranchId, {
-        id: initialBranchId,
+      d.put('sources', source, { tip: null, branch: rootBranchId, omitted: [] })
+      d.put('branches', rootBranchId, {
+        id: rootBranchId,
         name: translate(language(options), 'server.branch.initial'),
         model: options.model,
         modelTarget: options.modelTarget?.(options.model),
@@ -73,7 +77,9 @@ export async function createTreesCore(options: Options) {
     })
   const runner = schedule(db, metered(db, options))
   return {
-    initialBranchId,
+    get initialBranchId() {
+      return initial()
+    },
     sessionId,
     subscribe: db.subscribe.bind(db),
     async pluginState(branch: string, pluginId: string) {
@@ -153,14 +159,15 @@ export async function createTreesCore(options: Options) {
       })
     },
     async snapshot() {
+      const active = new Set(db.state.all('branches').map((b) => b.id))
       return structuredClone({
         sessionId,
-        initialBranchId,
+        initialBranchId: initial(),
         version: db.state.version,
         storagePending: runner.saveProblem,
         allowance: db.state.get('session', 'main').allowance,
         relations: db.state.all('deliveries').flatMap((m) =>
-          m.from
+          m.from && active.has(m.from) && active.has(m.to)
             ? [
                 {
                   from: m.from,
@@ -176,6 +183,7 @@ export async function createTreesCore(options: Options) {
               ]
             : [],
         ),
+        deletedBranches: db.state.deletedBranches().map((b) => ({ id: b.id, name: b.name })),
         branches: db.state.all('branches').map((b) => present(db.state, b, options)),
       })
     },
@@ -199,6 +207,21 @@ export async function createTreesCore(options: Options) {
     },
     async control(request: Control, locale?: Locale): Promise<import('./types.ts').Receipt> {
       const { operationId, ...body } = structuredClone(request)
+      if (body.kind === 'deleteBranch') {
+        const repeated = Boolean(operationId && db.state.find('operations', operationId))
+        if (!repeated)
+          requireThat(
+            guard(db.state, body.branch, 'deleteBranch', options) === body.guard,
+            'stale_action',
+          )
+        const receipt = await db.command(operationId, body, (d, op) =>
+          applyControl(d, body, op, options, locale),
+        )
+        // Wait for the stop-and-delete commit before aborting external work so
+        // a rejected save leaves the branch and its execution untouched.
+        if (!repeated) runner.interrupt(body.branch)
+        return receipt
+      }
       const stopping =
         body.kind === 'stop' && (!operationId || !db.state.find('operations', operationId))
       if (stopping)
@@ -218,10 +241,10 @@ export async function createTreesCore(options: Options) {
     async savedResult(record: string, result: string, offset = 0, length = 8192) {
       return savedResult(db.state, record, result, offset, length)
     },
-    async search(request: Search, self = initialBranchId) {
+    async search(request: Search, self = initial()) {
       return structuredClone(search(db.state, request, { self }))
     },
-    async read(target: ReadTarget, self = initialBranchId) {
+    async read(target: ReadTarget, self = initial()) {
       return structuredClone(read(db.state, target, { self }))
     },
     async replacements(branch: string) {

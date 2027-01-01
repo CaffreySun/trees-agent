@@ -73,22 +73,25 @@ export function branchReader() {
     return inspect(file, session, (db) => {
       const rows = db.prepare("SELECT key,data FROM entries WHERE kind='branches' ORDER BY rowid").all()
       const ref = db.prepare('SELECT json_extract(data,?) AS value FROM entries WHERE kind=? AND key=?')
-      const branches = rows.map((row) => {
+      const branches = rows.flatMap((row) => {
         const b: Branch = JSON.parse(String(row.data))
         requireThat(b.id === row.key && typeof b.name === 'string', 'corrupt_branch')
-        return branchSummary(
-          b,
-          (key) => {
-            const owner = ref.get('$.owner', 'executions', key)?.value
-            requireThat(typeof owner === 'string', 'corrupt_execution')
-            return owner
-          },
-          (key) => {
-            const phase = ref.get('$.phase', 'operations', key)?.value
-            requireThat(phase === 'running' || phase === 'failed', 'corrupt_job')
-            return phase
-          },
-        )
+        if (b.deleted) return []
+        return [
+          branchSummary(
+            b,
+            (key) => {
+              const owner = ref.get('$.owner', 'executions', key)?.value
+              requireThat(typeof owner === 'string', 'corrupt_execution')
+              return owner
+            },
+            (key) => {
+              const phase = ref.get('$.phase', 'operations', key)?.value
+              requireThat(phase === 'running' || phase === 'failed', 'corrupt_job')
+              return phase
+            },
+          ),
+        ]
       })
       cache.set(session, { stamp: file.wal ? '' : file.stamp, branches })
       return branches

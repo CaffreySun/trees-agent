@@ -161,6 +161,12 @@ export function openCatalog(data: string, workspace: string) {
     requireThat(row.revision === input.revision, 'revision_conflict')
     return row
   }
+  function clearBranchPin(session: string, branch: string) {
+    return (
+      db.prepare('DELETE FROM sidebar_pins WHERE session=? AND branch=?').run(session, branch)
+        .changes !== 0
+    )
+  }
   function pin(input: PinChange) {
     const { id, branch, pinned, operationId, revision } = input
     requireThat(typeof pinned === 'boolean', 'invalid_arguments')
@@ -264,6 +270,7 @@ export function openCatalog(data: string, workspace: string) {
     create,
     list,
     pin,
+    clearBranchPin,
     rename,
     touch,
     check,

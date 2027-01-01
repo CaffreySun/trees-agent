@@ -56,6 +56,14 @@ function complete(d: Draft, branch: string, id: string, phase: 'cancelled' | 'do
 export function cancelJobs(d: Draft, b: Branch) {
   for (const key of b.jobs ?? []) complete(d, b.id, key, 'cancelled')
 }
+// A branch deletion invalidates manual summary deliveries addressed to it.
+export function cancelSendsTo(d: Draft, target: string) {
+  for (const branch of d.all('branches'))
+    for (const key of branch.jobs ?? []) {
+      const job = d.find('jobs', key)
+      if (job?.kind === 'send' && job.to === target) complete(d, branch.id, key, 'cancelled')
+    }
+}
 export function reviseJob(d: Draft, id: string, retry: boolean) {
   const op = d.edit('operations', id)
   if (!retry) complete(d, d.get('jobs', id).branch, id, 'cancelled')
@@ -67,8 +75,9 @@ export function reviseJob(d: Draft, id: string, retry: boolean) {
   }
 }
 function eligible(s: View, job: Job) {
-  const b = s.get('branches', job.branch)
   if (s.get('operations', job.id).phase !== 'running') return false
+  const b = s.find('branches', job.branch)
+  if (!b) return false
   if (job.kind !== 'send')
     return !b.active && b.jobs?.find((k) => s.get('jobs', k).kind !== 'send') === job.id
   const last = s.get('records', s.get('nodes', job.range.last).record)

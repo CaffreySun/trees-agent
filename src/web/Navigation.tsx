@@ -30,7 +30,7 @@ import {
 import { memo, type ReactNode, useEffect, useState } from 'react'
 import type { BranchSummary } from '../core/branches.ts'
 import type { SessionInfo } from '../sdk/index.ts'
-import { ControlDialog } from './Controls.tsx'
+import { BranchDelete, ControlDialog } from './Controls.tsx'
 import { browserLogin, describe, request, sessionPath } from './client.ts'
 import { SearchRecords } from './Dialogs.tsx'
 import { type Translator, useT } from './i18n.tsx'
@@ -745,6 +745,17 @@ export function Topbar({
                   {tr('shell.action.stopBranch')}
                 </button>
               )}
+              <hr />
+              <button
+                type="button"
+                className="negative"
+                disabled={!writable || space.readOnly}
+                title={space.readOnly ? tr('shell.branch.delete.readOnly') : undefined}
+                onClick={() => open(<BranchDelete id={b.id} />)}
+              >
+                <Trash2 />
+                {tr('shell.action.deleteBranch')}
+              </button>
             </>
           )}
           <button type="button" onClick={() => inspect({ kind: 'replacements', branch: b.id })}>

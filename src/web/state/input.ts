@@ -69,6 +69,7 @@ type Event =
   | { type: 'edit'; branch: string; draft: Draft }
   | { type: 'insert'; branch: string; at: number; text: string }
   | { type: 'begin'; branch: string; operationId: string; draft?: Input }
+  | { type: 'removed'; branches: string[] }
   | { type: 'ack' | 'uncertain' | 'failed'; operationId: string }
   | AttachmentEvent
   | CompressionEvent
@@ -173,6 +174,19 @@ export function failedFiles(draft: { files?: LocalFile[] }) {
   return !!draft.files?.some((x) => x.status === 'failed')
 }
 export function input(prev: Local, event: Event): Local {
+  if (event.type === 'removed') {
+    const gone = new Set(event.branches)
+    return {
+      ...prev,
+      drafts: Object.fromEntries(Object.entries(prev.drafts).filter(([branch]) => !gone.has(branch))),
+      outbox: Object.fromEntries(
+        Object.entries(prev.outbox).filter(([, entry]) => !gone.has(entry.branch)),
+      ),
+      compressions: Object.fromEntries(
+        Object.entries(prev.compressions).filter(([, entry]) => !gone.has(entry.branch)),
+      ),
+    }
+  }
   if (event.type === 'prepare')
     return { ...prev, openings: { ...prev.openings, [event.workspace]: event.value } }
   if (event.type === 'created') {

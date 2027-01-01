@@ -40,6 +40,7 @@ const en = {
   'error.tool_check_failed': 'A plugin could not finish checking the tool. The call did not run.',
   'error.tool_rejected': 'A plugin declined this tool call.',
   'error.read_only': 'The project is read-only. Files and project settings can’t be changed.',
+  'error.branch_read_only': 'The project is read-only. Branches can’t be deleted.',
   'error.shell_disabled':
     'Local MCP servers need command permission for this project. Enable commands in project permissions, then enable the server.',
   'error.unsafe_data_directory': 'The data directory changed. Check the real path and restart.',
@@ -106,6 +107,9 @@ const en = {
   'error.session_busy': 'Another service is using this session.',
   'error.missing_session': 'The session was deleted or isn’t in this workspace.',
   'error.missing_branches': 'This branch is no longer available. Refresh the session and try again.',
+  'error.confirmation_required': 'Confirm branch deletion first.',
+  'error.stop_required': 'This branch is still running. Confirm to stop its work before deleting it.',
+  'error.last_branch': 'A session must keep at least one branch. Delete the session to remove it.',
   'error.archived': 'Archived sessions are read-only.',
   'error.invalid_workspace': 'Enter an absolute path or a path starting with ~/.',
   'error.stale_project_preview':
@@ -239,6 +243,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.tool_check_failed': '插件检查失败，工具未执行。',
   'error.tool_rejected': '插件拒绝了本次工具调用。',
   'error.read_only': '项目为只读模式，无法修改文件或项目设置。',
+  'error.branch_read_only': '项目为只读模式，不能删除分支。',
   'error.shell_disabled':
     '启动本地 MCP 服务需要本项目的命令执行权限。请先在项目权限中开启命令，再启用服务。',
   'error.unsafe_data_directory': '数据目录已变更，请核对实际路径并重启。',
@@ -292,6 +297,9 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.session_busy': '另一个服务正在使用这个会话。',
   'error.missing_session': '会话已删除或不在当前工作区。',
   'error.missing_branches': '该分支不可用，请刷新会话后重试。',
+  'error.confirmation_required': '请先确认删除分支。',
+  'error.stop_required': '该分支正在运行，请确认先停止再删除。',
+  'error.last_branch': '会话至少保留一条分支，要移除整个会话请删除会话。',
   'error.archived': '已归档，只能查看。',
   'error.invalid_workspace': '请输入本机项目的绝对路径，或以 ~/ 开头的路径。',
   'error.stale_project_preview':

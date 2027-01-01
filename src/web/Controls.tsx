@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MessageField, useDialogMessage } from './Attachments.tsx'
 import { useSubmitCompression } from './Compression.tsx'
 import { Fault, uncertain } from './client.ts'
@@ -16,6 +16,7 @@ import {
   recordCount,
   short,
   TextArea,
+  useDialogs,
   useSettingsLauncher,
   useSite,
   useTree,
@@ -242,6 +243,51 @@ export function ControlDialog({ kind, target: b }: { kind: ActionKind; target: B
           <Load error={error} />
         ))}
       {kind === 'grant' && <p>{tr('composer.controls.grant.message', { limit: quota?.limit ?? '' })}</p>}
+    </Modal>
+  )
+}
+
+export function BranchDelete({ id }: { id: string }) {
+  const tr = useT()
+  const { snapshot: s, space, writable, control } = useTree()
+  const { go, online, notify } = useSite()
+  const { close } = useDialogs()
+  const b = s.branches.find((x) => x.id === id)
+  useEffect(() => {
+    if (!b) close()
+  }, [b, close])
+  if (!b) return null
+  const only = s.branches.length <= 1
+  const running = b.busy
+  const readOnly = space.readOnly
+  const next = s.branches.find((x) => x.id !== b.id)?.id ?? ''
+  const submit = running ? tr('shell.branch.delete.stopAndSubmit') : tr('shell.branch.delete.submit')
+  return (
+    <Modal
+      title={tr('shell.branch.delete.title')}
+      submit={submit}
+      danger
+      disabled={!online || !writable || readOnly || only}
+      onSubmit={async () => {
+        const intent = {
+          kind: 'deleteBranch' as const,
+          confirmed: true as const,
+          ...(running ? { stop: true as const } : {}),
+        }
+        await control(intent, b)
+        notify(tr('shell.branch.notify.delete'))
+        go(space.id, s.sessionId, next)
+      }}
+    >
+      <h3>{b.name}</h3>
+      {only && <p className="negative">{tr('shell.branch.delete.only')}</p>}
+      {readOnly && !only && <p className="negative">{tr('shell.branch.delete.readOnly')}</p>}
+      {running && !only && !readOnly && (
+        <p className="negative" role="alert">
+          {tr('shell.branch.delete.running')}
+        </p>
+      )}
+      {!only && <p className="negative">{tr('shell.branch.delete.warning')}</p>}
     </Modal>
   )
 }

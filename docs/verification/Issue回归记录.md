@@ -288,3 +288,29 @@ TMPDIR=/private/tmp npm run verify:fix -- e84980d 99f4cc0 test/web/workbench.tes
 - `TMPDIR=/private/tmp npm run test:web:required`（`99f4cc0`）：257 项中 255 项通过，2 项按环境条件跳过，0 项失败；日志另报告七个设置回归用例各通过一次。
 - `npm run test:design`（`99f4cc0`）：设计实验 8 项、协议检查和验收对照通过（20 + 46 + 7 + 36 项与 43 个子项各映射一次）。
 - 未运行需要真实模型的 `test:model` 和 `test:model:web`；没有验证 Windows、真实系统字体渲染或真实屏幕阅读器中的表现；2 项跳过沿用原有环境条件。
+
+## Linux CI 上的浏览器压缩用例竞态
+
+[#23](https://github.com/CaffreySun/trees-agent/issues/23) 的两条浏览器用例在 Linux CI 的 `test:web:required` 中偶发失败（run 53078843260、53082645905 与 53081923262），基线 `be3d455`。2027 年 1 月 1 日在 macOS（Darwin 25.6.0）、Node.js 24.14.0、无头 Chrome（playwright-core 1.66.0）和临时工作区复查；用例使用合成模型响应，没有连接真实模型，也未在 Linux CI 或 Windows 上直接重跑。两条都是测试的等待或计数方式与异步时序竞态，产品逻辑不需要改动。
+
+**连续触摸发送压缩。** `test/web/compression-recovery.test.ts` 先用 `doubleClick(..., 'touch')` 在发送按钮上触摸一次并等待命令标签隐藏，再在同一坐标触摸第二次。第一次触摸启动压缩，`compressAll()` 同步置 `submitting`、`busy`，并以 `samePending` 禁用发送按钮；受理回执返回后命令标签清除，按钮恢复可用，草稿仍保留。等待标签隐藏把两次触摸的间隔拉长到「两次本地请求 + 压缩任务 + React 渲染」的耗时。在慢环境里该间隔超过浏览器的多击判定窗口时，第二次触摸被浏览器算成新的单击（`click.detail === 1`），此时命令已清除，`send()` 把保留的草稿作为普通消息发出，得到 `['replace', 'send']`。在 macOS 上用临时副本给 `**/commands` 注入 800ms 延迟即可稳定复现该断言失败；临时探针显示正常速度下第二次触摸的 `click.detail === 2`，被发送按钮的 `e.detail > 1` 保护忽略，且压缩等待期间按钮为禁用状态。
+
+修复不改产品行为：用例在 `**/commands` 上暂存响应，保证第二次触摸发生在同一次连续触摸且命令仍在处理中；核对两次触摸坐标都命中发送按钮、等待期间标签可见且发送按钮禁用；放行响应后断言只提交一次 `replace`、草稿保留且历史仅一条摘要；回执清除标签后，再以浏览器多击后续点击（`detail === 2`）触发同一坐标，断言仍不会发送草稿；最后由 Enter 正常发出保留的草稿。
+
+**回执丢失后的自动查询。** `test/web/compress.test.ts` 的失败用例等待 POST `/commands` 的响应后中止它。页面 `fetch` 拒绝时，`Tree.send`（`src/web/App.tsx`）在不确定分支自动 GET `/operations/{operationId}` 核对原操作，这不是 `useQueryCompression` 或 `CompressionSync` 的轮询。界面出现「压缩失败」提示、命令标签清除和「重试」按钮都以这次查询已返回为条件。用例用 `page.on('request')` 统计 `/operations/` 请求数，却在界面等待之后立刻断言 `checks === 1`；Playwright 的请求事件由浏览器网络事件异步送达，可能晚于页面读完查询响应并完成渲染，于是 CI 出现界面已显示结果而 `checks` 仍为 0。`times: 1` 的命令路由在首次处理后会解除拦截，查询请求可绕过 Fetch 拦截直连本地服务，进一步失去事件顺序保证。同一文件里相邻的「自动查询到完成」用例有同样的计数方式，一并修正。
+
+修复在放行响应前用 `page.waitForRequest` 监听 `/operations/` 请求，先等到事件到达再断言界面和 `checks === 1`，保留原有请求次数、历史、草稿和发送按钮断言。没有增加固定等待。
+
+两条都是纯测试改动，产品代码在 `be3d455` 和候选之间相同，`verify:fix` 在旧版和候选运行同一测试无法区分，因此改用可重放证据：
+
+```sh
+# 在临时副本中给 **/commands 注入 800ms 延迟：旧版用例在第 156 行失败，实际 ['replace', 'send']；候选用例通过
+TMPDIR=/private/tmp node --test --test-timeout=30000 --test-concurrency=1 --test-name-pattern="连续触摸发送压缩时|首次受理回执丢失后自动查询到" test/web/compression-recovery.test.ts test/web/compress.test.ts
+```
+
+- 上述命令循环 20 次，每次 3 项通过、0 项失败；另在 4 个 CPU 占用进程下循环 5 次，同样全部通过。
+- 旧版基线用例注入 800ms 延迟后复现 `AssertionError ... actual: [ 'replace', 'send' ], expected: [ 'replace' ]`（原有 CI 失败 run 53078843260、53082645905 的同一断言）；候选用例在受理前后各注入 800ms 延迟后通过。
+- `TMPDIR=/private/tmp npm run check`（候选）：类型检查、Biome（0 错误，10 条既有警告）、业务 136 项、设置作用范围检查和 workflow 6 项通过。
+- `TMPDIR=/private/tmp npm run test:web:required`（候选）：257 项中 255 项通过，2 项按环境条件跳过，0 项失败；日志另报告七个设置回归用例各通过一次。
+- `npm run test:design`（候选）：设计实验 8 项、协议检查和验收对照通过（20 + 46 + 7 + 36 项与 43 个子项各映射一次）。
+- 本次只改测试和本记录，没有改变产品行为，因此未改设计文档和 CHANGELOG；未运行需要真实模型的 `test:model` 和 `test:model:web`，未在 Linux CI 或 Windows 上直接重跑。同一文件的触摸移位用例（查询失败后取消操作）依赖 `Queue.guardClick` 的 500ms 移位窗口，首击只等待一次本地查询，本次未出现失败也未改动。

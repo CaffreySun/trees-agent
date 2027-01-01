@@ -16,7 +16,8 @@ const tab = (dialog: import('playwright-core').Locator, name: string) => btn(dia
 test('英文界面：跟随系统即英文，设置里切到简体中文立即生效并保留，切回英文后新建任务生成英文默认名', async (t) => {
   const { window, app } = await bench(t, () => frames('Done.'), { browserLocale: 'en-US' })
   const page = await window()
-  await page.getByRole('heading', { name: 'Start with a conversation' }).waitFor()
+  const input = page.getByRole('textbox', { name: 'Message', exact: true })
+  await input.waitFor()
   await noRawKeys(page)
 
   // English chrome comes from the directory response, without saving a choice.
@@ -57,7 +58,7 @@ test('英文界面：跟随系统即英文，设置里切到简体中文立即�
 
   // The choice survives a reload and does not depend on the browser language.
   await page.reload()
-  await page.getByRole('heading', { name: '从一个会话开始' }).waitFor()
+  await page.getByRole('textbox', { name: '消息', exact: true }).waitFor()
   await click(page, '设置')
   const chinese = page.locator('dialog[open]')
   await chinese.getByRole('heading', { name: '设置' }).waitFor()
@@ -82,8 +83,8 @@ test('英文界面：跟随系统即英文，设置里切到简体中文立即�
   assert.ok(await trigger.evaluate((el) => document.activeElement === el))
 
   // A session started from the English workbench gets the English default name.
-  await page.getByRole('textbox', { name: 'First task (optional)' }).fill('Draft the release notes')
-  await click(page, 'Create and send')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Draft the release notes')
+  await click(page, 'Send message')
   await page.getByText('Done.', { exact: true }).waitFor()
   await page.getByRole('heading', { name: 'Start', exact: true }).waitFor()
   await page.getByText('Idle', { exact: true }).waitFor()

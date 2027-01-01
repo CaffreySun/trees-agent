@@ -6,7 +6,7 @@ import { build } from 'esbuild'
 import type { Locator, Page, Request } from 'playwright-core'
 import { type App, createWorkspaceOpener } from '../../src/sdk/index.ts'
 import { projectPath } from '../../src/server/projects.ts'
-import { bench, button, click } from '../support/browser.ts'
+import { bench, button, click, projectBadge } from '../support/browser.ts'
 
 const shared = 'Shared-catalog'
 const labels = ['red', 'blue'] as const
@@ -38,7 +38,7 @@ test('[settings:entry] 打开项目后软件设置只保留全局页签，权限
   await controls(settings, 'Models').click()
   assert.equal(await controls(settings, 'Set as project default').count(), 0)
   await page.keyboard.press('Escape')
-  await button(page, 'Project can be edited').press('Enter')
+  await button(page, 'Project settings Atlas Web').press('Enter')
   const project = dialog(page, 'Project settings')
   await project.getByText(realpathSync(workspace), { exact: true }).waitFor()
   assert.deepEqual(await tabs(project), ['Project & skills', 'Models', 'MCP', 'Plugins'])
@@ -94,7 +94,7 @@ async function projects(t: TestContext) {
     }
   }
   const page = await window()
-  await click(page, '项目可读写')
+  await projectBadge(page, 'Atlas Web').click()
   await click(page, '关闭项目')
   await click(page, '确认关闭项目')
   await button(page, '重新打开 Atlas Web').waitFor()
@@ -178,15 +178,15 @@ test('[settings:matrix] 无项目、单项目与同名项目切换时遍历全�
   }
   await inspect('深色')
   await open('red')
-  await button(page, '项目可读写').waitFor()
+  await page.locator('.project.here').waitFor()
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
   await inspect('浅色')
   await open('blue')
   await button(page, 'blue/app').waitFor()
-  await page.locator('.welcome-project').getByText('red/app', { exact: true }).waitFor()
+  await page.locator('.project.here strong').filter({ hasText: 'red/app' }).waitFor()
   await inspect('深色')
   await click(page, 'blue/app')
-  await page.locator('.welcome-project').getByText('blue/app', { exact: true }).waitFor()
+  await page.locator('.project.here strong').filter({ hasText: 'blue/app' }).waitFor()
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
   await inspect('浅色')
 })
@@ -241,7 +241,7 @@ test('[settings:sources] 从同名项目行查看各自的指令、技能和 MCP
     await page.keyboard.press('Escape')
     await project.waitFor({ state: 'detached' })
   }
-  await page.locator('.welcome-project').getByText('red/app', { exact: true }).waitFor()
+  await page.locator('.project.here strong').filter({ hasText: 'red/app' }).waitFor()
 })
 
 test('[settings:grant] 双窗口在乙中修改甲的权限，迟到的旧授权请求不能修改任何项目', async (t) => {
@@ -252,7 +252,7 @@ test('[settings:grant] 双窗口在乙中修改甲的权限，迟到的旧授权
   const access = '/v1/workspaces/access'
   async function prepare(target: Page) {
     await click(target, 'blue/app')
-    await target.locator('.welcome-project').getByText('blue/app', { exact: true }).waitFor()
+    await target.locator('.project.here strong').filter({ hasText: 'blue/app' }).waitFor()
     const settings = await otherProject(target, 'red')
     await controls(settings, '改为只读').click()
     await dialog(target, '改为只读').getByText(root('red'), { exact: true }).waitFor()
@@ -339,7 +339,7 @@ test('[settings:late] 另一窗口关闭甲后，迟到的甲服务列表不能�
   await click(second, '确认关闭项目')
   await page.getByRole('status').filter({ hasText: '已关闭「red/app」的项目设置' }).waitFor()
   await project.waitFor({ state: 'detached' })
-  await click(page, '项目可读写')
+  await page.locator('.project.here .project-badge').click()
   const next = dialog(page, '项目设置')
   await next.getByText(root('blue'), { exact: true }).waitFor()
   await controls(next, 'MCP').click()
@@ -415,6 +415,6 @@ test('[settings:context] 全局设置和子弹窗无法取得项目上下文，�
   assert.equal(await contexts('断开本窗口'), '')
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
-  await click(page, '项目可读写')
+  await click(page, '项目设置 Atlas Web')
   assert.equal(await contexts('项目设置'), 'project')
 })

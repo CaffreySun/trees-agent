@@ -180,7 +180,6 @@ export function App() {
   const [savedLanguage, setSavedLanguage] = useState<{ auth: number; language: Language }>()
   const [preferred] = useState(restore)
   const [selected, move] = useState<Position>(),
-    [openingOrigin, setOpeningOrigin] = useState<Position>(),
     [lastBranch, remember] = useState<Record<string, string>>({})
   const [deleted, afterDelete] = useState<string>()
   const [left, setLeft] = useState(() => window.innerWidth >= 900)
@@ -251,8 +250,6 @@ export function App() {
   }
   const pos = selected ?? openingPosition(dir, preferred)
   if (dir && !selected) move(pos)
-  const here = useRef(pos)
-  here.current = pos
   const folder = dir?.folders.find((x) => x.space.id === pos.workspace) ?? dir?.folders[0]
   const serviceVersion = useRef<string | undefined>(undefined)
   useEffect(() => {
@@ -286,7 +283,6 @@ export function App() {
   // From the project-free workbench the session list arrives only after trust is confirmed.
   const go = useCallback(
     (workspace: string, next = space ? '' : undefined, b = '', opening = false) => {
-      if (opening) setOpeningOrigin((old) => (here.current.compose ? old : here.current))
       const position: Position = opening
         ? { workspace, session: '', branch: '', compose: true }
         : { workspace, session: next, branch: b }
@@ -427,7 +423,6 @@ export function App() {
     session,
     branch,
     go,
-    openingOrigin,
     afterDelete,
     left,
     setLeft,

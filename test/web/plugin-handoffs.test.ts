@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Page } from 'playwright-core'
-import { bench, branchHeading, button, click } from '../support/browser.ts'
+import { bench, branchHeading, button, click, createSession } from '../support/browser.ts'
 import { dialog, enable, inDialog, message, openOverview, settings, usePlugin } from './plugin-ui.ts'
 
 async function draft(page: Page, text: string) {
@@ -250,9 +250,12 @@ test('从另一项目整页定位改名后的条目，重开时核对项目，�
     guard: await session.guard(branch, 'rename'),
   })
   await click(page, 'Stock')
-  await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
-  await page.getByLabel('会话名称').fill('库存')
-  await click(page, '创建会话')
+  await page.locator('.project.here strong').filter({ hasText: 'Stock' }).waitFor()
+  await createSession(page, '库存', 'Stock')
+  const stockRow = page.locator('.nav .session-row').filter({ hasText: '库存' })
+  await stockRow.waitFor()
+  await stockRow.click()
+  await page.locator('.top').getByText('库存', { exact: true }).waitFor()
   await draft(page, '库存草稿')
   async function enterOrder() {
     const response = page.waitForResponse(
@@ -329,8 +332,7 @@ for (const slot of ['project', 'panel']) {
     const field = dialog(page, '填写备注').getByRole('textbox')
     await field.fill(text)
     await click(other, '新建会话')
-    await other.getByLabel('会话名称').fill('资料核对')
-    await click(other, '创建会话')
+    await createSession(other, '资料核对')
     await button(other, '资料核对').waitFor()
     await button(page, '资料核对').waitFor()
     assert.equal(await field.isVisible(), true)

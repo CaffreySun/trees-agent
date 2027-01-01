@@ -1,21 +1,56 @@
 .welcome.opening-page {
-  place-items: start center;
-  padding-top: 56px;
+  place-items: center;
+  padding: 24px 0;
 }
-.welcome-project {
-  max-width: 100%;
-  margin-top: -9px;
+.opening-page .compose-wrap {
+  width: 100%;
+}
+.opening-notices {
+  display: grid;
+  gap: 8px;
+  margin: 0 4px 10px;
   font-size: 13px;
 }
-.welcome-project > span {
-  gap: 6px;
+.opening-notices .notice {
+  margin: 0;
+  border-radius: 10px;
+  padding: 8px 12px;
+  max-width: none;
+  color: var(--amber);
+  line-height: 1.55;
 }
-.welcome-project > span::after {
-  content: "";
-  width: 1px;
-  height: 12px;
-  background: var(--line-strong);
-  margin-left: 6px;
+.opening-notices .notice.negative {
+  color: var(--red);
+}
+.opening-notices .approval-notice.row {
+  width: 100%;
+  margin: 0;
+}
+.opening-status,
+.opening-resume {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.opening-status > span,
+.opening-resume > span {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+button.opening-action {
+  flex: none;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+}
+button.opening-action:hover:where(:enabled) {
+  background: var(--hover);
+  color: var(--accent);
 }
 button.access {
   font-size: 13px;
@@ -34,83 +69,19 @@ button.access[data-shell="true"] svg {
   flex-wrap: wrap;
   align-items: center;
 }
-.opening-form {
-  position: relative;
-  width: 100%;
-  display: grid;
-  gap: 14px;
-  padding: 16px 18px;
-  border-radius: 20px;
-  border: 1px solid var(--line-strong);
-  background: var(--bg);
-  text-align: left;
-  box-shadow:
-    0 2px 6px rgb(15 23 42 / 4%),
-    0 10px 38px rgb(15 23 42 / 5%);
-}
-.opening-form:focus-within {
-  border-color: color-mix(in srgb, var(--green) 60%, var(--line-strong));
-}
-.opening-form.dragging {
-  border-color: var(--green);
-}
-.welcome .opening-form p {
-  max-width: none;
-  line-height: 1.6;
-}
-.opening-form .opening-path {
-  gap: 8px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.opening-form .opening-path svg {
-  flex: none;
-  width: 15px;
-  height: 15px;
-}
-.opening-form textarea {
-  min-height: 84px;
-  max-height: 32vh;
-  field-sizing: content;
-  font-size: max(16px, var(--text-size));
-}
-.opening-form .field input {
-  font-size: 15px;
-}
-.opening-actions {
-  align-items: center;
-  gap: 10px;
-}
-.opening-actions .opening-hint {
-  flex: 1 1 180px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-.opening-actions button.primary {
-  min-height: 38px;
-  padding-inline: 16px;
-}
-.start-choices .choose-missing {
-  color: var(--accent);
-}
-.welcome-actions {
-  justify-content: center;
-  gap: 10px;
-}
-.welcome .welcome-actions button {
-  min-height: 40px;
-  margin-top: 0;
-}
 @media (max-width: 660px) {
   .welcome .welcome-nav {
     top: 10px;
     left: 10px;
   }
-  .welcome h1 {
-    font-size: 22px;
+  .welcome.opening-page {
+    padding: 16px 0;
+  }
+  .opening-notices {
+    margin-inline: 2px;
+  }
+  .opening-notices .notice {
+    padding: 8px 10px;
   }
 }
 

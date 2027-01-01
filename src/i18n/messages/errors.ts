@@ -99,7 +99,7 @@ const en = {
   'error.stale_delivery': 'The message status changed. Check the queue.',
   'error.impact_changed': 'The impact changed. Review it before confirming.',
   'error.creation_failed':
-    'Couldn’t create the session. The name and first task were kept. Check and create it again.',
+    'Couldn’t create the session. Your message was kept. Check it and send again.',
   'error.creation_pending':
     'The session is still being created. Check again later with the same request.',
   'error.missing_session_data':
@@ -291,7 +291,7 @@ const zhCN: Record<ErrorKey, Message> = {
   'error.stale_point': '找不到原来的记录位置，请返回后重新选择。',
   'error.stale_delivery': '消息状态已经改变，请核对队列。',
   'error.impact_changed': '影响范围已改变，请重新查看后确认。',
-  'error.creation_failed': '会话创建失败，已保留名称和首条任务。请核对后重新创建。',
+  'error.creation_failed': '会话创建失败，已保留输入内容。请核对后重新发送。',
   'error.creation_pending': '会话仍在创建，请稍后按原请求核对。',
   'error.missing_session_data': '找不到会话数据，已停止打开。请检查数据目录和备份。',
   'error.session_busy': '另一个服务正在使用这个会话。',

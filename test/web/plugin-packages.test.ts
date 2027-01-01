@@ -40,7 +40,7 @@ test('无项目时管理共享副本，发现项目插件不自动导入、启�
   assert.equal(priv.headers()['x-trees-workspace'], (await app.workspace()).id)
   assert.ok(priv.headers()['x-trees-grant'])
   assert.equal(priv.postDataJSON().scope, 'project')
-  await click(page, '已信任')
+  await click(page, '项目设置 Atlas Web')
   await click(page, '关闭项目')
   await click(page, '确认关闭项目')
   await button(page, '重新打开 Atlas Web').waitFor()

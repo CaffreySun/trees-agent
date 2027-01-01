@@ -18,7 +18,6 @@ async function fork(page: Page, name: string, task?: string) {
   await click(page, '创建分支')
   await page.getByRole('heading', { name, exact: true }).waitFor()
 }
-const title = '接口超时排查'
 const implement = '核对 client.mjs 和 policy.mjs，等待授权'
 const inspect = '查阅日志并运行现有测试，保存依据'
 const handover = '测试侧复现了 150ms 边界与重试次数问题，继续等授权。'
@@ -92,9 +91,10 @@ test('超时排查 · 人工从工作台分工，共享执行中止隔离，忙�
     sample.workspace,
   )
   const page = await window()
-  await page.getByLabel('会话名称').fill(title)
-  await page.getByLabel('首条任务（可选）').fill(goal)
-  await click(page, '创建并发送')
+  const opening = page.getByRole('textbox', { name: '消息', exact: true })
+  await opening.waitFor()
+  await opening.fill(goal)
+  await opening.press('Enter')
   await page.getByText(/实现核对代码/).waitFor()
   const session = await app.sessions.open((await app.sessions.list()).items[0].id)
   const branch = async (name: string) => {

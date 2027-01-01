@@ -15,7 +15,16 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { promisify } from 'node:util'
-import { button, chooseLevel, chooseModel, click, launchBrowser, shot } from '../support/browser.ts'
+import {
+  button,
+  chooseLevel,
+  chooseModel,
+  click,
+  createSession,
+  launchBrowser,
+  projectBadge,
+  shot,
+} from '../support/browser.ts'
 import { frames, type Packet } from '../support/completions.ts'
 
 async function desktopTest(t: TestContext) {
@@ -227,12 +236,14 @@ test('网页只信任一次，重启和升级后自动回到原会话，保留�
   assert.match(await cli(home, '--status'), /0 个项目/)
   assert.match(await cli(other), /复用现有工作台/)
   await click(page, '信任并打开')
-  await button(page, '已信任').waitFor()
+  await projectBadge(page, '我的项目').filter({ hasText: '已信任' }).waitFor()
   await page.waitForSelector('html[data-theme=dark]')
   await shot(page, 'desktop-session')
-  await page.getByLabel('会话名称').fill('第一棵会话树')
-  await click(page, '创建会话')
-  await button(page, '第一棵会话树').waitFor()
+  await createSession(page, '第一棵会话树')
+  const pageRow = page.locator('.nav .session-row').filter({ hasText: '第一棵会话树' })
+  await pageRow.waitFor()
+  await pageRow.click()
+  await page.locator('.top').getByText('第一棵会话树').waitFor()
   const output = await cli(other)
   assert.match(output, /复用现有工作台/)
   assert.doesNotMatch(output, /pair=/)
@@ -301,13 +312,10 @@ test('后台重启后新窗口恢复项目顺序及非最新会话的子分支�
   }
   await click(page, '项目乙')
   const create = async (name: string) => {
-    await page
-      .locator('aside section')
-      .filter({ has: button(page, '项目乙') })
-      .getByRole('button', { name: '新建会话' })
-      .click()
-    await page.getByLabel('会话名称').fill(name)
-    await click(page, '创建会话')
+    await createSession(page, name, '项目乙')
+    const row = page.locator('.nav .session-row').filter({ hasText: name })
+    await row.waitFor()
+    await row.click()
     await page.locator('.top').getByText(name, { exact: true }).waitFor()
   }
   await create('原会话')
@@ -319,7 +327,7 @@ test('后台重启后新窗口恢复项目顺序及非最新会话的子分支�
   await page.getByRole('heading', heading).waitFor()
   await create('更新的会话')
   await click(page, '项目甲')
-  await page.locator('.welcome-project').getByText('项目甲').waitFor()
+  await page.locator('.project.here strong').filter({ hasText: '项目甲' }).waitFor()
   const stored = page.waitForResponse(
     (r) => r.url().endsWith('/workspaces/location') && r.ok() && !!r.request().postDataJSON().branch,
   )
@@ -441,9 +449,10 @@ test('正式命令行复用配对网页，项目指令、工具与草稿相互�
   const previousUmask = process.umask(0o022)
   const launch = command(first, ['.', '--write'], model).finally(() => process.umask(previousUmask))
   await page.goto(url(await launch))
-  const start = page.getByLabel('首条任务（可选）')
+  const start = page.getByRole('textbox', { name: '消息', exact: true })
+  await start.waitFor()
   await start.fill('处理 A 的示例')
-  await click(page, '创建并发送')
+  await click(page, '发送消息')
   await page.getByText('写入核对完成', { exact: true }).waitFor()
   assert.equal(readFileSync(join(first, 'proof.txt'), 'utf8'), 'alpha')
   const editor = page.getByRole('textbox', { name: '消息', exact: true })
@@ -451,10 +460,10 @@ test('正式命令行复用配对网页，项目指令、工具与草稿相互�
   const output = await command(second, ['.'])
   assert.match(output, /现有工作台/)
   assert.doesNotMatch(output, /pair=/)
-  await page.locator('.welcome-project').getByText('项目 B').waitFor()
-  await button(page, '项目只读').waitFor()
+  await page.locator('.project.here strong').filter({ hasText: '项目 B' }).waitFor()
+  await projectBadge(page, '项目 B').filter({ hasText: '只读' }).waitFor()
   await start.fill('核对 B 的工具')
-  await click(page, '创建并发送')
+  await click(page, '发送消息')
   await page.getByText('只读核对完成', { exact: true }).waitFor()
   assert.equal(packets.length, 3)
   assert.ok(packets[0].tools?.some((x) => x.function.name === 'write'))
@@ -513,7 +522,8 @@ test('正式命令行复用配对网页，项目指令、工具与草稿相互�
   await shot(page, 'installed-projects')
   const another = await page.context().newPage()
   await another.goto(url(await command(second, ['.', '--new-window'])))
-  await button(another, '已启用本机命令').waitFor()
+  await another.getByRole('textbox', { name: '消息', exact: true }).waitFor()
+  await projectBadge(another, '项目 B').filter({ hasText: '命令' }).waitFor()
   await button(page, '项目可读写').waitFor()
   assert.ok(!JSON.stringify(packets).includes(token))
   assert.ok(!readFileSync(join(home, '.trees', 'recent.json'), 'utf8').includes(token))

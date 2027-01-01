@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
-import { button, click, launchBrowser } from '../support/browser.ts'
+import { button, click, createSession, launchBrowser } from '../support/browser.ts'
 import { inDialog, settings, todo } from './plugin-ui.ts'
 
 const binary = resolve('dist/bin/trees-agent.js')
@@ -84,8 +84,11 @@ test('前台项目明确授信后能在空会话使用插件，逐条确认模�
       await inDialog(page, '信任并启用')
       await button(page, '重载').waitFor()
       await inDialog(page, '关闭')
-      await page.getByLabel('会话名称').fill('离线清单')
-      await click(page, '创建会话')
+      await createSession(page, '离线清单')
+      const row = page.locator('.nav .session-row').filter({ hasText: '离线清单' })
+      await row.waitFor()
+      await row.click()
+      await page.locator('.top').getByText('离线清单').waitFor()
       await click(page, '待办 · index.mjs')
       await page.getByLabel('操作（留空查看）').fill('add 检查入口')
       await click(page, '执行命令')

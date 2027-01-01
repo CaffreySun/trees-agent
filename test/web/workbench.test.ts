@@ -16,15 +16,19 @@ const pageLayout = (main: Locator) =>
       padding: style.padding,
     }
   })
-const sectionShape = (main: Locator) =>
-  main
-    .locator('section > *')
-    .evaluateAll((els) =>
-      els.map(
-        (el) =>
-          el.tagName.toLowerCase() + (el.getAttribute('class') ? '.' + el.getAttribute('class') : ''),
-      ),
-    )
+const composeLayout = (box: Locator) =>
+  box.evaluate((el) => {
+    const style = getComputedStyle(el)
+    return {
+      display: style.display,
+      columns: style.gridTemplateColumns,
+      border: style.borderTopWidth,
+      radius: style.borderTopLeftRadius,
+      shadow: style.boxShadow,
+      padding: style.padding,
+      background: style.backgroundColor,
+    }
+  })
 
 test('另一会话发送新消息时列表更新，删除当前会话后重新打开回到有新消息的会话', async (t) => {
   const { window, app } = await bench(t)
@@ -140,11 +144,11 @@ test('最后一个会话先从目录移除，收到删除回执后显示项目�
     release.resolve()
   }
   await page.getByText('会话已删除', { exact: true }).waitFor()
-  await page.getByRole('heading', { name: '从一个会话开始' }).waitFor()
+  await page.getByRole('textbox', { name: '消息', exact: true }).waitFor()
   assert.equal(await page.getByRole('alert').count(), 0)
 })
 
-test('从侧栏新建会话在主阅读区打开页面，侧栏可用，取消回到原分支并保留草稿', async (t) => {
+test('从侧栏新建会话在主阅读区显示单一输入框，侧栏可用，切走保留草稿，刷新不保留位置', async (t) => {
   const { app, window } = await bench(t)
   const session = await app.sessions.create({ name: '原会话' })
   await session.fork({ from: { start: session.initialBranchId }, name: '保留分支' })
@@ -153,128 +157,151 @@ test('从侧栏新建会话在主阅读区打开页面，侧栏可用，取消�
   await page.locator('.nav .branch-row').filter({ hasText: '保留分支' }).click()
   await branchHeading(page, '保留分支').waitFor()
   await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
-  const name = page.getByLabel('会话名称')
-  await name.waitFor()
-  // 旧版在这一步打开模态对话框；页面版不应创建任何 dialog。
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  await input.waitFor()
+  assert.ok(await input.evaluate((el) => document.activeElement === el))
+  // 旧版在这一步保留模态表单；现在页面只有一个与对话输入框相同的输入框。
   assert.equal(await page.getByRole('dialog').count(), 0)
-  await page.getByRole('heading', { name: '新建会话', exact: true }).waitFor()
   assert.match(await page.title(), /^新建会话 · .+ · Trees$/)
   assert.match(await page.locator('.project.here strong').innerText(), /Atlas Web/)
-  const form = page.locator('.opening-form')
-  assert.match(await form.locator('.opening-path').innerText(), /Atlas Web/)
   assert.ok(await page.locator('.nav').isVisible())
   assert.equal(await page.locator('.session-row.here').count(), 0)
-  await button(page, '取消').waitFor()
-  assert.ok(await button(page, '创建会话').isDisabled())
+  assert.equal(
+    await page
+      .locator(
+        'main.opening-page h1, main.opening-page img, main.opening-page form, .opening-form, .welcome-project, .opening-path',
+      )
+      .count(),
+    0,
+  )
+  for (const label of ['会话名称', '首条任务（可选）'])
+    assert.equal(await page.getByLabel(label).count(), 0)
+  for (const name of ['创建会话', '创建并发送', '取消'])
+    assert.equal(await button(page, name).count(), 0)
+  assert.equal(
+    await page.locator('main.opening-page .compose-wrap .content-width > .compose').count(),
+    1,
+  )
+  assert.ok(await button(page, '发送消息').isVisible())
+  assert.ok(await button(page, '发送消息').isDisabled())
+  assert.ok(await button(page, '切换模型').isVisible())
+  assert.ok(await button(page, '添加引用、命令或技能').isVisible())
   const stored = JSON.parse(
     (await page.evaluate(() => sessionStorage.getItem('trees.location'))) ?? 'null',
   )
   assert.equal(stored?.session, session.id)
   assert.equal(stored?.compose, undefined)
-  // 新建会话页不是持久位置：刷新后回到进入前的会话。
+  // 新建会话页不是持久位置：其他窗口和刷新都回到进入前的会话。
+  const other = await window()
+  await other.locator('.session-row.here').filter({ hasText: '原会话' }).waitFor()
+  assert.equal(await other.locator('main.opening-page').count(), 0)
+  assert.equal(await page.locator('main.opening-page').count(), 1)
   await page.reload()
   await branchHeading(page, '保留分支').waitFor()
-  assert.equal(await page.getByRole('heading', { name: '新建会话', exact: true }).count(), 0)
+  assert.equal(await page.locator('main.opening-page').count(), 0)
   await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
-  await page.getByLabel('会话名称').waitFor()
-  await name.fill('页面草稿')
-  const task = page.getByLabel('首条任务（可选）')
-  await task.fill('页面里的首条任务')
-  assert.ok(await button(page, '创建并发送').isEnabled())
-  assert.ok(await button(page, '切换模型').isVisible())
+  await input.waitFor()
+  await input.fill('页面草稿')
+  assert.ok(await button(page, '发送消息').isEnabled())
   // 页面不锁住侧栏：可以直接切回原会话，再打开新建会话页继续草稿。
   await page.locator('.nav .session-row').filter({ hasText: '原会话' }).click()
   await branchHeading(page, '保留分支').waitFor()
   await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
-  await page.getByLabel('会话名称').waitFor()
-  assert.equal(await page.getByLabel('会话名称').inputValue(), '页面草稿')
-  assert.equal(await page.getByLabel('首条任务（可选）').inputValue(), '页面里的首条任务')
-  // Esc 不离开页面。
+  await input.waitFor()
+  assert.equal(await input.inputValue(), '页面草稿')
+  // Esc 不离开页面，也不抢走输入框焦点以外的东西。
   await page.keyboard.press('Escape')
-  await page.getByRole('heading', { name: '新建会话', exact: true }).waitFor()
-  // 取消回到进入前的会话和分支，草稿仍按工作区保留。
-  await click(page, '取消')
+  await input.waitFor()
+  assert.equal(await page.locator('main.opening-page').count(), 1)
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  // 点击侧栏其他会话即离开；草稿仍按工作区保留。
+  await page.locator('.nav .session-row').filter({ hasText: '原会话' }).click()
   await branchHeading(page, '保留分支').waitFor()
   assert.equal(await page.locator('.top').getByText('原会话', { exact: true }).count(), 1)
-  assert.equal(await page.getByRole('dialog').count(), 0)
   await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
-  await page.getByLabel('会话名称').waitFor()
-  assert.equal(await page.getByLabel('会话名称').inputValue(), '页面草稿')
-  // 窄屏下从导航打开仍是同一页面，页面不横向溢出，取消回到原会话。
+  await input.waitFor()
+  assert.equal(await input.inputValue(), '页面草稿')
+  // 窄屏下从导航打开仍是同一页面，页面不横向溢出，点了侧栏会话离开。
   await page.setViewportSize({ width: 390, height: 780 })
   await click(page, '切换导航')
   await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
-  await page.getByRole('heading', { name: '新建会话', exact: true }).waitFor()
+  await input.waitFor()
   assert.equal(await page.locator('aside.nav').count(), 0)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
-  await click(page, '取消')
+  const narrow = await page.locator('.compose').boundingBox()
+  assert.ok(narrow && narrow.x >= 0 && narrow.x + narrow.width <= 390)
+  await click(page, '切换导航')
+  await page.locator('.nav .session-row').filter({ hasText: '原会话' }).click()
   await branchHeading(page, '保留分支').waitFor()
 })
 
-test('新建会话页与项目首页版式一致，主容器不套用聊天输入框样式', async (t) => {
+test('项目首页与新建会话页都是单一输入框页面，外观与对话输入框一致', async (t) => {
   const { app, window } = await bench(t)
   const page = await window()
-  await page.getByRole('heading', { name: '从一个会话开始' }).waitFor()
+  const homeInput = page.getByRole('textbox', { name: '消息', exact: true })
+  await homeInput.waitFor()
   const home = page.locator('main.opening-page')
   const homeStyle = await pageLayout(home)
   assert.equal(homeStyle.border, '0px')
   assert.equal(homeStyle.radius, '0px')
   assert.equal(homeStyle.shadow, 'none')
   assert.equal(homeStyle.columns.split(' ').length, 1)
-  const homeShape = await sectionShape(home)
-  assert.deepEqual(homeShape, ['img', 'h1', 'div.welcome-project row', 'form.opening-form'])
-  const homeBox = await page.locator('.opening-form').boundingBox()
-  assert.ok(homeBox)
-  assert.equal(await button(page, '取消').count(), 0)
-
-  await app.sessions.create({ name: '已有会话' })
-  await page.locator('.nav .session-row').filter({ hasText: '已有会话' }).waitFor()
-  await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
-  await page.getByRole('heading', { name: '新建会话', exact: true }).waitFor()
-  const main = page.locator('main.opening-page')
-  const style = await pageLayout(main)
-  // 旧版主容器带 compose 类，被聊天输入框样式画成带 1px 边框、19px 圆角和投影的卡片。
-  assert.equal(style.border, '0px')
-  assert.equal(style.radius, '0px')
-  assert.equal(style.shadow, 'none')
-  assert.equal(style.columns.split(' ').length, 1)
-  assert.deepEqual(style, homeStyle)
-  // 聚焦表单不改变主容器；旧版 .compose:focus-within 会把整页描绿。
-  await page.getByLabel('会话名称').focus()
-  const focused = await pageLayout(main)
-  assert.equal(focused.border, '0px')
-  assert.equal(focused.shadow, 'none')
-  // 聊天输入框的类名不能用在新建会话页的其它元素上。
+  // 主容器不套用聊天输入框的 compose 类，输入框在 content-width 内部。
+  assert.equal(await page.locator('main.opening-page.compose').count(), 0)
+  assert.equal(
+    await page.locator('main.opening-page .compose-wrap .content-width > .compose').count(),
+    1,
+  )
   assert.equal(
     await page
       .locator(
-        '.compose, .compose-wrap, .compose-top, .compose-actions, .compose-drop, .starter, .start-note',
+        'main.opening-page h1, main.opening-page img, main.opening-page form, .opening-form, .welcome-project',
       )
       .count(),
     0,
   )
-  // 两页结构一致：同样的项目图标、项目行与权限标记、同一张表单；差别只有标题与取消。
-  assert.deepEqual(await sectionShape(main), homeShape)
-  assert.equal(await main.locator('img[src="/icon.svg"]').count(), 1)
-  assert.equal(await main.locator('.welcome-project button.access').count(), 1)
-  const box = await page.locator('.opening-form').boundingBox()
+  for (const label of ['会话名称', '首条任务（可选）'])
+    assert.equal(await page.getByLabel(label).count(), 0)
+  for (const name of ['创建会话', '创建并发送', '取消'])
+    assert.equal(await button(page, name).count(), 0)
+  assert.equal(await button(page, '发送消息').isDisabled(), true)
+  const homeBox = await page.locator('.compose').boundingBox()
+  assert.ok(homeBox)
+  const homeCompose = await composeLayout(page.locator('.compose'))
+
+  await app.sessions.create({ name: '已有会话' })
+  await page.locator('.nav .session-row').filter({ hasText: '已有会话' }).waitFor()
+  await page.locator('.nav .session-row').filter({ hasText: '已有会话' }).click()
+  await branchHeading(page, '起始分支').waitFor()
+  const branchCompose = await composeLayout(page.locator('.compose'))
+  assert.deepEqual(branchCompose, homeCompose)
+
+  await page.locator('.project.here').getByRole('button', { name: '新建会话' }).click()
+  await homeInput.waitFor()
+  const main = page.locator('main.opening-page')
+  const style = await pageLayout(main)
+  assert.deepEqual(style, homeStyle)
+  assert.deepEqual(await composeLayout(page.locator('.compose')), homeCompose)
+  await homeInput.focus()
+  const focused = await pageLayout(main)
+  assert.equal(focused.border, '0px')
+  assert.equal(focused.shadow, 'none')
+  const box = await page.locator('.compose').boundingBox()
   assert.ok(box)
   assert.deepEqual(
     { x: box.x, y: box.y, width: box.width },
     { x: homeBox.x, y: homeBox.y, width: homeBox.width },
   )
-  assert.equal(await button(page, '取消').count(), 1)
 })
 
 test('配对、会话、发送、按段分叉、草稿、关系、跨窗口同步与重开', async (t) => {
   const { window, provider, app } = await bench(t)
   const page = await window()
-  await page.getByRole('heading', { name: '从一个会话开始' }).waitFor()
+  const composer = page.getByRole('textbox', { name: '消息', exact: true })
+  await composer.waitFor()
+  assert.ok(await composer.evaluate((el) => document.activeElement === el))
   assert.equal(new URL(page.url()).hash, '')
   await shot(page, 'welcome')
-  await page.getByLabel('会话名称').fill('列表页改版')
-  await click(page, '创建会话')
-  const composer = page.getByRole('textbox', { name: '消息' })
   await composer.fill('请核对列表分页接口。')
   await composer.press('Enter')
   await page.getByText('收到，已完成复核。', { exact: true }).waitFor()
@@ -287,7 +314,7 @@ test('配对、会话、发送、按段分叉、草稿、关系、跨窗口同�
   assert.equal(await composer.inputValue(), '')
   assert.equal(provider.packets.length, 1)
   const second = await window()
-  await second.getByText('列表页改版', { exact: true }).first().waitFor()
+  await second.getByText('请核对列表分页接口。', { exact: true }).first().waitFor()
   await click(page, '分支关系')
   await page.getByRole('heading', { name: '分支关系' }).waitFor()
   await shot(page, 'relations')
@@ -304,9 +331,10 @@ test('配对、会话、发送、按段分叉、草稿、关系、跨窗口同�
   assert.equal(await composer.inputValue(), '')
   const all = await app.sessions.list()
   assert.equal(all.items.length, 1)
+  assert.equal(all.items[0].name, '请核对列表分页接口。')
 })
 
-test('新会话的首条任务按工作区保留，创建丢回执后先核对，用户确认投递也只使用派生的一次操作', async (t) => {
+test('新会话的首条消息按工作区保留，创建丢回执后先核对，用户确认投递也只使用派生的一次操作', async (t) => {
   const { app, window, provider } = await bench(t)
   const page = await window()
   let creation = '',
@@ -324,10 +352,10 @@ test('新会话的首条任务按工作区保留，创建丢回执后先核对�
     await route.fetch()
     await route.abort()
   })
-  await page.getByLabel('会话名称').fill('任务入口')
-  const task = page.getByLabel('首条任务（可选）')
+  const task = page.getByRole('textbox', { name: '消息', exact: true })
+  await task.waitFor()
   await task.fill('只读核查日志')
-  await click(page, '创建并发送')
+  await task.press('Enter')
   await page
     .getByText(/会话已创建，首条消息待核对/)
     .first()
@@ -345,12 +373,12 @@ test('新会话的首条任务按工作区保留，创建丢回执后先核对�
   await click(page, '新建会话')
   assert.equal(await task.inputValue(), '')
   await task.fill('取消后保留的草稿')
-  await click(page, '取消')
+  await click(page, '只读核查日志')
+  await branchHeading(page, '起始分支').waitFor()
   await click(page, '新建会话')
   assert.equal(await task.inputValue(), '取消后保留的草稿')
-  await page.getByLabel('会话名称').fill('第二个任务')
   await task.fill('第二个任务正文')
-  await click(page, '创建并发送')
+  await task.press('Enter')
   await page.locator('.entry').getByText('第二个任务正文', { exact: true }).waitFor()
   await page.getByText('收到，已完成复核。').waitFor()
   assert.equal(provider.packets.length, 2)
@@ -397,13 +425,12 @@ test('同一分支不断更新时，慢历史先可见再追到最新版本', as
   }
 })
 
-test('首版没有写入时按原创建操作查明失败，保留可编辑的任务且不自动投递', async (t) => {
+test('首版没有写入时按原创建操作查明失败，保留可编辑的消息且不自动投递', async (t) => {
   const { window, provider, app } = await bench(t)
   const page = await window()
-  const name = page.getByLabel('会话名称'),
-    first = page.getByLabel('首条任务（可选）')
-  await name.fill('待核实')
-  await first.fill('不要提前发送')
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  await input.waitFor()
+  await input.fill('不要提前发送')
   const operations: string[] = []
   await page.route('**/v1/sessions', async (route) => {
     if (route.request().method() !== 'POST') return route.continue()
@@ -422,18 +449,17 @@ test('首版没有写入时按原创建操作查明失败，保留可编辑的�
       json: { phase: 'failed', id: crypto.randomUUID(), error: 'missing_session_data' },
     })
   })
-  await click(page, '创建并发送')
+  await input.press('Enter')
   await page
     .getByText(/会话创建失败，已保留/)
     .first()
     .waitFor()
   assert.equal(provider.packets.length, 0)
   assert.equal((await app.sessions.list()).items.length, 0)
-  assert.equal(await name.inputValue(), '待核实')
-  assert.equal(await first.inputValue(), '不要提前发送')
-  assert.equal(await first.isEditable(), true)
-  await first.fill('重新确认的任务')
-  await click(page, '创建并发送')
+  assert.equal(await input.inputValue(), '不要提前发送')
+  assert.equal(await input.isEditable(), true)
+  await input.fill('重新确认的任务')
+  await input.press('Enter')
   await page.getByText('收到，已完成复核。').waitFor()
   assert.equal(operations.length, 2)
   assert.notEqual(operations[0], operations[1])

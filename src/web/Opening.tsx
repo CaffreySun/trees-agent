@@ -244,7 +244,7 @@ function OpeningForm({
       }}
     >
       {attach.dragging && (
-        <div className="compose-drop" aria-hidden="true">
+        <div className="attachment-drop" aria-hidden="true">
           {tr('shell.opening.dropRelease')}
         </div>
       )}
@@ -362,12 +362,12 @@ export function OpeningPage({ error, compose }: { error?: string; compose?: bool
         ? tr('app.welcome.needKey')
         : tr('app.welcome.firstModel')
   return (
-    <main className={'welcome opening-page' + (compose ? ' compose' : '')}>
+    <main className="welcome opening-page" data-compose={compose ? 'true' : undefined}>
       <Icon label={tr('app.welcome.nav')} className="welcome-nav" onClick={() => setLeft(!left)}>
         <PanelLeft />
       </Icon>
       <section>
-        {!compose && <img src="/icon.svg" width="44" height="44" alt="" />}
+        <img src="/icon.svg" width="44" height="44" alt="" />
         <h1>
           {!space.trusted
             ? tr('error.untrusted_workspace')

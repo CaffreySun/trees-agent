@@ -96,48 +96,6 @@ button.access[data-shell="true"] svg {
 .start-choices .choose-missing {
   color: var(--accent);
 }
-.starter {
-  width: 100%;
-  margin-top: 10px;
-  border-radius: 20px;
-  border: 1px solid var(--line-strong);
-  padding: 12px;
-  background: var(--bg);
-  box-shadow:
-    0 2px 6px rgb(15 23 42 / 4%),
-    0 10px 38px rgb(15 23 42 / 5%);
-}
-.starter:focus-within {
-  border-color: color-mix(in srgb, var(--green) 66%, var(--line-strong));
-}
-.starter {
-  position: relative;
-}
-.starter > .attachments {
-  padding: 2px 6px 10px;
-}
-.starter textarea {
-  border: none;
-  display: block;
-  width: 100%;
-  outline: none;
-  resize: none;
-  min-height: 92px;
-  max-height: 32vh;
-  field-sizing: content;
-  font-size: max(16px, var(--text-size));
-  padding: 5px 8px 12px;
-}
-.start-note {
-  width: 100%;
-  margin-top: -11px;
-  padding: 0 8px;
-  justify-content: space-between;
-}
-.start-note button {
-  min-width: 0;
-  max-width: 100%;
-}
 .welcome-actions {
   justify-content: center;
   gap: 10px;
@@ -147,13 +105,6 @@ button.access[data-shell="true"] svg {
   margin-top: 0;
 }
 @media (max-width: 660px) {
-  .starter {
-    padding: 9px;
-    border-radius: 16px;
-  }
-  .start-note {
-    padding: 0;
-  }
   .welcome .welcome-nav {
     top: 10px;
     left: 10px;

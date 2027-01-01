@@ -2,7 +2,15 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.24 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.24`
+
+- docs(web): clarify new session attachments and naming priority (#26)
+- docs(web): document the single-input new session page and #26 checks (#26)
+- feat(web): use a single composer input on the new session page (#26)
+
+### Changes for users · 用户可见的变化
 
 ### Changes for users · 用户可见的变化
 

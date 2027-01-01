@@ -2,7 +2,15 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
-## Unreleased · 未发布
+## 0.4.13-preview.21 · Preview · 预览版
+
+`npm install -g trees-agent@0.4.13-preview.21`
+
+- docs(guide): describe the shared new session page layout (#22)
+- docs(verification): record issue #22 regression checks (#22)
+- fix(web): render the new session page with the project home layout (#22)
+
+### Changes for users · 用户可见的变化
 
 - The new session page now shares the project home layout: the page has no border, rounded corners or shadow, and shows the same project icon, path and form. Only the title and the Cancel button differ. (#22)
 - 新建会话页与项目首页使用同一版式：整页没有边框、圆角和投影，显示相同的项目图标、路径和表单，只在标题和「取消」按钮上有差别。（#22）

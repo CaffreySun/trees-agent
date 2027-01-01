@@ -147,10 +147,36 @@ for (const [action, gesture] of [
 
 test('连续触摸发送压缩时，第二次触摸不能把保留的草稿作为普通消息发出', async (t) => {
   const { page, input, send, tag, posted, session, branch } = await conversation(t, undefined, true)
+  const accepted = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>()
+  await page.route(
+    '**/commands',
+    async (route) => {
+      accepted.resolve()
+      await release.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
   await click(page, '添加引用、命令或技能')
   await page.locator('.suggestions').getByText('压缩', { exact: true }).click()
   await tag.waitFor()
-  await doubleClick(page, send, send, tag, 'touch')
+  const rect = await send.boundingBox()
+  assert.ok(rect)
+  const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+  const hit = () => send.evaluate((el, at) => el.contains(document.elementFromPoint(at.x, at.y)), point)
+  assert.ok(await hit(), '首次触摸未命中发送按钮')
+  await page.touchscreen.tap(point.x, point.y)
+  await accepted.promise
+  // Keep the command pending until the second tap of the same continuous
+  // touch. Waiting for the receipt here would stretch the gap past the
+  // browser's multi-click interval on a slow machine, turning the second tap
+  // into a new single click after the tag has already cleared.
+  assert.ok(await tag.isVisible(), '等待受理时命令标签应保持显示')
+  assert.equal(await send.isDisabled(), true)
+  assert.ok(await hit(), '第二次触摸未命中发送按钮')
+  await page.touchscreen.tap(point.x, point.y)
+  release.resolve()
   await page.locator('.entry.replaced-entry').waitFor()
   await session.idle()
   assert.deepEqual(
@@ -159,6 +185,19 @@ test('连续触摸发送压缩时，第二次触摸不能把保留的草稿作�
   )
   assert.equal(await input.inputValue(), '保留的草稿')
   assert.equal((await session.history({ current: branch })).length, 1)
+  // Deliver the follow-up click the browser reports for the second tap of a
+  // multi-click sequence (detail > 1). It still cannot send the retained draft
+  // after the receipt clears the command tag.
+  assert.ok(await hit(), '回执后发送按钮位置变化')
+  await page.mouse.move(point.x, point.y)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+  assert.deepEqual(
+    posted.map((p) => p.body.kind),
+    ['replace'],
+  )
+  assert.equal(await input.inputValue(), '保留的草稿')
   await input.press('Enter')
   await page.locator('.entry').getByText('保留的草稿', { exact: true }).waitFor()
 })

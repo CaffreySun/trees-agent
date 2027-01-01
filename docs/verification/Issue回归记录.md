@@ -39,6 +39,7 @@ npm run verify:fix -- v0.4.13-preview.10 3110b54 test/web/workbench.test.ts:42 "
 | 12 月 28 日，并行工作树在 Windows 自动换行时出现 202 个格式错误 | [Git 属性](../../.gitattributes)统一代码换行。[流程测试](../../test/workflow/git.test.mjs)实际执行 Windows 换行配置下的检出，并验证对照命令拒绝错误断言、跳过和收尾失败等情况。运行 `npm run test:workflow`，本机 `npm run check` 和[持续集成](../../.github/workflows/checks.yml)均包含此项 |
 | 12 月 28 日，独立验收在 `cf3d6cd` 发现带 `ERR_ASSERTION` 的普通异常也会被当成旧版断言 | `cacde44` 复核 Node 测试进程传回的断言属性和失败位置。[流程测试](../../test/workflow/git.test.mjs)分别用只有错误码、同时有名称和错误码的普通异常复查。仅对受信任提交使用 |
 | 12 月 28 日，Linux 运行时查询按钮宽约 59 像素，固定偏移 60 像素会点到外面。另有重试用例第二击落空仍通过 | [压缩恢复测试](../../test/web/compression-recovery.test.ts)按两个按钮的水平交集选点，检查两次命中对象。原保护下 Windows 和 Linux 各 12 项通过。在临时副本移除防误触保护，4 个场景都检出额外重试或取消请求 |
+| 1 月 1 日，验收 #23 时对 `/operations/*` 注入 800 毫秒延迟，移位后的「重试」「取消操作」被连续点击或触摸误触 | [队列按钮守卫](../../src/web/Queue.tsx)在按钮离开原位后仍保持 500 毫秒；[压缩恢复测试](../../test/web/compression-recovery.test.ts)在页面内即时等待行移位，并增加两个「查询较慢时」800 毫秒场景。基线 `3674cf7` 两个慢场景失败于第 172 行断言，候选通过；移除守卫的临时副本 6 个场景都检出多余的 `retryJob` 或 `cancelJob` |
 | 12 月 23、24、25、28 日，macOS 任务未分配执行器，未开始安装 | 已由[预览版发布后检查](../../.github/workflows/preview-macos.yml)单独核实发布包。[preview.12 安装成功](https://github.com/CaffreySun/trees-agent/actions/runs/52221149917/job/161487126206)。未分配时单独补跑，不能记作安装失败或通过 |
 
 ## MCP 工具的授权与回执
@@ -314,3 +315,27 @@ TMPDIR=/private/tmp node --test --test-timeout=30000 --test-concurrency=1 --test
 - `TMPDIR=/private/tmp npm run test:web:required`（候选）：257 项中 255 项通过，2 项按环境条件跳过，0 项失败；日志另报告七个设置回归用例各通过一次。
 - `npm run test:design`（候选）：设计实验 8 项、协议检查和验收对照通过（20 + 46 + 7 + 36 项与 43 个子项各映射一次）。
 - 本次只改测试和本记录，没有改变产品行为，因此未改设计文档和 CHANGELOG；未运行需要真实模型的 `test:model` 和 `test:model:web`，未在 Linux CI 或 Windows 上直接重跑。同一文件的触摸移位用例（查询失败后取消操作）依赖 `Queue.guardClick` 的 500ms 移位窗口，首击只等待一次本地查询，本次未出现失败也未改动。
+
+## 慢响应后移位按钮的连续点击
+
+[#25](https://github.com/CaffreySun/trees-agent/issues/25) 是 [#23](#linux-ci-上的浏览器压缩用例竞态) 验收时发现的同类慢环境脆弱点，基线 `3674cf7`。2027 年 1 月 1 日在 macOS（Darwin 25.6.0）、Node.js 24.14.0、无头 Chrome（playwright-core 1.66.0）和临时工作区复查。用例使用合成模型响应，没有连接真实模型，也未在 Linux CI 或 Windows 上直接重跑。
+
+**现象与根因。**「连续触摸查询失败的压缩，不能误点移到原位置的取消操作」等 4 个参数化场景依赖[队列按钮守卫](../../src/web/Queue.tsx)判断连击。守卫原先只从首次点击起计 500 毫秒，并在 8 像素内比较不同按钮。验收在 `/operations/*` 持久注入 800 毫秒延迟后：第一次点击启动的查询在约 800 毫秒后返回并清除命令标签、移除压缩待查行，失败任务行里的「重试」「取消操作」下移到原「查询压缩结果」按钮的位置；此时距首次点击已超过 500 毫秒，守卫失效，紧接着的点击或触摸会发出 `retryJob` 或 `cancelJob`，断言得到 `['replace', 'retryJob']` 或 `['replace', 'cancelJob']`。这是产品侧的慢路径：查询期间按钮虽禁用，用户在原位置重复点击时，行在等待期间移位，落下的一次点击不再受保护。另有一个测试侧因素叠加：`Locator.waitFor({ state: 'hidden' })` 的重试等待最长 500 毫秒，慢响应时把第二击推迟到移位后约 0.5 秒，既使用例结果依赖 Playwright 的等待节奏，也夸大了切换间隔。
+
+**修复。** [Queue.tsx](../../src/web/Queue.tsx) 在每次渲染后的布局副作用中检查上次点击的按钮是否已离开 DOM 并记录移位时刻；同一位置（8 像素内）换成其他按钮时，首次点击后 500 毫秒内或按钮移位后 500 毫秒内都忽略该点击。500 毫秒窗口没有放宽，正常更晚的点击照常生效。测试侧新增页面内即时等待旧控件隐藏，避免轮询延迟；参数化用例保留原有 4 个快速场景，另增「查询较慢时」两个 800 毫秒延迟场景（两次快速单击重试、连续触摸取消操作），让 CI 直接覆盖慢路径。产品行为变化同步到[工作台交互与状态](../design/web/工作台交互与状态.md#三工作过程中显示哪些进度)中的「处理迟到的结果」和 [CHANGELOG](../../CHANGELOG.md)。
+
+```sh
+TMPDIR=/private/tmp npm run verify:fix -- 3674cf7 5cc7744 test/web/compression-recovery.test.ts:172 "查询较慢时两次快速单击查询失败的压缩，不能误点移到原位置的重试"
+TMPDIR=/private/tmp npm run verify:fix -- 3674cf7 5cc7744 test/web/compression-recovery.test.ts:172 "查询较慢时连续触摸查询失败的压缩，不能误点移到原位置的取消操作"
+```
+
+- 两条命令在基线 `3674cf7` 均停在指定行断言，实际为 `['replace', 'retryJob']` 与 `['replace', 'cancelJob']`，在候选 `5cc7744` 通过（输出 `RED: expected assertion failed` 与 `GREEN: same test passed`）。
+- 原有 4 个快速场景在基线和候选都通过；在临时副本把守卫改为直接返回后，6 个场景全部失败并检出多余的 `retryJob` 或 `cancelJob`，说明这些检查仍有辨别力。
+
+验证范围与结果：
+
+- `TMPDIR=/private/tmp npm run check`（`5cc7744`）：类型检查、Biome（0 错误，10 条既有警告）、业务 136 项、设置作用范围检查和 workflow 6 项全部通过。
+- `TMPDIR=/private/tmp npm run test:web:required`（`5cc7744`）：259 项中 257 项通过，2 项按环境条件跳过，0 项失败；日志另报告七个设置回归用例各通过一次。
+- `npm run test:design`（`5cc7744`）：设计实验 8 项、协议检查和验收对照通过（20 + 46 + 7 + 36 项与 43 个子项各映射一次）。
+- 慢环境重复：`TMPDIR=/private/tmp node --test --test-timeout=30000 --test-concurrency=1 --test-name-pattern="查询失败的压缩" test/web/compression-recovery.test.ts` 循环 20 次，每次 6 项通过、0 项失败；另在 4 个 CPU 占用进程下循环 5 次，同样全部通过。
+- 未在 Linux CI 或 Windows 上直接重跑；未运行需要真实模型的 `test:model` 和 `test:model:web`。产品守卫保持 500 毫秒窗口：按钮移位 500 毫秒之后对同一位置新按钮的点击按普通新点击生效，这是有意保留的边界。

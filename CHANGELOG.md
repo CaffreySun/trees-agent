@@ -2,6 +2,13 @@
 
 This log starts with the 0.4.12 source snapshot. See the [English guide](./docs/guide/en.md) or [中文指南](./docs/guide/zh-CN.md) for setup and upgrade instructions.
 
+## Unreleased · 未发布
+
+### Changes for users · 用户可见的变化
+
+- The new session page and project home once again show the project logo and a welcome heading above the single message input: **New session** from the sidebar **+**, **Start with a conversation** on the project home with an available model, **Connect your model** without one, and the untrusted-workspace notice when the workspace isn’t authorized. The page still has no session name, first-task label, path or permission row, Create/Cancel buttons or form card. (#27)
+- 新建会话页和项目首页在单一输入框上方恢复项目 logo 与欢迎标题：从侧栏「+」进入为「新建会话」，项目首页已有可用模型为「从一个会话开始」、没有可用模型为「连接你的模型」，未信任工作区显示未授权说明。页面仍没有会话名称、首条任务标签、项目路径与权限行、创建/取消按钮或表单卡片。（#27）
+
 ## 0.4.13-preview.24 · Preview · 预览版
 
 `npm install -g trees-agent@0.4.13-preview.24`
